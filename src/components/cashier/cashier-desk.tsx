@@ -30,7 +30,7 @@ import {
 } from "@/lib/actions/cashier";
 import type { ShiftReportSnapshot } from "@/lib/cashier-service";
 import { STALE_SHIFT_HOURS, SHIFT_VOID_ALERT_THRESHOLD, describeVariance } from "@/lib/cashier-policy";
-import { formatKobo, parseNairaToKobo } from "@/lib/money";
+import { formatKobo, koboToNairaInput, parseNairaToKobo } from "@/lib/money";
 import { FOLDER_SWATCH } from "@/lib/folder-colours";
 import { PAYMENT_MODES, PAYMENT_MODE_LABELS, type PaymentMode } from "@/lib/validators/cashier";
 import { ReceiptList, printReceipt } from "./receipt-list";
@@ -41,11 +41,14 @@ type DeskLine = {
   /** Set for pharmacy drugs: the drugs KACHMA and NHIS cover. */
   drugId: string | null;
   name: string;
-  /** Fixed price; null when the amount is typed ("Others" or a custom item). */
+  /** List price; null when the amount is typed ("Others" or a custom item). */
   unitPriceKobo: number | null;
   qty: number;
   description: string;
+  /** Unit price charged, prefilled with the list price; the cashier may lower it (a doctor's discount). */
   amount: string;
+  /** KACHMA/NHIS: unit price the patient pays; blank means covered. */
+  schemeAmount: string;
 };
 
 type InsuranceScheme = "none" | "kachma" | "nhis";
@@ -97,8 +100,16 @@ const ALL_TAB = "all";
 const ALL_DRUGS_PREVIEW = 12;
 
 function lineTotal(l: DeskLine): number {
-  const unit = l.unitPriceKobo ?? parseNairaToKobo(l.amount) ?? 0;
-  return unit * l.qty;
+  return (parseNairaToKobo(l.amount) ?? 0) * l.qty;
+}
+
+function schemeLineTotal(l: DeskLine): number {
+  return (parseNairaToKobo(l.schemeAmount) ?? 0) * l.qty;
+}
+
+/** What the line is worth at list price, for the "Covered by" total. */
+function listTotal(l: DeskLine): number {
+  return (l.unitPriceKobo ?? parseNairaToKobo(l.amount) ?? 0) * l.qty;
 }
 
 function time(iso: string): string {
@@ -310,21 +321,21 @@ export function CashierDesk({
     if (s.allowCustomAmount) {
       setLines((prev) => [
         ...prev,
-        { key: crypto.randomUUID(), serviceId: s.id, drugId: null, name: s.name, unitPriceKobo: null, qty: 1, description: "", amount: "" },
+        { key: crypto.randomUUID(), serviceId: s.id, drugId: null, name: s.name, unitPriceKobo: null, qty: 1, description: "", amount: "", schemeAmount: "" },
       ]);
       return;
     }
     setLines((prev) => {
       const existing = prev.find((l) => l.serviceId === s.id && l.unitPriceKobo !== null);
       if (existing) return prev.map((l) => (l.key === existing.key ? { ...l, qty: Math.min(999, l.qty + 1) } : l));
-      return [...prev, { key: crypto.randomUUID(), serviceId: s.id, drugId: null, name: s.name, unitPriceKobo: s.priceKobo, qty: 1, description: "", amount: "" }];
+      return [...prev, { key: crypto.randomUUID(), serviceId: s.id, drugId: null, name: s.name, unitPriceKobo: s.priceKobo, qty: 1, description: "", amount: koboToNairaInput(s.priceKobo), schemeAmount: "" }];
     });
   }
 
   function addCustomItem(initialName = "Other Payment") {
     setLines((prev) => [
       ...prev,
-      { key: crypto.randomUUID(), serviceId: null, drugId: null, name: initialName, unitPriceKobo: null, qty: 1, description: "", amount: "" },
+      { key: crypto.randomUUID(), serviceId: null, drugId: null, name: initialName, unitPriceKobo: null, qty: 1, description: "", amount: "", schemeAmount: "" },
     ]);
   }
 
@@ -343,7 +354,8 @@ export function CashierDesk({
           unitPriceKobo: Math.round(d.unitPrice * 100),
           qty: 1,
           description: [d.strength, d.unit].filter(Boolean).join(" "),
-          amount: String(d.unitPrice),
+          amount: koboToNairaInput(Math.round(d.unitPrice * 100)),
+          schemeAmount: "",
         },
       ];
     });
@@ -358,7 +370,7 @@ export function CashierDesk({
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   }
 
-  /** KACHMA and NHIS patients pay nothing: on a scheme every line is covered. */
+  /** KACHMA and NHIS cover every line unless the cashier types what the patient pays for it. */
   const onScheme = insuranceScheme !== "none";
 
   // --- Catalogue -------------------------------------------------------------
@@ -419,12 +431,23 @@ export function CashierDesk({
   }, [lines]);
 
   // --- Totals ----------------------------------------------------------------
-  const chargedLines = onScheme ? [] : lines;
-  const total = chargedLines.reduce((sum, l) => sum + lineTotal(l), 0);
-  const coveredKobo = (onScheme ? lines : []).reduce((sum, l) => sum + lineTotal(l), 0);
+  const chargedTotal = (l: DeskLine) => (onScheme ? schemeLineTotal(l) : lineTotal(l));
+  const isCovered = (l: DeskLine) => onScheme && schemeLineTotal(l) === 0;
+  const chargedLines = lines.filter((l) => !isCovered(l));
+  const total = chargedLines.reduce((sum, l) => sum + chargedTotal(l), 0);
+  const coveredKobo = lines.filter(isCovered).reduce((sum, l) => sum + listTotal(l), 0);
   const chargedQty = chargedLines.reduce((n, l) => n + l.qty, 0);
+  /** A scheme patient with no amount typed pays nothing: no payment mode needed. */
+  const noPayment = onScheme && total === 0;
   // A typed line must carry a real amount: a ₦0 line never reaches a printed receipt.
-  const linesValid = lines.length > 0 && lines.every((l) => l.unitPriceKobo !== null || onScheme || (parseNairaToKobo(l.amount) ?? 0) > 0);
+  // A priced line may be discounted, even to ₦0; on a scheme a blank amount means covered.
+  const lineValid = (l: DeskLine) =>
+    onScheme
+      ? l.schemeAmount.trim() === "" || parseNairaToKobo(l.schemeAmount) !== null
+      : l.unitPriceKobo === null
+        ? (parseNairaToKobo(l.amount) ?? 0) > 0
+        : parseNairaToKobo(l.amount) !== null;
+  const linesValid = lines.length > 0 && lines.every(lineValid);
   const canIssue =
     Boolean(shift) &&
     payerName.trim().length > 0 &&
@@ -465,15 +488,15 @@ export function CashierDesk({
           tellerOrTransferRef: ref.trim() || undefined,
           chequeNo: chequeNo.trim() || undefined,
           lines: lines.map((l) => {
-            // Covered lines go on the receipt at ₦0, tagged with the scheme.
-            const covered = onScheme;
-            const description = covered
-              ? [l.description.trim(), `[${insuranceScheme.toUpperCase()} Covered - Free]`].filter(Boolean).join(" ")
+            // Scheme lines are tagged with the scheme; covered ones go on the receipt at ₦0.
+            const covered = isCovered(l);
+            const description = onScheme
+              ? [l.description.trim(), `[${insuranceScheme.toUpperCase()}${covered ? " Covered - Free" : ""}]`].filter(Boolean).join(" ")
               : l.description.trim();
             return {
               serviceId: l.serviceId || null,
               qty: l.qty,
-              amount: covered ? "0" : l.amount ? l.amount : l.unitPriceKobo !== null ? (l.unitPriceKobo / 100).toFixed(2) : undefined,
+              amount: covered ? "0" : onScheme ? l.schemeAmount : l.amount,
               description: l.serviceId === null && description ? `${l.name} (${description})` : description || (l.serviceId === null ? l.name : undefined),
             };
           }),
@@ -535,7 +558,7 @@ export function CashierDesk({
       } else if (e.key === "p" || e.key === "P") {
         e.preventDefault();
         (patientSearchRef.current ?? patientClearRef.current)?.focus();
-      } else if (e.key >= "1" && e.key <= "4" && !onScheme) {
+      } else if (e.key >= "1" && e.key <= "4" && !noPayment) {
         e.preventDefault();
         choosePaymentMode(PAYMENT_MODES[Number(e.key) - 1]);
       }
@@ -682,7 +705,7 @@ export function CashierDesk({
     : !payerName.trim()
       ? "Enter who the money was received from."
       : !linesValid
-        ? "Enter an amount for every typed item."
+        ? "Enter a valid amount for every item."
         : total > 0 && !mode
           ? "Choose a payment mode (1–4)."
           : "Enter the cheque number.";
@@ -874,7 +897,7 @@ export function CashierDesk({
                   type="button"
                   aria-pressed={insuranceScheme === s}
                   onClick={() => chooseScheme(s)}
-                  title={s === "none" ? "Everything charged" : `${SCHEME_LABELS[s]}: everything covered, no payment`}
+                  title={s === "none" ? "Everything charged" : `${SCHEME_LABELS[s]}: covered unless you type an amount on a line`}
                   className={cn(
                     "h-[44px] rounded-lg border px-3 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
                     insuranceScheme === s ? SCHEME_CHIP[s].on : SCHEME_CHIP[s].off,
@@ -1064,7 +1087,7 @@ export function CashierDesk({
             ) : (
               <ul className="divide-y divide-border">
                 {lines.map((l) => {
-                  const covered = onScheme;
+                  const covered = isCovered(l);
                   const typed = l.unitPriceKobo === null;
                   const freeItem = l.serviceId === null && l.drugId === null;
                   const showNote = typed || noteOpen[l.key];
@@ -1088,7 +1111,7 @@ export function CashierDesk({
                           )}
                         </div>
                         <span className="shrink-0 pt-0.5 font-mono text-sm font-bold text-foreground">
-                          {covered ? <span className="font-sans font-semibold text-[var(--covered-text)]">Covered</span> : formatKobo(lineTotal(l))}
+                          {covered ? <span className="font-sans font-semibold text-[var(--covered-text)]">Covered</span> : formatKobo(chargedTotal(l))}
                         </span>
                       </div>
 
@@ -1101,15 +1124,15 @@ export function CashierDesk({
                             onChange={(e) => updateLine(l.key, { description: e.target.value })}
                             aria-label={`Note for ${l.name}`}
                           />
-                          {typed && !covered ? (
+                          {typed ? (
                             <div className="relative w-28 shrink-0">
                               <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-semibold text-muted-foreground">₦</span>
                               <Input
                                 className="h-[44px] pl-6 text-sm font-semibold"
                                 inputMode="decimal"
-                                placeholder="Amount"
-                                value={l.amount}
-                                onChange={(e) => updateLine(l.key, { amount: e.target.value })}
+                                placeholder={onScheme ? "Covered" : "Amount"}
+                                value={onScheme ? l.schemeAmount : l.amount}
+                                onChange={(e) => updateLine(l.key, onScheme ? { schemeAmount: e.target.value } : { amount: e.target.value })}
                                 aria-label={`Amount for ${l.name}`}
                               />
                             </div>
@@ -1144,7 +1167,25 @@ export function CashierDesk({
                           <Plus className="h-4 w-4" />
                         </Button>
                         {!typed ? (
-                          <span className="ml-1 truncate font-mono text-xs text-muted-foreground">@ {formatKobo(l.unitPriceKobo ?? 0)}</span>
+                          <>
+                            <span className="ml-1 font-mono text-xs text-muted-foreground">@</span>
+                            <div className="relative w-24 shrink-0">
+                              <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-sm font-semibold text-muted-foreground">₦</span>
+                              <Input
+                                className="h-[44px] pl-5 pr-1 font-mono text-sm font-semibold"
+                                inputMode="decimal"
+                                placeholder={onScheme ? "Covered" : "Price"}
+                                value={onScheme ? l.schemeAmount : l.amount}
+                                onChange={(e) => updateLine(l.key, onScheme ? { schemeAmount: e.target.value } : { amount: e.target.value })}
+                                aria-label={onScheme ? `Amount the patient pays for each ${l.name} (blank = covered)` : `Price for each ${l.name}`}
+                              />
+                            </div>
+                            {!onScheme && parseNairaToKobo(l.amount) !== l.unitPriceKobo ? (
+                              <span className="truncate font-mono text-xs text-muted-foreground line-through" title="List price">
+                                {formatKobo(l.unitPriceKobo ?? 0)}
+                              </span>
+                            ) : null}
+                          </>
                         ) : null}
                         <span className="flex-1" />
                         {!typed ? (
@@ -1213,9 +1254,9 @@ export function CashierDesk({
               </div>
             </div>
 
-            {onScheme ? (
+            {noPayment ? (
               <p className="flex min-h-[48px] items-center rounded-lg border border-[var(--patient-line)] bg-[var(--patient-tint)] px-3 text-sm font-semibold text-[var(--patient-text)]">
-                {SCHEME_LABELS[insuranceScheme]} patient: everything covered, no payment. Printing the receipt is optional.
+                {SCHEME_LABELS[insuranceScheme]} patient: everything covered, no payment. Type an amount on a line if the patient pays for it.
               </p>
             ) : (
             <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Payment mode">
@@ -1242,7 +1283,7 @@ export function CashierDesk({
             </div>
             )}
 
-            {!onScheme && mode && mode !== "cash" ? (
+            {!noPayment && mode && mode !== "cash" ? (
               <label className="flex items-center gap-2">
                 <span className="w-24 shrink-0 text-xs font-semibold text-muted-foreground">{refLabel}</span>
                 <Input
@@ -1271,7 +1312,7 @@ export function CashierDesk({
             <p className="flex flex-wrap justify-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground max-[759px]:hidden">
               <span><Kbd>/</Kbd> search</span>
               <span><Kbd>P</Kbd> patient</span>
-              {!onScheme ? <span><Kbd>1–4</Kbd> payment</span> : null}
+              {!noPayment ? <span><Kbd>1–4</Kbd> payment</span> : null}
               <span><Kbd>F9</Kbd> issue</span>
               <span><Kbd>Esc</Kbd> clear</span>
             </p>
