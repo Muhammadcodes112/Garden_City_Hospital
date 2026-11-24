@@ -1007,7 +1007,7 @@ export function CashierDesk({
             {showMostUsed ? (
               <div className="pb-2">
                 <h3 className={SECTION_HEADING}>Most used</h3>
-                <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-2">
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2">
                   {mostUsed.map((t) => {
                     const count = inSale.get(t.key);
                     return (
