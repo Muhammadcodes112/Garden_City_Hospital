@@ -103,7 +103,7 @@ export function ReceiptList({
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className={`font-mono text-base font-black ${voided ? "text-muted-foreground line-through" : "text-foreground"}`}>
+                  <p className={`font-sans tabular-nums [font-feature-settings:'tnum'] text-base font-black ${voided ? "text-muted-foreground line-through" : "text-foreground"}`}>
                     {formatKobo(r.totalKobo)}
                   </p>
                   {voided ? <Badge className="bg-rose-600 text-white text-[10px]">VOIDED</Badge> : null}

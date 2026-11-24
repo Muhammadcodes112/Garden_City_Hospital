@@ -57,7 +57,10 @@ type InsuranceScheme = "none" | "kachma" | "nhis";
 type Tile = {
   key: string;
   name: string;
+  /** Category or pack size; the item search matches on it. */
   sub: string;
+  /** Shown on the row only where it adds something: a drug's pack size. */
+  detail: string | null;
   priceKobo: number;
   folderColour: string | null;
   /** Unpriced service: a super admin must set its price before it can be sold. */
@@ -75,7 +78,10 @@ const MODE_ICONS: Record<PaymentMode, typeof Banknote> = {
   cheque: Landmark,
 };
 
-const SCHEME_LABELS: Record<InsuranceScheme, string> = { none: "Standard", kachma: "KACHMA", nhis: "NHIS" };
+/** Money is set in the sans face: the system monospace (Consolas) draws ₦ as a struck-through N. */
+const MONEY = "font-sans tabular-nums [font-feature-settings:'tnum']";
+
+const SCHEME_LABELS: Record<InsuranceScheme, string> ={ none: "Standard", kachma: "KACHMA", nhis: "NHIS" };
 
 const SCHEME_CHIP: Record<InsuranceScheme, { off: string; on: string }> = {
   none: {
@@ -126,6 +132,7 @@ function serviceTile(s: SaleService, category: string): Tile {
     key: `s:${s.id}`,
     name: s.name,
     sub: s.folderColour ? "Folder" : shortCategory(category),
+    detail: null,
     priceKobo: s.priceKobo,
     folderColour: s.folderColour,
     needsPrice: !s.allowCustomAmount && s.priceKobo <= 0,
@@ -135,10 +142,12 @@ function serviceTile(s: SaleService, category: string): Tile {
 }
 
 function drugTile(d: CashierDrugItem): Tile {
+  const pack = [d.strength, d.unit].filter(Boolean).join(" · ");
   return {
     key: `d:${d.id}`,
     name: d.name,
-    sub: [d.strength, d.unit].filter(Boolean).join(" · ") || "Drug",
+    sub: pack || "Drug",
+    detail: pack || null,
     priceKobo: Math.round(d.unitPrice * 100),
     folderColour: null,
     needsPrice: false,
@@ -178,6 +187,12 @@ function Notice({ children, onDismiss }: { children: React.ReactNode; onDismiss:
       </button>
     </div>
   );
+}
+
+const SECTION_HEADING = "py-1 text-[10px] font-bold uppercase tracking-[0.11em] text-muted-foreground";
+
+function Swatch({ colour }: { colour: string }) {
+  return <span className={cn("h-3 w-3 shrink-0 rounded-[3px] border", FOLDER_SWATCH[colour] ?? "bg-muted")} aria-hidden />;
 }
 
 function BarField({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
@@ -407,9 +422,10 @@ export function CashierDesk({
     }
     if (selectedCategory === DRUGS_TAB) return [{ title: "Drugs", tiles: drugTiles }];
     if (selectedCategory === ALL_TAB) {
+      // The most-used tiles sit above these lists, so leave them out here: nothing shows twice.
+      const pinned = new Set(mostUsed.map((t) => t.key));
       return [
-        ...(mostUsed.length ? [{ title: "Most used", tiles: mostUsed }] : []),
-        ...serviceTilesByCategory.map((c) => ({ title: shortCategory(c.name), tiles: c.tiles })),
+        ...serviceTilesByCategory.map((c) => ({ title: shortCategory(c.name), tiles: c.tiles.filter((t) => !pinned.has(t.key)) })),
         ...(drugTiles.length
           ? [{ title: "Drugs", tiles: drugTiles.slice(0, ALL_DRUGS_PREVIEW), more: Math.max(0, drugTiles.length - ALL_DRUGS_PREVIEW) }]
           : []),
@@ -418,6 +434,7 @@ export function CashierDesk({
     return serviceTilesByCategory.filter((c) => c.id === selectedCategory).map((c) => ({ title: shortCategory(c.name), tiles: c.tiles }));
   }, [normalizedSearch, selectedCategory, serviceTilesByCategory, drugTiles, mostUsed]);
 
+  const showMostUsed = !normalizedSearch && selectedCategory === ALL_TAB && mostUsed.length > 0;
   const firstMatch = normalizedSearch ? groups[0]?.tiles[0] : undefined;
 
   /** How many of each catalogue entry are already in the sale, for the tile badges. */
@@ -429,6 +446,18 @@ export function CashierDesk({
     }
     return m;
   }, [lines]);
+
+  function priceLabel(t: Tile) {
+    if (t.needsPrice) return <span className="font-semibold text-[var(--scheme-kachma-text)]">Set price</span>;
+    if (onScheme) return <span className="font-semibold text-[var(--covered-text)]">Covered</span>;
+    if (t.typed) return <span className="font-semibold text-muted-foreground">Type amount</span>;
+    return <span className={cn(MONEY, "font-bold text-foreground")}>{formatKobo(t.priceKobo)}</span>;
+  }
+
+  function itemLabel(t: Tile, count: number | undefined) {
+    const price = t.needsPrice ? "price not set" : onScheme ? "covered" : t.typed ? "type amount" : formatKobo(t.priceKobo);
+    return `${t.name}, ${price}${count ? `, ${count} in sale` : ""}`;
+  }
 
   // --- Totals ----------------------------------------------------------------
   const chargedTotal = (l: DeskLine) => (onScheme ? schemeLineTotal(l) : lineTotal(l));
@@ -683,7 +712,7 @@ export function CashierDesk({
           </span>
         </button>
         <BarField label="Taken">
-          <span className="font-mono text-base">{formatKobo(shift.totalKobo)}</span>
+          <span className={cn(MONEY, "text-base")}>{formatKobo(shift.totalKobo)}</span>
         </BarField>
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-2">
@@ -716,7 +745,7 @@ export function CashierDesk({
 
       <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] gap-2 sm:gap-3 min-[1080px]:grid-cols-[minmax(0,1fr)_400px] min-[1080px]:grid-rows-[minmax(0,1fr)]">
         {/* CATALOGUE */}
-        <section aria-label="Services and drugs" className="flex min-h-0 flex-col gap-2 rounded-xl border border-border bg-card p-2 shadow-2xs min-[760px]:p-3">
+        <section aria-label="Services and drugs" className="flex min-h-0 flex-col gap-1.5 rounded-xl border border-border bg-card p-2 shadow-2xs">
           {shift.stale && !staleDismissed ? (
             <Notice onDismiss={() => setStaleDismissed(true)}>
               This shift has been open over {STALE_SHIFT_HOURS} hours and has been flagged to management. Close it if your shift has ended.
@@ -909,39 +938,14 @@ export function CashierDesk({
             </div>
           </div>
 
-          {/* Category tabs */}
-          <div className="-mx-1 flex shrink-0 gap-1.5 overflow-x-auto px-1 py-0.5 scrollbar-none">
-            {tabs.map((t) => {
-              const active = !normalizedSearch && selectedCategory === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => {
-                    setSelectedCategory(t.id);
-                    setItemSearch("");
-                  }}
-                  className={cn(
-                    "flex h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    active ? "border-brand-green bg-brand-green text-white" : "border-border bg-background text-foreground hover:bg-muted",
-                  )}
-                >
-                  {t.label}
-                  <span className={cn("rounded-full px-1.5 font-mono text-[11px]", active ? "bg-white/20 text-white" : "bg-muted text-muted-foreground")}>{t.count}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Item search */}
-          <div className="flex shrink-0 gap-2">
-            <div className="relative flex-1">
+          {/* Item search + category chips + Custom, on one row */}
+          <div className="flex shrink-0 items-center gap-2 max-[759px]:flex-wrap">
+            <div className="relative min-w-[200px] flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 ref={itemSearchRef}
-                className="h-[44px] bg-background pl-9 pr-16 text-sm"
-                placeholder="Search services and drugs — Enter adds the first match"
+                className="h-[38px] bg-background pl-9 pr-10 text-sm"
+                placeholder="Search services and drugs"
                 value={itemSearch}
                 onChange={(e) => setItemSearch(e.target.value)}
                 onKeyDown={(e) => {
@@ -961,7 +965,7 @@ export function CashierDesk({
                     setItemSearch("");
                     itemSearchRef.current?.focus();
                   }}
-                  className="absolute right-1 top-1/2 flex h-[44px] w-[44px] -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="absolute right-0 top-1/2 flex h-[38px] w-[38px] -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   aria-label="Clear search"
                 >
                   <X className="h-4 w-4" />
@@ -970,13 +974,71 @@ export function CashierDesk({
                 <Kbd className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 max-[759px]:hidden">/</Kbd>
               )}
             </div>
-            <Button type="button" variant="outline" className="h-[44px] gap-1 px-3 text-sm font-semibold" onClick={() => addCustomItem("Custom Payment")}>
+            <div className="-my-1 flex min-w-0 gap-1 overflow-x-auto py-1 scrollbar-none max-[759px]:order-last max-[759px]:w-full">
+              {tabs.map((t) => {
+                const active = !normalizedSearch && selectedCategory === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      setSelectedCategory(t.id);
+                      setItemSearch("");
+                    }}
+                    className={cn(
+                      "flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      active ? "border-brand-green bg-brand-green text-white" : "border-border bg-background text-foreground hover:bg-muted",
+                    )}
+                  >
+                    {t.label}
+                    <span className={cn("text-[11px] font-medium tabular-nums", active ? "text-white/75" : "text-muted-foreground")}>{t.count}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <Button type="button" variant="outline" className="h-[38px] shrink-0 gap-1 px-3 text-sm font-semibold" onClick={() => addCustomItem("Custom Payment")}>
               <Plus className="h-4 w-4" /> Custom
             </Button>
           </div>
 
-          {/* Tiles: the only thing on the page that scrolls */}
-          <div className="-mr-1 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+          {/* The catalogue: the only thing on the page that scrolls */}
+          <div className="-mr-1 min-h-0 flex-1 overflow-y-auto pr-1">
+            {showMostUsed ? (
+              <div className="pb-2">
+                <h3 className={SECTION_HEADING}>Most used</h3>
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-2">
+                  {mostUsed.map((t) => {
+                    const count = inSale.get(t.key);
+                    return (
+                      <button
+                        key={t.key}
+                        type="button"
+                        onClick={() => addTile(t)}
+                        aria-label={itemLabel(t, count)}
+                        className={cn(
+                          "relative flex min-h-[66px] flex-col justify-center gap-1 rounded-lg border bg-background px-2.5 py-2 text-left transition-colors hover:bg-brand-green/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:bg-brand-green/15",
+                          count ? "border-brand-green/60" : "border-border hover:border-brand-green/60",
+                          t.needsPrice && "bg-muted/60",
+                        )}
+                      >
+                        <span className={cn("flex min-w-0 items-center gap-1.5", count ? "pr-6" : "")}>
+                          {t.folderColour ? <Swatch colour={t.folderColour} /> : null}
+                          <span className="truncate text-[13px] font-semibold leading-tight text-foreground">{t.name}</span>
+                        </span>
+                        <span className="text-xs">{priceLabel(t)}</span>
+                        {count ? (
+                          <span className="absolute right-1.5 top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-green px-1 font-mono text-[11px] font-bold text-white" aria-hidden>
+                            {count}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
             {groups.length === 0 ? (
               <div className="py-8 text-center text-sm text-muted-foreground">
                 <p>Nothing matches &quot;{itemSearch}&quot;.</p>
@@ -994,8 +1056,8 @@ export function CashierDesk({
               </div>
             ) : (
               groups.map((g) => (
-                <div key={g.title}>
-                  <h3 className="mb-1.5 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                <div key={g.title} className="pb-2">
+                  <h3 className={cn(SECTION_HEADING, "sticky top-0 z-10 flex items-center justify-between bg-card")}>
                     {g.title}
                     {g.more ? (
                       <button
@@ -1007,45 +1069,26 @@ export function CashierDesk({
                       </button>
                     ) : null}
                   </h3>
-                  <div className="grid grid-cols-[repeat(auto-fill,minmax(178px,1fr))] gap-2">
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(290px,1fr))] gap-x-[18px]">
                     {g.tiles.map((t) => {
                       const count = inSale.get(t.key);
-                      const covered = onScheme && !t.needsPrice;
                       return (
                         <button
                           key={t.key}
                           type="button"
                           onClick={() => addTile(t)}
-                          aria-label={`${t.name}, ${t.needsPrice ? "price not set" : covered ? "covered" : t.typed ? "type amount" : formatKobo(t.priceKobo)}${count ? `, ${count} in sale` : ""}`}
+                          aria-label={itemLabel(t, count)}
                           className={cn(
-                            "relative flex min-h-[72px] flex-col justify-between gap-1.5 rounded-lg border bg-background p-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98]",
-                            count ? "border-brand-green/60" : "border-border hover:border-brand-green/60",
-                            t.needsPrice ? "bg-muted/60" : "hover:bg-muted/50",
+                            "relative flex min-h-[44px] min-w-0 items-center gap-2 border-b border-border px-2 py-1.5 text-left text-sm transition-colors hover:bg-brand-green/10 focus-visible:z-[5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-brand-green/15",
+                            t.needsPrice && "bg-muted/60",
                           )}
                         >
-                          <span className={cn("line-clamp-2 text-[13px] font-semibold leading-tight text-foreground", count ? "pr-7" : "")}>{t.name}</span>
-                          <span className="flex items-end justify-between gap-2 text-xs">
-                            <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                              {t.folderColour ? (
-                                <span className={cn("h-[13px] w-[13px] shrink-0 rounded-[3px] border", FOLDER_SWATCH[t.folderColour] ?? "bg-muted")} aria-hidden />
-                              ) : null}
-                              <span className="truncate">{t.sub}</span>
-                            </span>
-                            {t.needsPrice ? (
-                              <span className="shrink-0 font-semibold text-[var(--scheme-kachma-text)]">Set price</span>
-                            ) : covered ? (
-                              <span className="shrink-0 font-semibold text-[var(--covered-text)]">Covered</span>
-                            ) : t.typed ? (
-                              <span className="shrink-0 font-semibold text-muted-foreground">Type amount</span>
-                            ) : (
-                              <span className="shrink-0 font-mono font-bold text-foreground">{formatKobo(t.priceKobo)}</span>
-                            )}
-                          </span>
-                          {count ? (
-                            <span className="absolute right-1.5 top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-green px-1 font-mono text-[11px] font-bold text-white" aria-hidden>
-                              {count}
-                            </span>
-                          ) : null}
+                          {count ? <span className="absolute inset-y-0 left-0 w-[3px] bg-brand-green" aria-hidden /> : null}
+                          {t.folderColour ? <Swatch colour={t.folderColour} /> : null}
+                          <span className="min-w-0 flex-1 truncate font-medium text-foreground">{t.name}</span>
+                          {t.detail ? <span className="max-w-[40%] shrink-0 truncate text-[11px] text-muted-foreground">{t.detail}</span> : null}
+                          {count ? <span className="shrink-0 font-mono text-xs font-bold text-brand-green dark:text-emerald-400">×{count}</span> : null}
+                          <span className="min-w-[62px] shrink-0 text-right text-[13px]">{priceLabel(t)}</span>
                         </button>
                       );
                     })}
@@ -1094,29 +1137,17 @@ export function CashierDesk({
                   return (
                     <li key={l.key} className="py-2">
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                          {freeItem ? (
-                            <Input
-                              className="h-[44px] px-2 text-sm font-semibold"
-                              value={l.name}
-                              placeholder="Item name (e.g. Medical Report)"
-                              onChange={(e) => updateLine(l.key, { name: e.target.value })}
-                              aria-label="Item name"
-                            />
-                          ) : (
-                            <p className="text-sm font-semibold leading-tight text-foreground">
-                              {l.name}
-                              {l.drugId && l.description ? <span className="ml-1 text-xs font-normal text-muted-foreground">{l.description}</span> : null}
-                            </p>
-                          )}
-                        </div>
-                        <span className="shrink-0 pt-0.5 font-mono text-sm font-bold text-foreground">
+                        <p className="min-w-0 flex-1 text-sm font-semibold leading-tight text-foreground">
+                          {l.name}
+                          {l.drugId && l.description ? <span className="ml-1 text-xs font-normal text-muted-foreground">{l.description}</span> : null}
+                        </p>
+                        <span className={cn(MONEY, "shrink-0 pt-0.5 text-sm font-bold text-foreground")}>
                           {covered ? <span className="font-sans font-semibold text-[var(--covered-text)]">Covered</span> : formatKobo(chargedTotal(l))}
                         </span>
                       </div>
 
                       {showNote ? (
-                        <div className="mt-1.5 flex gap-2">
+                        <div className={cn("mt-1.5 gap-2", typed ? "grid grid-cols-[1fr_104px]" : "flex")}>
                           <Input
                             className="h-[44px] min-w-0 flex-1 text-sm"
                             placeholder={typed ? "What is this payment for?" : "Note on the receipt (optional)"}
@@ -1125,10 +1156,10 @@ export function CashierDesk({
                             aria-label={`Note for ${l.name}`}
                           />
                           {typed ? (
-                            <div className="relative w-28 shrink-0">
+                            <div className="relative">
                               <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-semibold text-muted-foreground">₦</span>
                               <Input
-                                className="h-[44px] pl-6 text-sm font-semibold"
+                                className={cn(MONEY, "h-[44px] pl-6 text-sm font-semibold")}
                                 inputMode="decimal"
                                 placeholder={onScheme ? "Covered" : "Amount"}
                                 value={onScheme ? l.schemeAmount : l.amount}
@@ -1141,38 +1172,43 @@ export function CashierDesk({
                       ) : null}
 
                       <div className="mt-1 flex items-center gap-1">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="icon"
-                          className="h-[44px] w-[44px]"
-                          disabled={l.qty <= 1}
-                          onClick={() => updateLine(l.key, { qty: l.qty - 1 })}
-                          aria-label={`Decrease quantity of ${l.name}`}
-                        >
-                          <Minus className="h-4 w-4" />
-                        </Button>
-                        <span className="w-8 text-center font-mono text-sm font-bold" aria-label="Quantity">
-                          {l.qty}
-                        </span>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="icon"
-                          className="h-[44px] w-[44px]"
-                          disabled={l.qty >= 999}
-                          onClick={() => updateLine(l.key, { qty: l.qty + 1 })}
-                          aria-label={`Increase quantity of ${l.name}`}
-                        >
-                          <Plus className="h-4 w-4" />
-                        </Button>
+                        {/* A custom amount is typed, not multiplied: no quantity. */}
+                        {!freeItem ? (
+                          <>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="icon"
+                              className="h-[44px] w-[44px]"
+                              disabled={l.qty <= 1}
+                              onClick={() => updateLine(l.key, { qty: l.qty - 1 })}
+                              aria-label={`Decrease quantity of ${l.name}`}
+                            >
+                              <Minus className="h-4 w-4" />
+                            </Button>
+                            <span className="w-8 text-center font-mono text-sm font-bold" aria-label="Quantity">
+                              {l.qty}
+                            </span>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="icon"
+                              className="h-[44px] w-[44px]"
+                              disabled={l.qty >= 999}
+                              onClick={() => updateLine(l.key, { qty: l.qty + 1 })}
+                              aria-label={`Increase quantity of ${l.name}`}
+                            >
+                              <Plus className="h-4 w-4" />
+                            </Button>
+                          </>
+                        ) : null}
                         {!typed ? (
                           <>
                             <span className="ml-1 font-mono text-xs text-muted-foreground">@</span>
                             <div className="relative w-24 shrink-0">
                               <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-sm font-semibold text-muted-foreground">₦</span>
                               <Input
-                                className="h-[44px] pl-5 pr-1 font-mono text-sm font-semibold"
+                                className={cn(MONEY, "h-[44px] pl-5 pr-1 text-sm font-semibold")}
                                 inputMode="decimal"
                                 placeholder={onScheme ? "Covered" : "Price"}
                                 value={onScheme ? l.schemeAmount : l.amount}
@@ -1181,7 +1217,7 @@ export function CashierDesk({
                               />
                             </div>
                             {!onScheme && parseNairaToKobo(l.amount) !== l.unitPriceKobo ? (
-                              <span className="truncate font-mono text-xs text-muted-foreground line-through" title="List price">
+                              <span className={cn(MONEY, "truncate text-xs text-muted-foreground line-through")} title="List price">
                                 {formatKobo(l.unitPriceKobo ?? 0)}
                               </span>
                             ) : null}
@@ -1237,18 +1273,18 @@ export function CashierDesk({
               {coveredKobo > 0 ? (
                 <div className="flex justify-between text-sm text-[var(--covered-text)]">
                   <span className="font-semibold">Covered by {SCHEME_LABELS[insuranceScheme]}</span>
-                  <span className="font-mono font-semibold">{formatKobo(coveredKobo)}</span>
+                  <span className={cn(MONEY, "font-semibold")}>{formatKobo(coveredKobo)}</span>
                 </div>
               ) : null}
               <div className="flex justify-between text-sm text-muted-foreground">
                 <span>
                   {chargedQty} {chargedQty === 1 ? "item" : "items"}
                 </span>
-                <span className="font-mono">{formatKobo(total)}</span>
+                <span className={MONEY}>{formatKobo(total)}</span>
               </div>
               <div className="flex items-baseline justify-between">
                 <span className="text-sm font-bold text-foreground">To pay</span>
-                <span className="font-mono text-[32px] font-black leading-none text-foreground" aria-live="polite">
+                <span className={cn(MONEY, "text-[32px] font-black leading-none text-foreground")} aria-live="polite">
                   {formatKobo(total)}
                 </span>
               </div>
@@ -1396,7 +1432,7 @@ export function CashierDesk({
                 </div>
                 <div className="rounded-lg bg-muted/50 p-2.5">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Total taken</p>
-                  <p className="font-mono text-lg font-black">{formatKobo(closeSummary.totals.issuedKobo)}</p>
+                  <p className={cn(MONEY, "text-lg font-black")}>{formatKobo(closeSummary.totals.issuedKobo)}</p>
                 </div>
               </div>
               <table className="w-full">
@@ -1405,7 +1441,7 @@ export function CashierDesk({
                     <tr key={m}>
                       <td className="py-1 text-muted-foreground">{PAYMENT_MODE_LABELS[m]}</td>
                       <td className="py-1 text-right text-muted-foreground">{closeSummary.byMode[m].count}</td>
-                      <td className="py-1 text-right font-mono font-semibold">{formatKobo(closeSummary.byMode[m].totalKobo)}</td>
+                      <td className={cn(MONEY, "py-1 text-right font-semibold")}>{formatKobo(closeSummary.byMode[m].totalKobo)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1428,9 +1464,9 @@ export function CashierDesk({
                 </div>
               ) : null}
               <div className="rounded-lg border border-border p-2.5">
-                <div className="flex justify-between"><span className="text-muted-foreground">Opening float</span><span className="font-mono">{formatKobo(closeSummary.cash.openingFloatKobo)}</span></div>
-                <div className="flex justify-between"><span className="text-muted-foreground">+ Cash receipts (voids excluded)</span><span className="font-mono">{formatKobo(closeSummary.cash.cashTakenKobo)}</span></div>
-                <div className="mt-1 flex justify-between border-t border-border pt-1 font-bold"><span>Expected cash in drawer</span><span className="font-mono">{formatKobo(closeSummary.cash.expectedCashKobo)}</span></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Opening float</span><span className={MONEY}>{formatKobo(closeSummary.cash.openingFloatKobo)}</span></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">+ Cash receipts (voids excluded)</span><span className={MONEY}>{formatKobo(closeSummary.cash.cashTakenKobo)}</span></div>
+                <div className="mt-1 flex justify-between border-t border-border pt-1 font-bold"><span>Expected cash in drawer</span><span className={MONEY}>{formatKobo(closeSummary.cash.expectedCashKobo)}</span></div>
               </div>
               <div className="space-y-1">
                 <Label htmlFor="counted">Cash you counted in the drawer</Label>
