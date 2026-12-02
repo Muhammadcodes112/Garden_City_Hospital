@@ -42,6 +42,7 @@ import { softDeleteRecord, bulkSoftDeleteRecords } from "@/lib/actions/records-a
 import { PdfPreviewDialog } from "@/components/forms/pdf-preview-dialog";
 import { ShareDialog } from "@/components/forms/share-dialog";
 import { BulkSendToColleaguePanel } from "@/components/records/bulk-send-panel";
+import { SchemeChip } from "@/components/patients/scheme-chip";
 import { toast } from "sonner";
 
 type Props = {
@@ -438,8 +439,9 @@ export function RecordsView({ isSuperAdmin, currentUserId, adminUsers }: Props) 
                           />
                         </td>
                         <td className="p-3">
-                          <div className="font-semibold text-foreground">
-                            {record.patient.surname}, {record.patient.firstNames}
+                          <div className="font-semibold text-foreground flex flex-wrap items-center gap-1.5">
+                            <span>{record.patient.surname}, {record.patient.firstNames}</span>
+                            <SchemeChip scheme={record.patient.scheme} companyName={record.patient.companyName} schemeValidTo={record.patient.schemeValidTo} />
                           </div>
                           <div className="text-[11px] text-muted-foreground font-mono">
                             {record.patient.hospitalNumber}
@@ -546,8 +548,9 @@ export function RecordsView({ isSuperAdmin, currentUserId, adminUsers }: Props) 
                           className="mt-0.5"
                         />
                         <div>
-                          <div className="font-bold text-sm text-foreground">
-                            {record.patient.surname}, {record.patient.firstNames}
+                          <div className="font-bold text-sm text-foreground flex flex-wrap items-center gap-1.5">
+                            <span>{record.patient.surname}, {record.patient.firstNames}</span>
+                            <SchemeChip scheme={record.patient.scheme} companyName={record.patient.companyName} schemeValidTo={record.patient.schemeValidTo} />
                           </div>
                           <div className="text-xs text-muted-foreground font-mono">
                             {record.patient.hospitalNumber}

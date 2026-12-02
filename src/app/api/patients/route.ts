@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireStaff } from "@/lib/authz";
 import { db } from "@/db";
 import { patients, formRecords } from "@/db/schema";
-import { eq, ilike, or, desc, sql } from "drizzle-orm";
+import { eq, ilike, isNull, or, desc, sql } from "drizzle-orm";
 import { NIGERIAN_PHONE_MESSAGE, isValidNigerianPhone } from "@/lib/validators/phone";
+import { schemeFieldsSchema } from "@/lib/patient-scheme";
 
 export async function GET(req: NextRequest) {
   await requireStaff();
@@ -11,6 +12,8 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const q = searchParams.get("q")?.trim().toLowerCase() || "";
   const statusFilter = searchParams.get("status") || "all";
+  // "unset": patients whose scheme the front desk hasn't confirmed yet (the Step 25 backlog).
+  const schemeFilter = searchParams.get("scheme");
   const limit = Math.min(parseInt(searchParams.get("limit") || "50", 10), 100);
   const page = Math.max(parseInt(searchParams.get("page") || "1", 10), 1);
   const offset = (page - 1) * limit;
@@ -42,6 +45,10 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    if (schemeFilter === "unset") {
+      conditions.push(isNull(patients.schemeSetAt));
+    }
+
     const patientList = await db
       .select()
       .from(patients)
@@ -57,9 +64,15 @@ export async function GET(req: NextRequest) {
 
     const total = Number(totalCountObj?.count || 0);
 
+    const [schemeUnset] = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(patients)
+      .where(isNull(patients.schemeSetAt));
+
     return NextResponse.json({
       items: patientList,
       total,
+      schemeUnsetCount: Number(schemeUnset?.count || 0),
       page,
       limit,
       totalPages: Math.ceil(total / limit) || 1,
@@ -114,6 +127,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: `Next of Kin Phone: ${NIGERIAN_PHONE_MESSAGE}` }, { status: 400 });
     }
 
+    const scheme = schemeFieldsSchema.safeParse({
+      scheme: body.scheme ?? "self_paying",
+      schemeNumber: body.schemeNumber,
+      schemeValidTo: body.schemeValidTo,
+      companyName: body.companyName,
+    });
+    if (!scheme.success) {
+      return NextResponse.json({ error: scheme.error.issues[0]?.message ?? "Invalid payment scheme" }, { status: 400 });
+    }
+
     // Auto-generate Hospital Number if not provided
     let mrn = hospitalNumber?.trim();
     if (!mrn) {
@@ -149,6 +172,9 @@ export async function POST(req: NextRequest) {
         allergies: allergies || "",
         status: status || "Outpatient",
         doctor: doctor || "",
+        ...scheme.data,
+        // Registered without a scheme in the request (older clients): leave it in the "not set" backlog.
+        schemeSetAt: body.scheme ? new Date() : null,
         lastVisit: new Date().toISOString().split("T")[0],
         caseFileData: caseFileData || {
           hospitalHistory: [],

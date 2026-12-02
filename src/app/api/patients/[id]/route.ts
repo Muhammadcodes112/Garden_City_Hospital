@@ -5,6 +5,7 @@ import { patients, formRecords, patientPayments, patientVitals, receipts, user, 
 import { and, eq, desc, isNull, sql } from "drizzle-orm";
 import { NIGERIAN_PHONE_MESSAGE, isValidNigerianPhone } from "@/lib/validators/phone";
 import { deletePatientsCascade } from "@/lib/patient-deletion";
+import { schemeFieldsSchema } from "@/lib/patient-scheme";
 
 export async function GET(
   req: NextRequest,
@@ -97,10 +98,23 @@ export async function PUT(
       return NextResponse.json({ error: `Next of Kin Phone: ${NIGERIAN_PHONE_MESSAGE}` }, { status: 400 });
     }
 
+    // The scheme is saved as a block: validated together, and stamped as set by the desk.
+    const { scheme, schemeNumber, schemeValidTo, companyName, ...rest } = body;
+    delete rest.schemeSetAt; // stamped here, never taken from the request
+    let schemeUpdate = {};
+    if (scheme !== undefined) {
+      const parsed = schemeFieldsSchema.safeParse({ scheme, schemeNumber, schemeValidTo, companyName });
+      if (!parsed.success) {
+        return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid payment scheme" }, { status: 400 });
+      }
+      schemeUpdate = { ...parsed.data, schemeSetAt: new Date() };
+    }
+
     const [updated] = await db
       .update(patients)
       .set({
-        ...body,
+        ...rest,
+        ...schemeUpdate,
         updatedAt: new Date(),
       })
       .where(eq(patients.id, id))

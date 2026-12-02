@@ -6,6 +6,7 @@ import { cashierShifts, receiptLines, receiptPrints, receipts, user } from "@/db
 import { requireCashierArea } from "@/lib/authz";
 import { renderPdf } from "@/lib/pdf";
 import { receiptPdfFilename, receiptPdfHtml } from "@/lib/pdf-templates/receipt";
+import { SCHEME_LABELS } from "@/lib/patient-scheme";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -43,6 +44,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
       voidReason: receipts.voidReason,
       voidedAt: receipts.voidedAt,
       voidedByName: voider.name,
+      scheme: receipts.scheme,
+      schemeNumber: receipts.schemeNumber,
+      companyName: receipts.companyName,
     })
     .from(receipts)
     .innerJoin(issuer, eq(receipts.issuedBy, issuer.id))
@@ -56,7 +60,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   }
 
   const lines = await db
-    .select({ description: receiptLines.description, qty: receiptLines.qty })
+    .select({ description: receiptLines.description, qty: receiptLines.qty, lineTotalKobo: receiptLines.lineTotalKobo, coveredKobo: receiptLines.coveredKobo })
     .from(receiptLines)
     .where(eq(receiptLines.receiptId, id))
     .orderBy(asc(receiptLines.id));
@@ -89,6 +93,16 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     payerName: r.payerName,
     totalKobo: r.totalKobo,
     amountInWords: r.amountInWords,
+    scheme:
+      r.scheme && r.scheme !== "self_paying"
+        ? {
+            label: r.scheme === "company" && r.companyName ? r.companyName : SCHEME_LABELS[r.scheme],
+            schemeNumber: r.schemeNumber,
+            numberLabel: r.scheme === "company" ? "HMO no." : "enrollee",
+            valueKobo: lines.reduce((s, l) => s + l.lineTotalKobo, 0),
+            coveredKobo: lines.reduce((s, l) => s + l.coveredKobo, 0),
+          }
+        : null,
     paymentMode: r.paymentMode,
     tellerOrTransferRef: r.tellerOrTransferRef,
     chequeNo: r.chequeNo,

@@ -43,14 +43,24 @@
 
   /* Cashier desk scheme chips and status text. Every text/fill pair here is
      checked for 4.5:1 contrast in both themes. */
-  --scheme-kachma-tint: #fbf0dc;
+  --scheme-kachma-tint: #fbf1dd;
   --scheme-kachma-line: #e8dcc2;
   --scheme-kachma-text: #8a5a00;
   --scheme-kachma-solid: #8a5a00;
-  --scheme-nhis-tint: #e4edf8;
+  --scheme-nhis-tint: #e5eef8;
   --scheme-nhis-line: #c7d9ee;
   --scheme-nhis-text: #17528f;
   --scheme-nhis-solid: #1a5fa8;
+  /* Patient scheme chips (Step 25): company, self-paying, and an expired scheme. */
+  --scheme-company-tint: #e6f1ea;
+  --scheme-company-line: #bcd9c6;
+  --scheme-company-text: #086639;
+  --scheme-self-tint: #f1f5f9;
+  --scheme-self-line: #d5dce5;
+  --scheme-self-text: #334155;
+  --scheme-expired-tint: #fde8e8;
+  --scheme-expired-line: #f2c0c0;
+  --scheme-expired-text: #a11a1a;
   --notice-tint: #fbf0dc;
   --notice-line: #e8dcc2;
   --notice-text: #6b4500;
@@ -94,6 +104,15 @@
   --scheme-nhis-tint: #10243d;
   --scheme-nhis-line: #24466f;
   --scheme-nhis-text: #a8cbf2;
+  --scheme-company-tint: #0d2a1b;
+  --scheme-company-line: #1f5a3a;
+  --scheme-company-text: #86dcaa;
+  --scheme-self-tint: #1e293b;
+  --scheme-self-line: #334155;
+  --scheme-self-text: #cbd5e1;
+  --scheme-expired-tint: #3b1114;
+  --scheme-expired-line: #6e2026;
+  --scheme-expired-text: #f5a3a3;
   --notice-tint: #3a2a0c;
   --notice-line: #6b4e16;
   --notice-text: #f2c46d;

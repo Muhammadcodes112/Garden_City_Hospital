@@ -41,6 +41,7 @@ import { PatientCaseFileModal, type PatientRecord } from "@/components/patients/
 import { ExportPatientsModal } from "@/components/patients/export-patients-modal";
 import { BulkSendPatientFilesPanel } from "@/components/patients/bulk-send-patient-files-panel";
 import { PatientReceipts, PatientVitals, RecentRecordsList } from "@/components/patients/patient-history";
+import { SchemeChip } from "@/components/patients/scheme-chip";
 import { bulkDeletePatients } from "@/lib/actions/patients";
 import { useSession } from "@/lib/auth-client";
 import { formatDate } from "@/lib/date";
@@ -59,6 +60,9 @@ export function PatientsView() {
   // Filters state
   const [query, setQuery] = useState("");
   const [activeTab, setActiveTab] = useState<string>("all");
+  // Front-desk backlog: records whose payment scheme hasn't been confirmed since Step 25.
+  const [schemeUnsetOnly, setSchemeUnsetOnly] = useState(false);
+  const [schemeUnsetCount, setSchemeUnsetCount] = useState(0);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -85,6 +89,7 @@ export function PatientsView() {
       const params = new URLSearchParams();
       if (query) params.set("q", query);
       if (activeTab !== "all") params.set("status", activeTab);
+      if (schemeUnsetOnly) params.set("scheme", "unset");
       params.set("page", page.toString());
       params.set("limit", "15");
 
@@ -94,6 +99,7 @@ export function PatientsView() {
         setPatients(data.items || []);
         setTotal(data.total || 0);
         setTotalPages(data.totalPages || 1);
+        setSchemeUnsetCount(data.schemeUnsetCount || 0);
 
         // Auto-select first patient if none selected
         if (data.items && data.items.length > 0 && !selectedPatient) {
@@ -180,7 +186,7 @@ export function PatientsView() {
 
   useEffect(() => {
     fetchPatients();
-  }, [query, activeTab, page]);
+  }, [query, activeTab, schemeUnsetOnly, page]);
 
   // Deep link from elsewhere (e.g. the dashboard's "Open file" action): open a
   // specific patient's case file directly, even if it isn't on the current page.
@@ -339,7 +345,19 @@ export function PatientsView() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+          <button
+            type="button"
+            aria-pressed={schemeUnsetOnly}
+            onClick={() => { setSchemeUnsetOnly((v) => !v); setPage(1); }}
+            className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
+              schemeUnsetOnly
+                ? "border-foreground bg-foreground text-background"
+                : "border-border bg-background text-foreground hover:bg-muted"
+            }`}
+          >
+            Scheme not set <span className="ml-1 text-[11px] font-semibold opacity-70">{schemeUnsetCount}</span>
+          </button>
           <div className="text-[11px] font-semibold text-muted-foreground">
             Showing <strong className="text-foreground">{patients.length}</strong> active patient records
           </div>
@@ -425,8 +443,9 @@ export function PatientsView() {
                                 {initials}
                               </div>
                               <div className="min-w-0">
-                                <div className="font-bold text-foreground text-xs break-words">
-                                  {p.firstNames} {p.surname}
+                                <div className="font-bold text-foreground text-xs break-words flex flex-wrap items-center gap-1.5">
+                                  <span>{p.firstNames} {p.surname}</span>
+                                  <SchemeChip scheme={p.scheme} companyName={p.companyName} schemeValidTo={p.schemeValidTo} />
                                 </div>
                                 <div className="text-[11px] text-muted-foreground font-mono">
                                   {p.hospitalNumber || "MRN-PENDING"}
@@ -490,6 +509,7 @@ export function PatientsView() {
                             <div className="font-bold text-foreground text-xs truncate">
                               {p.firstNames} {p.surname}
                             </div>
+                            <SchemeChip scheme={p.scheme} companyName={p.companyName} schemeValidTo={p.schemeValidTo} />
                             <div className="text-[11px] text-muted-foreground font-mono">
                               {p.hospitalNumber || "MRN-PENDING"}
                             </div>
@@ -544,6 +564,12 @@ export function PatientsView() {
                   {selectedPatient.hospitalNumber} · {selectedPatient.age ? `${selectedPatient.age} yrs` : "Age —"} · {selectedPatient.sex || "Sex —"}
                 </p>
                 <div className="flex flex-wrap gap-1.5 mt-2.5">
+                  <SchemeChip
+                    scheme={selectedPatient.scheme}
+                    companyName={selectedPatient.companyName}
+                    schemeValidTo={selectedPatient.schemeValidTo}
+                    className="text-[11px] px-2 py-0.5"
+                  />
                   {getStatusBadge(selectedPatient.status)}
                   <Badge variant="secondary" className="text-[10px] font-bold text-rose-800 bg-rose-50 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300">
                     Blood {selectedPatient.bloodGroup || "—"}

@@ -17,6 +17,7 @@ const STAFF_PAGES = [
   "/users",
   "/activity",
   "/price-list",
+  "/claims",
   "/metrics",
   "/settings",
   "/cashier",

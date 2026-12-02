@@ -19,10 +19,11 @@ import { seedInventoryIfNeeded, DEFAULT_NIGERIAN_INVENTORY } from "@/lib/invento
 import { logEvent } from "@/lib/activity";
 import { formatKobo, parseNairaToKobo, MAX_PRICE_KOBO } from "@/lib/money";
 import { STALE_SHIFT_HOURS, describeVariance, isWithinCashierVoidWindow } from "@/lib/cashier-policy";
-import { buildShiftReport, openShiftOf, type ShiftReportSnapshot } from "@/lib/cashier-service";
+import { buildShiftReport, closeShiftAs, openShiftOf, type ShiftReportSnapshot } from "@/lib/cashier-service";
 import { getOrCreateDmConversation, insertMessageWithAttachment } from "@/lib/messages";
 import { emailProvider } from "@/lib/notifications/email";
 import { formatReceiptNo, type PaymentMode } from "@/lib/validators/cashier";
+import type { PatientScheme } from "@/lib/patient-scheme";
 
 // Everything here runs through getCashierDb() — the restricted cashier_app
 // Postgres role — so patients/user can only ever be read via the explicit
@@ -73,7 +74,10 @@ export type CashierPatient = {
   dob: string;
   sex: string;
   phone: string;
-  insuranceScheme: string;
+  scheme: PatientScheme;
+  schemeNumber: string | null;
+  schemeValidTo: string | null;
+  companyName: string | null;
 };
 
 export type CashierDrugItem = {
@@ -230,62 +234,8 @@ export async function getCloseSummary(): Promise<ShiftReportSnapshot | null> {
 export async function closeShift(input: { counted: string; note?: string }): Promise<{ success: true; shiftId: string } | Fail> {
   const { session, role } = await requireCashierArea();
   if (role !== "cashier") return { success: false, error: "Only the cashier can close their own shift" };
-  const countedKobo = parseNairaToKobo(input.counted ?? "");
-  if (countedKobo === null || countedKobo > MAX_PRICE_KOBO) return { success: false, error: "Type the amount of cash you counted in the drawer" };
-  const note = input.note?.trim() || null;
-
-  const shift = await openShiftOf(session.user.id);
-  if (!shift) return { success: false, error: "You don't have an open shift" };
-
-  try {
-    await getCashierDb().transaction(async (tx) => {
-      const closedAt = new Date();
-      const snapshot = await buildShiftReport(tx, shift.id, { countedCashKobo: countedKobo, closingNote: note, closedAt });
-      if (!snapshot) throw new Error("SHIFT_NOT_FOUND");
-      const variance = snapshot.cash.varianceKobo ?? 0;
-      if (variance !== 0 && !note) throw new Error("NOTE_REQUIRED");
-
-      const closed = await tx
-        .update(cashierShifts)
-        .set({
-          status: "closed",
-          closedAt,
-          expectedCashKobo: snapshot.cash.expectedCashKobo,
-          countedCashKobo: countedKobo,
-          varianceKobo: variance,
-          closingNote: note,
-        })
-        .where(and(eq(cashierShifts.id, shift.id), eq(cashierShifts.status, "open")))
-        .returning({ id: cashierShifts.id });
-      if (closed.length === 0) throw new Error("ALREADY_CLOSED");
-
-      await tx.insert(shiftReports).values({ shiftId: shift.id, snapshot });
-      await logEvent({
-        tx,
-        category: "billing",
-        action: "shift.closed",
-        summary: `${session.user.name} closed their shift: ${snapshot.totals.issuedCount} receipt(s), ${formatKobo(snapshot.totals.issuedKobo)} taken, ${snapshot.totals.voidCount} void(s), drawer ${describeVariance(variance, formatKobo)}`,
-        ...actor(session, role),
-        targetType: "cashier_shift",
-        targetId: shift.id,
-        metadata: {
-          receiptCount: snapshot.totals.issuedCount,
-          totalKobo: snapshot.totals.issuedKobo,
-          voidCount: snapshot.totals.voidCount,
-          expectedCashKobo: snapshot.cash.expectedCashKobo,
-          countedCashKobo: countedKobo,
-          varianceKobo: variance,
-        },
-      });
-    });
-  } catch (err) {
-    if (err instanceof Error && err.message === "NOTE_REQUIRED") {
-      return { success: false, error: "The drawer doesn't balance. Add a note explaining the difference before closing." };
-    }
-    if (err instanceof Error && err.message === "ALREADY_CLOSED") return { success: false, error: "This shift is already closed" };
-    throw err;
-  }
-  return { success: true, shiftId: shift.id };
+  const res = await closeShiftAs({ id: session.user.id, name: session.user.name, role }, input);
+  return res.status === 200 ? { success: true, shiftId: res.body.shiftId } : { success: false, error: res.body.error };
 }
 
 /** The cashier's own past shifts, newest first. */
@@ -516,7 +466,10 @@ const CASHIER_PATIENT_COLUMNS = {
   dob: patients.dob,
   sex: patients.sex,
   phone: patients.phone,
-  insuranceScheme: patients.insuranceScheme,
+  scheme: patients.scheme,
+  schemeNumber: patients.schemeNumber,
+  schemeValidTo: patients.schemeValidTo,
+  companyName: patients.companyName,
 };
 
 function toCashierPatient(p: {
@@ -528,7 +481,10 @@ function toCashierPatient(p: {
   dob: string | null;
   sex: string | null;
   phone: string | null;
-  insuranceScheme?: string | null;
+  scheme: PatientScheme;
+  schemeNumber: string | null;
+  schemeValidTo: string | null;
+  companyName: string | null;
 }): CashierPatient {
   return {
     ...p,
@@ -536,7 +492,6 @@ function toCashierPatient(p: {
     dob: p.dob ?? "",
     sex: p.sex ?? "",
     phone: p.phone ?? "",
-    insuranceScheme: p.insuranceScheme ?? "",
   };
 }
 

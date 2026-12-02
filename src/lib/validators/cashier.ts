@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PATIENT_SCHEMES } from "@/lib/patient-scheme";
 
 export const PAYMENT_MODES = ["cash", "transfer", "pos", "cheque"] as const;
 export type PaymentMode = (typeof PAYMENT_MODES)[number];
@@ -23,6 +24,8 @@ export const receiptLineInputSchema = z.object({
   amount: z.string().trim().max(20).optional(),
   // Only used for free items and "Others": what the payment is for.
   description: z.string().trim().max(200).optional(),
+  // Scheme sales only: what the patient pays for the whole line (naira text). Blank = ₦0, fully covered.
+  paid: z.string().trim().max(20).optional(),
 });
 
 export const issueReceiptSchema = z
@@ -33,6 +36,12 @@ export const issueReceiptSchema = z
     tellerOrTransferRef: z.string().trim().max(80).optional(),
     chequeNo: z.string().trim().max(40).optional(),
     lines: z.array(receiptLineInputSchema).min(1, "Add at least one item").max(50),
+    // The scheme this sale is under. It must match the patient's record (a walk-in is
+    // self-paying) unless the cashier overrode it for this sale, which needs a reason.
+    scheme: z.enum(PATIENT_SCHEMES).default("self_paying"),
+    schemeOverrideReason: z.string().trim().max(200).optional(),
+    // Override to Company only: the company paying for this sale.
+    schemeCompanyName: z.string().trim().max(120).optional(),
   })
   .refine((v) => v.paymentMode !== "cheque" || Boolean(v.chequeNo), {
     message: "Enter the cheque number",

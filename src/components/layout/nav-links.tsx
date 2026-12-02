@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { NAV_ITEMS } from "./nav-items";
 import { useSession } from "@/lib/auth-client";
 import { useMessagesPoll } from "@/hooks/use-messages-poll";
-import { Settings, Tags, Banknote } from "lucide-react";
+import { Settings, Tags, Banknote, FileSpreadsheet } from "lucide-react";
 
 export function NavLinks({ onNavigate, className }: { onNavigate?: () => void; className?: string }) {
   const pathname = usePathname();
@@ -20,6 +20,7 @@ export function NavLinks({ onNavigate, className }: { onNavigate?: () => void; c
       ? [
           { href: "/settings", label: "Settings", icon: Settings },
           { href: "/price-list", label: "Price list", icon: Tags },
+          { href: "/claims", label: "Claims", icon: FileSpreadsheet },
           { href: "/cashier", label: "Cashier desk", icon: Banknote },
         ]
       : []),

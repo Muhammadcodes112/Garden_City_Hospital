@@ -101,7 +101,7 @@ export function ShiftReportDocument({ view, onSent }: { view: ShiftReportView; o
 
       <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Tile label="Receipts issued" value={String(r.totals.issuedCount)} />
-        <Tile label="Total taken" value={formatKobo(r.totals.issuedKobo)} tone="good" />
+        <Tile label="Taken from patients" value={formatKobo(r.totals.issuedKobo)} tone="good" />
         <Tile label={`Voids${voidHigh ? " (high)" : ""}`} value={`${r.totals.voidCount} · ${formatKobo(r.totals.voidKobo)}`} tone={voidHigh ? "bad" : undefined} />
         <Tile
           label="Drawer variance"
@@ -117,7 +117,8 @@ export function ShiftReportDocument({ view, onSent }: { view: ShiftReportView; o
 
       <div className="grid gap-4 md:grid-cols-2">
         <section className="rounded-xl border border-border bg-card p-4">
-          <h2 className="mb-2 text-sm font-bold text-foreground">By payment mode</h2>
+          <h2 className="text-sm font-bold text-foreground">Taken from patients</h2>
+          <p className="mb-2 text-xs text-muted-foreground">By payment mode. Cash reconciles the drawer.</p>
           <table className="w-full text-sm">
             <tbody className="divide-y divide-border">
               {PAYMENT_MODES.map((m) => (
@@ -148,6 +149,30 @@ export function ShiftReportDocument({ view, onSent }: { view: ShiftReportView; o
           )}
         </section>
       </div>
+
+      {r.receivable ? (
+        <section className="rounded-xl border border-dashed border-border bg-card p-4">
+          <h2 className="text-sm font-bold text-foreground">Receivable from schemes</h2>
+          <p className="mb-2 text-xs text-muted-foreground">
+            Owed to the hospital by NHIS, KACHMA and companies for covered items. Not in the drawer and not part of expected cash.
+          </p>
+          {r.receivable.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nothing covered this shift.</p>
+          ) : (
+            <table className="w-full text-sm">
+              <tbody className="divide-y divide-border">
+                {r.receivable.map((x) => (
+                  <tr key={x.label}>
+                    <td className="py-1.5 text-muted-foreground">{x.label}</td>
+                    <td className="py-1.5 text-right text-muted-foreground">{x.receiptCount}</td>
+                    <td className="py-1.5 text-right font-mono font-semibold text-foreground">{formatKobo(x.coveredKobo)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      ) : null}
 
       <section className="rounded-xl border border-border bg-card p-4">
         <h2 className="mb-2 text-sm font-bold text-foreground">Cash reconciliation</h2>
@@ -187,7 +212,7 @@ export function ShiftReportDocument({ view, onSent }: { view: ShiftReportView; o
                   <th className="py-2 pr-2">Payer</th>
                   <th className="py-2 pr-2">Services</th>
                   <th className="py-2 pr-2">Mode</th>
-                  <th className="py-2 text-right">Amount</th>
+                  <th className="py-2 text-right">Paid</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -207,7 +232,12 @@ export function ShiftReportDocument({ view, onSent }: { view: ShiftReportView; o
                         ) : null}
                       </td>
                       <td className="py-1.5 pr-2">{PAYMENT_MODE_LABELS[x.paymentMode]}</td>
-                      <td className={`py-1.5 text-right font-mono font-bold ${voided ? "line-through text-muted-foreground" : ""}`}>{formatKobo(x.totalKobo)}</td>
+                      <td className={`py-1.5 text-right font-mono font-bold ${voided ? "line-through text-muted-foreground" : ""}`}>
+                        {formatKobo(x.totalKobo)}
+                        {x.coveredKobo ? (
+                          <span className="block text-[10px] font-semibold text-muted-foreground">+ {formatKobo(x.coveredKobo)} covered</span>
+                        ) : null}
+                      </td>
                     </tr>
                   );
                 })}

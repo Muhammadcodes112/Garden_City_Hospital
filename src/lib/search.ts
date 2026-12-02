@@ -2,6 +2,7 @@ import { and, count, desc, eq, gte, ilike, isNotNull, isNull, lte, or, sql } fro
 import { db } from "@/db";
 import { formRecords, patients, user } from "@/db/schema";
 import type { FormType } from "@/lib/validators/form-data";
+import type { PatientScheme } from "@/lib/patient-scheme";
 
 export function buildSearchText(
   patient: { surname: string; firstNames: string; hospitalNumber: string },
@@ -87,6 +88,9 @@ export type SearchResultRecord = {
     hospitalNumber: string;
     age: string;
     sex: string;
+    scheme: PatientScheme;
+    companyName: string | null;
+    schemeValidTo: string | null;
   };
   summarySnippet: string;
 };
@@ -176,6 +180,9 @@ export async function searchFormRecords(params: SearchRecordsParams) {
       hospitalNumber: patients.hospitalNumber,
       age: patients.age,
       sex: patients.sex,
+      scheme: patients.scheme,
+      companyName: patients.companyName,
+      schemeValidTo: patients.schemeValidTo,
     })
     .from(formRecords)
     .innerJoin(patients, eq(formRecords.patientId, patients.id))
@@ -215,6 +222,9 @@ export async function searchFormRecords(params: SearchRecordsParams) {
         hospitalNumber: row.hospitalNumber,
         age: row.age || "",
         sex: row.sex || "",
+        scheme: row.scheme,
+        companyName: row.companyName,
+        schemeValidTo: row.schemeValidTo,
       },
       summarySnippet: snippet,
     };

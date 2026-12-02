@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Loader2, UserPlus, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { PATIENT_STATUSES } from "@/lib/validators/patient";
+import { EMPTY_SCHEME, SchemeFields, schemeFormError, type SchemeFormValue } from "@/components/patients/scheme-fields";
 
 type Props = {
   open: boolean;
@@ -23,6 +24,7 @@ type Props = {
 
 export function RegisterPatientModal({ open, onOpenChange, onRegistered }: Props) {
   const [submitting, setSubmitting] = useState(false);
+  const [scheme, setScheme] = useState<SchemeFormValue>(EMPTY_SCHEME);
 
   const [form, setForm] = useState({
     surname: "",
@@ -65,13 +67,18 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered }: Props
       toast.error("Next of Kin phone number must be exactly 11 digits");
       return;
     }
+    const schemeError = schemeFormError(scheme);
+    if (schemeError) {
+      toast.error(schemeError);
+      return;
+    }
 
     setSubmitting(true);
     try {
       const res = await fetch("/api/patients", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, ...scheme }),
       });
 
       if (res.ok) {
@@ -79,6 +86,7 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered }: Props
         onOpenChange(false);
         onRegistered();
         // Reset form
+        setScheme(EMPTY_SCHEME);
         setForm({
           surname: "",
           firstNames: "",
@@ -317,6 +325,7 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered }: Props
                 className="mt-1 h-9 text-xs"
               />
             </div>
+            <SchemeFields value={scheme} onChange={setScheme} />
           </div>
 
           {/* Allergies Box */}

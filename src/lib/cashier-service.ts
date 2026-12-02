@@ -9,13 +9,15 @@ import {
   receipts,
   serviceCategories,
   services,
+  shiftReports,
   user,
 } from "@/db/schema";
 import { logEvent } from "@/lib/activity";
 import { nairaAmountInWords } from "@/lib/amount-words";
 import { MAX_PRICE_KOBO, formatKobo, parseNairaToKobo } from "@/lib/money";
-import { CASHIER_VOID_WINDOW_HOURS, SHIFT_VOID_ALERT_THRESHOLD, isWithinCashierVoidWindow } from "@/lib/cashier-policy";
+import { CASHIER_VOID_WINDOW_HOURS, SHIFT_VOID_ALERT_THRESHOLD, describeVariance, isWithinCashierVoidWindow } from "@/lib/cashier-policy";
 import { PAYMENT_MODES, formatReceiptNo, issueReceiptSchema, type PaymentMode } from "@/lib/validators/cashier";
+import { SCHEME_LABELS, type PatientScheme } from "@/lib/patient-scheme";
 
 /**
  * Receipt issue/void rules and shift-report building, shared by the cashier
@@ -30,12 +32,15 @@ export type ServiceResult<T> = { status: 200; body: T } | { status: 400 | 403 | 
 
 const fail = (status: 400 | 403 | 404 | 409, error: string) => ({ status, body: { error } }) as const;
 
+type Db = ReturnType<typeof getCashierDb>;
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
 function actorFields(a: Actor) {
   return { actorId: a.id, actorLabel: a.name, actorRoleAtTime: a.role };
 }
 
-export async function openShiftOf(cashierId: string) {
-  const [shift] = await getCashierDb()
+export async function openShiftOf(cashierId: string, client: Db | Tx = getCashierDb()) {
+  const [shift] = await client
     .select({ id: cashierShifts.id })
     .from(cashierShifts)
     .where(and(eq(cashierShifts.cashierId, cashierId), eq(cashierShifts.status, "open")));
@@ -46,20 +51,47 @@ export async function openShiftOf(cashierId: string) {
 // Issue
 // ---------------------------------------------------------------------------
 
-export async function issueReceiptAs(actor: Actor, input: unknown): Promise<ServiceResult<{ receiptId: string; receiptNo: string }>> {
+/** `client` defaults to the cashier connection; the shift test passes its own transaction. */
+export async function issueReceiptAs(
+  actor: Actor,
+  input: unknown,
+  client: Db | Tx = getCashierDb(),
+): Promise<ServiceResult<{ receiptId: string; receiptNo: string }>> {
   if (actor.role !== "cashier") return fail(403, "Only cashier accounts issue receipts");
   const parsed = issueReceiptSchema.safeParse(input);
   if (!parsed.success) return fail(400, parsed.error.issues[0]?.message ?? "Invalid receipt");
   const v = parsed.data;
 
-  const shift = await openShiftOf(actor.id);
+  const db = client;
+  const shift = await openShiftOf(actor.id, db);
   if (!shift) return fail(409, "Start a shift before issuing receipts");
 
-  const db = getCashierDb();
+  // The scheme on the patient's record; a walk-in with no record is self-paying.
+  let recorded: { scheme: PatientScheme; schemeNumber: string | null; companyName: string | null } = {
+    scheme: "self_paying",
+    schemeNumber: null,
+    companyName: null,
+  };
   if (v.patientId) {
-    const [p] = await db.select({ id: patients.id }).from(patients).where(eq(patients.id, v.patientId));
+    const [p] = await db
+      .select({ id: patients.id, scheme: patients.scheme, schemeNumber: patients.schemeNumber, companyName: patients.companyName })
+      .from(patients)
+      .where(eq(patients.id, v.patientId));
     if (!p) return fail(404, "That patient no longer exists");
+    recorded = p;
   }
+  const recordedScheme = recorded.scheme;
+  // A different scheme for this sale is a deliberate override: it needs a reason and
+  // is logged. It applies to this receipt only; the cashier role cannot write to patients.
+  const overridden = v.scheme !== recordedScheme;
+  const overrideReason = v.schemeOverrideReason?.trim() ?? "";
+  if (overridden && overrideReason.length < 3) {
+    return fail(400, `This patient is ${SCHEME_LABELS[recordedScheme]} on their record. Give a reason to change the scheme for this sale.`);
+  }
+  const onScheme = v.scheme !== "self_paying";
+  // Snapshotted on the receipt for claims. An override has no enrollee number on file.
+  const schemeNumber = onScheme && !overridden ? recorded.schemeNumber : null;
+  const companyName = v.scheme !== "company" ? null : overridden ? v.schemeCompanyName?.trim() || null : recorded.companyName;
 
   // Prices come from the catalogue, never the browser, except services that
   // allow a typed amount ("Others") and free items.
@@ -72,7 +104,15 @@ export async function issueReceiptAs(actor: Actor, input: unknown): Promise<Serv
     : [];
   const byId = new Map(catalogue.map((s) => [s.id, s]));
 
-  const lines: { serviceId: string | null; description: string; qty: number; unitPriceKobo: number; lineTotalKobo: number }[] = [];
+  const lines: {
+    serviceId: string | null;
+    description: string;
+    qty: number;
+    unitPriceKobo: number;
+    lineTotalKobo: number;
+    coveredKobo: number;
+    paidKobo: number;
+  }[] = [];
   for (const l of v.lines) {
     const svc = l.serviceId ? byId.get(l.serviceId) : undefined;
     if (l.serviceId && (!svc || !svc.active)) return fail(400, "An item on this receipt is no longer on the price list");
@@ -103,10 +143,26 @@ export async function issueReceiptAs(actor: Actor, input: unknown): Promise<Serv
         ? (trimmedDesc.toLowerCase().startsWith(svc.name.toLowerCase()) ? trimmedDesc : `${svc.name}: ${trimmedDesc}`)
         : svc.name;
     }
-    lines.push({ serviceId: svc?.id ?? null, description, qty: l.qty, unitPriceKobo, lineTotalKobo: unitPriceKobo * l.qty });
+    const lineTotalKobo = unitPriceKobo * l.qty;
+    // Self-paying: the patient pays the whole line. On a scheme the line keeps its full
+    // value (the hospital claims it) and the patient pays only what the cashier typed.
+    let paidKobo = lineTotalKobo;
+    if (onScheme) {
+      if (lineTotalKobo <= 0) return fail(400, `${description} has no value. Set the price dispensed so it can be claimed.`);
+      const typed = l.paid?.trim() ? parseNairaToKobo(l.paid) : 0;
+      if (typed === null) return fail(400, `Enter what the patient pays for ${description}`);
+      if (typed > lineTotalKobo) {
+        return fail(400, `The patient can't pay ${formatKobo(typed)} for ${description}: the line is only worth ${formatKobo(lineTotalKobo)}`);
+      }
+      paidKobo = typed;
+    }
+    lines.push({ serviceId: svc?.id ?? null, description, qty: l.qty, unitPriceKobo, lineTotalKobo, coveredKobo: lineTotalKobo - paidKobo, paidKobo });
   }
 
-  const totalKobo = lines.reduce((sum, l) => sum + l.lineTotalKobo, 0);
+  // The receipt's total is what the patient handed over; covered amounts are owed by the scheme.
+  const totalKobo = lines.reduce((sum, l) => sum + l.paidKobo, 0);
+  const valueKobo = lines.reduce((sum, l) => sum + l.lineTotalKobo, 0);
+  const coveredKobo = valueKobo - totalKobo;
   if (totalKobo < 0) return fail(400, "The receipt total cannot be negative");
   if (totalKobo > MAX_PRICE_KOBO) return fail(400, `A single receipt can't exceed ${formatKobo(MAX_PRICE_KOBO)}`);
 
@@ -127,6 +183,9 @@ export async function issueReceiptAs(actor: Actor, input: unknown): Promise<Serv
         chequeNo,
         shiftId: shift.id,
         issuedBy: actor.id,
+        scheme: v.scheme,
+        schemeNumber,
+        companyName,
       })
       .returning({ id: receipts.id, receiptNo: receipts.receiptNo });
     await tx.insert(receiptLines).values(lines.map((l) => ({ ...l, receiptId: r!.id })));
@@ -134,12 +193,33 @@ export async function issueReceiptAs(actor: Actor, input: unknown): Promise<Serv
       tx,
       category: "billing",
       action: "receipt.issued",
-      summary: `${actor.name} issued receipt ${formatReceiptNo(r!.receiptNo)} to ${v.payerName} for ${formatKobo(totalKobo)} (${v.paymentMode})`,
+      summary: `${actor.name} issued receipt ${formatReceiptNo(r!.receiptNo)} to ${v.payerName} for ${formatKobo(totalKobo)} (${v.paymentMode})${
+        coveredKobo > 0 ? `, ${formatKobo(coveredKobo)} covered by ${SCHEME_LABELS[v.scheme]}` : ""
+      }`,
       ...actorFields(actor),
       targetType: "receipt",
       targetId: r!.id,
-      metadata: { receiptNo: r!.receiptNo, totalKobo, paymentMode: v.paymentMode, patientId: v.patientId, shiftId: shift.id },
+      metadata: { receiptNo: r!.receiptNo, totalKobo, valueKobo, coveredKobo, paymentMode: v.paymentMode, patientId: v.patientId, shiftId: shift.id, scheme: v.scheme },
     });
+    if (overridden) {
+      await logEvent({
+        tx,
+        category: "billing",
+        action: "receipt.scheme_override",
+        summary: `${actor.name} changed the scheme for receipt ${formatReceiptNo(r!.receiptNo)} (${v.payerName}) from ${SCHEME_LABELS[recordedScheme]} to ${SCHEME_LABELS[v.scheme]}, this sale only: ${overrideReason}`,
+        ...actorFields(actor),
+        targetType: "receipt",
+        targetId: r!.id,
+        metadata: {
+          receiptNo: r!.receiptNo,
+          patientId: v.patientId,
+          recordedScheme,
+          appliedScheme: v.scheme,
+          reason: overrideReason,
+          shiftId: shift.id,
+        },
+      });
+    }
     return r!;
   });
 
@@ -210,7 +290,8 @@ export async function voidReceiptAs(actor: Actor, receiptId: string, reason: unk
 // ---------------------------------------------------------------------------
 
 export type ShiftReportSnapshot = {
-  version: 1;
+  /** 2 = Step 26: amounts are what patients paid; scheme-covered value is reported apart in `receivable`. */
+  version: 1 | 2;
   generatedAt: string;
   shift: {
     id: string;
@@ -220,9 +301,12 @@ export type ShiftReportSnapshot = {
     closedAt: string | null;
     durationMinutes: number;
   };
-  totals: { issuedCount: number; issuedKobo: number; voidCount: number; voidKobo: number };
+  totals: { issuedCount: number; issuedKobo: number; voidCount: number; voidKobo: number; coveredKobo?: number };
   voidAlert: boolean;
+  /** Taken from patients. Reconciles the drawer (cash) and the bank (the rest). */
   byMode: Record<PaymentMode, { count: number; totalKobo: number }>;
+  /** Owed by schemes for covered lines. Not in the drawer; never part of expected cash. Absent on version 1. */
+  receivable?: { label: string; receiptCount: number; coveredKobo: number }[];
   byCategory: { category: string; totalKobo: number }[];
   receipts: {
     receiptNo: string;
@@ -231,6 +315,7 @@ export type ShiftReportSnapshot = {
     services: string;
     paymentMode: PaymentMode;
     totalKobo: number;
+    coveredKobo?: number;
     status: "issued" | "voided";
     voidReason: string | null;
     voidedByName: string | null;
@@ -244,9 +329,6 @@ export type ShiftReportSnapshot = {
     closingNote: string | null;
   };
 };
-
-type Db = ReturnType<typeof getCashierDb>;
-type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /**
  * Computes a shift's report from live data. Voided receipts stay in the
@@ -283,6 +365,8 @@ export async function buildShiftReport(
       payerName: receipts.payerName,
       paymentMode: receipts.paymentMode,
       totalKobo: receipts.totalKobo,
+      scheme: receipts.scheme,
+      companyName: receipts.companyName,
       status: receipts.status,
       voidReason: receipts.voidReason,
       voidedByName: voider.name,
@@ -298,7 +382,8 @@ export async function buildShiftReport(
           receiptId: receiptLines.receiptId,
           description: receiptLines.description,
           qty: receiptLines.qty,
-          lineTotalKobo: receiptLines.lineTotalKobo,
+          coveredKobo: receiptLines.coveredKobo,
+          paidKobo: receiptLines.paidKobo,
           category: serviceCategories.name,
         })
         .from(receiptLines)
@@ -310,18 +395,36 @@ export async function buildShiftReport(
   const byMode = Object.fromEntries(PAYMENT_MODES.map((m) => [m, { count: 0, totalKobo: 0 }])) as ShiftReportSnapshot["byMode"];
   const issued = rows.filter((r) => r.status === "issued");
   const voided = rows.filter((r) => r.status === "voided");
+  // A receipt's total is what the patient handed over. A fully covered (₦0) receipt
+  // took no money, so it isn't counted under any payment mode.
   for (const r of issued) {
+    if (r.totalKobo <= 0) continue;
     byMode[r.paymentMode].count++;
     byMode[r.paymentMode].totalKobo += r.totalKobo;
   }
 
   const issuedIds = new Set(issued.map((r) => r.id));
   const catTotals = new Map<string, number>();
+  const coveredByReceipt = new Map<string, number>();
   for (const l of lineRows) {
-    if (!issuedIds.has(l.receiptId)) continue;
+    coveredByReceipt.set(l.receiptId, (coveredByReceipt.get(l.receiptId) ?? 0) + l.coveredKobo);
+    if (!issuedIds.has(l.receiptId) || l.paidKobo <= 0) continue;
     const cat = l.category ?? "Free items";
-    catTotals.set(cat, (catTotals.get(cat) ?? 0) + l.lineTotalKobo);
+    catTotals.set(cat, (catTotals.get(cat) ?? 0) + l.paidKobo);
   }
+
+  // Receivable from schemes, by scheme (each company apart). Money owed, not taken.
+  const receivableMap = new Map<string, { label: string; receiptCount: number; coveredKobo: number }>();
+  for (const r of issued) {
+    const covered = coveredByReceipt.get(r.id) ?? 0;
+    if (covered <= 0 || !r.scheme) continue;
+    const label = r.scheme === "company" && r.companyName ? `Company · ${r.companyName}` : SCHEME_LABELS[r.scheme];
+    const entry = receivableMap.get(label) ?? { label, receiptCount: 0, coveredKobo: 0 };
+    entry.receiptCount++;
+    entry.coveredKobo += covered;
+    receivableMap.set(label, entry);
+  }
+  const receivable = [...receivableMap.values()].sort((a, b) => b.coveredKobo - a.coveredKobo);
 
   const servicesByReceipt = new Map<string, string[]>();
   for (const l of lineRows) {
@@ -330,6 +433,7 @@ export async function buildShiftReport(
     servicesByReceipt.set(l.receiptId, list);
   }
 
+  // Only cash the patients paid goes in the drawer. Covered amounts never do.
   const cashTakenKobo = byMode.cash.totalKobo;
   const expectedCashKobo = shift.openingFloatKobo + cashTakenKobo;
   const counted = closing ? closing.countedCashKobo : shift.countedCashKobo;
@@ -337,7 +441,7 @@ export async function buildShiftReport(
   const end = closedAt ?? new Date();
 
   return {
-    version: 1,
+    version: 2,
     generatedAt: new Date().toISOString(),
     shift: {
       id: shift.id,
@@ -352,9 +456,11 @@ export async function buildShiftReport(
       issuedKobo: issued.reduce((s, r) => s + r.totalKobo, 0),
       voidCount: voided.length,
       voidKobo: voided.reduce((s, r) => s + r.totalKobo, 0),
+      coveredKobo: receivable.reduce((s, x) => s + x.coveredKobo, 0),
     },
     voidAlert: voided.length > SHIFT_VOID_ALERT_THRESHOLD,
     byMode,
+    receivable,
     byCategory: [...catTotals.entries()].map(([category, totalKobo]) => ({ category, totalKobo })).sort((a, b) => b.totalKobo - a.totalKobo),
     receipts: rows.map((r) => ({
       receiptNo: formatReceiptNo(r.receiptNo),
@@ -363,6 +469,7 @@ export async function buildShiftReport(
       services: (servicesByReceipt.get(r.id) ?? []).join(", "),
       paymentMode: r.paymentMode,
       totalKobo: r.totalKobo,
+      coveredKobo: coveredByReceipt.get(r.id) ?? 0,
       status: r.status,
       voidReason: r.voidReason,
       voidedByName: r.voidedByName,
@@ -378,3 +485,80 @@ export async function buildShiftReport(
   };
 }
 
+
+// ---------------------------------------------------------------------------
+// Close
+// ---------------------------------------------------------------------------
+
+/**
+ * Closes the cashier's shift with the counted drawer. A non-zero variance
+ * needs a note. The report snapshot is written in the same transaction and
+ * never changes afterwards; the DB also refuses to reopen or edit the shift.
+ * `client` defaults to the cashier connection; the shift test passes its own transaction.
+ */
+export async function closeShiftAs(
+  actor: Actor,
+  input: { counted: string; note?: string },
+  client: Db | Tx = getCashierDb(),
+): Promise<ServiceResult<{ shiftId: string; snapshot: ShiftReportSnapshot }>> {
+  if (actor.role !== "cashier") return fail(403, "Only the cashier can close their own shift");
+  const countedKobo = parseNairaToKobo(input.counted ?? "");
+  if (countedKobo === null || countedKobo > MAX_PRICE_KOBO) return fail(400, "Type the amount of cash you counted in the drawer");
+  const note = input.note?.trim() || null;
+
+  const shift = await openShiftOf(actor.id, client);
+  if (!shift) return fail(409, "You don't have an open shift");
+
+  let snapshot: ShiftReportSnapshot;
+  try {
+    snapshot = await client.transaction(async (tx) => {
+      const closedAt = new Date();
+      const snap = await buildShiftReport(tx, shift.id, { countedCashKobo: countedKobo, closingNote: note, closedAt });
+      if (!snap) throw new Error("SHIFT_NOT_FOUND");
+      const variance = snap.cash.varianceKobo ?? 0;
+      if (variance !== 0 && !note) throw new Error("NOTE_REQUIRED");
+
+      const closed = await tx
+        .update(cashierShifts)
+        .set({
+          status: "closed",
+          closedAt,
+          expectedCashKobo: snap.cash.expectedCashKobo,
+          countedCashKobo: countedKobo,
+          varianceKobo: variance,
+          closingNote: note,
+        })
+        .where(and(eq(cashierShifts.id, shift.id), eq(cashierShifts.status, "open")))
+        .returning({ id: cashierShifts.id });
+      if (closed.length === 0) throw new Error("ALREADY_CLOSED");
+
+      await tx.insert(shiftReports).values({ shiftId: shift.id, snapshot: snap });
+      await logEvent({
+        tx,
+        category: "billing",
+        action: "shift.closed",
+        summary: `${actor.name} closed their shift: ${snap.totals.issuedCount} receipt(s), ${formatKobo(snap.totals.issuedKobo)} taken, ${snap.totals.voidCount} void(s), drawer ${describeVariance(variance, formatKobo)}`,
+        ...actorFields(actor),
+        targetType: "cashier_shift",
+        targetId: shift.id,
+        metadata: {
+          receiptCount: snap.totals.issuedCount,
+          totalKobo: snap.totals.issuedKobo,
+          coveredKobo: snap.totals.coveredKobo ?? 0,
+          voidCount: snap.totals.voidCount,
+          expectedCashKobo: snap.cash.expectedCashKobo,
+          countedCashKobo: countedKobo,
+          varianceKobo: variance,
+        },
+      });
+      return snap;
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message === "NOTE_REQUIRED") {
+      return fail(400, "The drawer doesn't balance. Add a note explaining the difference before closing.");
+    }
+    if (err instanceof Error && err.message === "ALREADY_CLOSED") return fail(409, "This shift is already closed");
+    throw err;
+  }
+  return { status: 200, body: { shiftId: shift.id, snapshot } };
+}

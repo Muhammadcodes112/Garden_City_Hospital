@@ -857,7 +857,7 @@ async function migrate() {
         "receipt_no" bigint DEFAULT nextval('receipt_no_seq') NOT NULL UNIQUE,
         "patient_id" uuid REFERENCES "public"."patients"("id") ON DELETE SET NULL,
         "payer_name" text NOT NULL CHECK (length(trim("payer_name")) > 0),
-        "total_kobo" bigint NOT NULL CHECK ("total_kobo" > 0),
+        "total_kobo" bigint NOT NULL CHECK ("total_kobo" >= 0),
         "amount_in_words" text NOT NULL,
         "payment_mode" "public"."payment_mode" NOT NULL,
         "teller_or_transfer_ref" text,
@@ -902,6 +902,16 @@ async function migrate() {
       -- Receipts are never deleted (not by a cashier, a super admin, or a
       -- cron job), and the only permitted change is issued -> voided with
       -- the void fields filled in; every other column is frozen at issue.
+      -- Step 26 columns, added here because receipts_guard() below freezes them.
+      DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'patient_scheme') THEN
+          CREATE TYPE "public"."patient_scheme" AS ENUM('self_paying', 'nhis', 'kachma', 'company');
+        END IF;
+      END $$;
+      ALTER TABLE "receipts" ADD COLUMN IF NOT EXISTS "scheme" "patient_scheme";
+      ALTER TABLE "receipts" ADD COLUMN IF NOT EXISTS "scheme_number" text;
+      ALTER TABLE "receipts" ADD COLUMN IF NOT EXISTS "company_name" text;
+
       CREATE OR REPLACE FUNCTION receipts_guard() RETURNS trigger AS $BODY$
       BEGIN
         IF TG_OP = 'DELETE' THEN
@@ -912,11 +922,13 @@ async function migrate() {
         IF OLD.patient_id IS NOT NULL AND NEW.patient_id IS NULL
           AND (NEW.id, NEW.receipt_no, NEW.payer_name, NEW.total_kobo, NEW.amount_in_words, NEW.payment_mode,
                NEW.teller_or_transfer_ref, NEW.cheque_no, NEW.shift_id, NEW.issued_by, NEW.issued_at,
-               NEW.status, NEW.voided_by, NEW.voided_at, NEW.void_reason)
+               NEW.status, NEW.voided_by, NEW.voided_at, NEW.void_reason,
+               NEW.scheme, NEW.scheme_number, NEW.company_name)
               IS NOT DISTINCT FROM
               (OLD.id, OLD.receipt_no, OLD.payer_name, OLD.total_kobo, OLD.amount_in_words, OLD.payment_mode,
                OLD.teller_or_transfer_ref, OLD.cheque_no, OLD.shift_id, OLD.issued_by, OLD.issued_at,
-               OLD.status, OLD.voided_by, OLD.voided_at, OLD.void_reason)
+               OLD.status, OLD.voided_by, OLD.voided_at, OLD.void_reason,
+               OLD.scheme, OLD.scheme_number, OLD.company_name)
         THEN
           RETURN NEW;
         END IF;
@@ -925,10 +937,12 @@ async function migrate() {
         END IF;
         IF NEW.status <> 'voided'
           OR (NEW.id, NEW.receipt_no, NEW.patient_id, NEW.payer_name, NEW.total_kobo, NEW.amount_in_words,
-              NEW.payment_mode, NEW.teller_or_transfer_ref, NEW.cheque_no, NEW.shift_id, NEW.issued_by, NEW.issued_at)
+              NEW.payment_mode, NEW.teller_or_transfer_ref, NEW.cheque_no, NEW.shift_id, NEW.issued_by, NEW.issued_at,
+              NEW.scheme, NEW.scheme_number, NEW.company_name)
              IS DISTINCT FROM
              (OLD.id, OLD.receipt_no, OLD.patient_id, OLD.payer_name, OLD.total_kobo, OLD.amount_in_words,
-              OLD.payment_mode, OLD.teller_or_transfer_ref, OLD.cheque_no, OLD.shift_id, OLD.issued_by, OLD.issued_at)
+              OLD.payment_mode, OLD.teller_or_transfer_ref, OLD.cheque_no, OLD.shift_id, OLD.issued_by, OLD.issued_at,
+              OLD.scheme, OLD.scheme_number, OLD.company_name)
         THEN
           RAISE EXCEPTION 'receipt % can only be voided, not edited', OLD.receipt_no;
         END IF;
@@ -1050,6 +1064,92 @@ async function migrate() {
       ALTER TABLE "message_attachments" ADD COLUMN IF NOT EXISTS "shift_report_id" uuid;
     `);
 
+    // -------------------------------------------------------------------------
+    // Step 25: the payment scheme is part of the patient's record. Added
+    // nullable, backfilled to self_paying (so the count is real and a re-run
+    // touches 0 rows), then made NOT NULL — all in one transaction so no row
+    // inserted mid-migration is left without a scheme.
+    // -------------------------------------------------------------------------
+    await sql.begin(async (tx) => {
+      await tx.unsafe(`
+        DO $$ BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'patient_scheme') THEN
+            CREATE TYPE "public"."patient_scheme" AS ENUM('self_paying', 'nhis', 'kachma', 'company');
+          END IF;
+        END $$;
+
+        ALTER TABLE "patients" ADD COLUMN IF NOT EXISTS "scheme" "patient_scheme";
+        ALTER TABLE "patients" ADD COLUMN IF NOT EXISTS "scheme_number" text;
+        ALTER TABLE "patients" ADD COLUMN IF NOT EXISTS "scheme_valid_to" date;
+        ALTER TABLE "patients" ADD COLUMN IF NOT EXISTS "company_name" text;
+        ALTER TABLE "patients" ADD COLUMN IF NOT EXISTS "scheme_set_at" timestamp;
+      `);
+
+      const backfill = await tx`UPDATE "patients" SET "scheme" = 'self_paying' WHERE "scheme" IS NULL`;
+      console.log(`Step 25 backfill: ${backfill.count} patient(s) set to self_paying.`);
+
+      await tx.unsafe(`
+        ALTER TABLE "patients" ALTER COLUMN "scheme" SET DEFAULT 'self_paying';
+        ALTER TABLE "patients" ALTER COLUMN "scheme" SET NOT NULL;
+        CREATE INDEX IF NOT EXISTS "patients_scheme_idx" ON "patients" ("scheme");
+
+        -- A scheme other than self-paying must carry its enrollee/HMO number;
+        -- Company also needs the company name.
+        DO $$ BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'patients_scheme_number_check') THEN
+            ALTER TABLE "patients" ADD CONSTRAINT "patients_scheme_number_check" CHECK (
+              "scheme" = 'self_paying'
+              OR (length(trim(coalesce("scheme_number", ''))) > 0
+                  AND ("scheme" <> 'company' OR length(trim(coalesce("company_name", ''))) > 0))
+            );
+          END IF;
+        END $$;
+      `);
+    });
+
+    // -------------------------------------------------------------------------
+    // Step 26: every receipt line splits its full value into what the scheme
+    // owes (covered) and what the patient paid. Existing lines were all paid
+    // at the desk: covered 0, paid = line total. receipt_lines is append-only,
+    // so its guard is lifted only inside this transaction for the backfill.
+    // -------------------------------------------------------------------------
+    await sql.begin(async (tx) => {
+      await tx.unsafe(`
+        ALTER TABLE "receipt_lines" ADD COLUMN IF NOT EXISTS "covered_kobo" bigint;
+        ALTER TABLE "receipt_lines" ADD COLUMN IF NOT EXISTS "paid_kobo" bigint;
+        ALTER TABLE "receipt_lines" DISABLE TRIGGER "receipt_lines_append_only_trigger";
+      `);
+      const backfill = await tx`UPDATE "receipt_lines" SET "covered_kobo" = 0, "paid_kobo" = "line_total_kobo" WHERE "paid_kobo" IS NULL`;
+      console.log(`Step 26 backfill: ${backfill.count} receipt line(s) set to covered 0 / paid = line total.`);
+      await tx.unsafe(`
+        ALTER TABLE "receipt_lines" ENABLE TRIGGER "receipt_lines_append_only_trigger";
+        ALTER TABLE "receipt_lines" ALTER COLUMN "covered_kobo" SET DEFAULT 0;
+        ALTER TABLE "receipt_lines" ALTER COLUMN "covered_kobo" SET NOT NULL;
+        ALTER TABLE "receipt_lines" ALTER COLUMN "paid_kobo" SET NOT NULL;
+
+        DO $$ BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'receipt_lines_split_check') THEN
+            ALTER TABLE "receipt_lines" ADD CONSTRAINT "receipt_lines_split_check" CHECK (
+              "line_total_kobo" >= 0 AND "covered_kobo" >= 0 AND "paid_kobo" >= 0
+              AND "covered_kobo" + "paid_kobo" = "line_total_kobo"
+            );
+          END IF;
+        END $$;
+
+        -- A fully covered dispensing is a ₦0 receipt. Step 21 required total > 0.
+        DO $$ BEGIN
+          IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'receipts_total_kobo_check'
+                     AND pg_get_constraintdef(oid) LIKE '%> 0%') THEN
+            ALTER TABLE "receipts" DROP CONSTRAINT "receipts_total_kobo_check";
+            ALTER TABLE "receipts" ADD CONSTRAINT "receipts_total_kobo_check" CHECK ("total_kobo" >= 0);
+          END IF;
+        END $$;
+
+        -- Claims: lines with a covered amount, by date.
+        CREATE INDEX IF NOT EXISTS "receipts_scheme_issued_idx" ON "receipts" ("scheme", "issued_at");
+      `);
+    });
+
     await sql.unsafe(`
       DO $$ BEGIN
         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'message_attachments_shift_report_id_shift_reports_id_fk') THEN
@@ -1059,6 +1159,7 @@ async function migrate() {
 
         IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cashier_app') THEN
           GRANT SELECT ("dob", "insurance_scheme") ON "patients" TO "cashier_app";
+          GRANT SELECT ("scheme", "scheme_number", "scheme_valid_to", "company_name") ON "patients" TO "cashier_app";
           GRANT SELECT ON "inventory_items" TO "cashier_app";
         END IF;
       END $$;

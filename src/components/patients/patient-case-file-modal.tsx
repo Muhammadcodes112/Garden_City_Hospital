@@ -19,6 +19,9 @@ import { useSession } from "@/lib/auth-client";
 import { toast } from "sonner";
 import { DiagnosisListModal } from "@/components/forms/diagnosis-list-modal";
 import { saveToClinicalHistory } from "@/lib/clinical-history-storage";
+import type { PatientScheme } from "@/lib/patient-scheme";
+import { SchemeChip } from "@/components/patients/scheme-chip";
+import { SchemeFields, schemeFormError, type SchemeFormValue } from "@/components/patients/scheme-fields";
 
 export type PatientRecord = {
   id: string;
@@ -56,6 +59,12 @@ export type PatientRecord = {
   paymentEvidenceUrl?: string;
   paymentEvidenceName?: string;
   paymentNotes?: string;
+  scheme?: PatientScheme;
+  schemeNumber?: string | null;
+  schemeValidTo?: string | null;
+  companyName?: string | null;
+  /** Null until the front desk confirms the scheme (records from before Step 25). */
+  schemeSetAt?: string | null;
   caseFileData?: any;
 };
 
@@ -107,6 +116,13 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
     }
   };
 
+  const [scheme, setScheme] = useState<SchemeFormValue>({
+    scheme: patient.schemeSetAt ? patient.scheme ?? "self_paying" : "",
+    schemeNumber: patient.schemeNumber ?? "",
+    schemeValidTo: patient.schemeValidTo ?? "",
+    companyName: patient.companyName ?? "",
+  });
+
   // Form State initialized from patient props
   const [formData, setFormData] = useState({
     surname: patient.surname || "",
@@ -145,6 +161,11 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
   });
 
   const handleSave = async () => {
+    const schemeError = schemeFormError(scheme);
+    if (schemeError) {
+      toast.error(schemeError);
+      return;
+    }
     setSaving(true);
     try {
       const res = await fetch(`/api/patients/${patient.id}`, {
@@ -174,6 +195,8 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
           allergies: formData.allergies,
           status: formData.status,
           doctor: formData.doctor,
+          // Left on "Not set", the scheme stays in the front desk's backlog.
+          ...(scheme.scheme ? scheme : {}),
           caseFileData: {
             ...patient.caseFileData,
             caseFolderPreparedBy: formData.caseFolderPreparedBy,
@@ -313,6 +336,13 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
                   {formData.hospitalNumber}
                 </Badge>
               </DialogTitle>
+              <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-pink-950">
+                <span>{patient.firstNames} {patient.surname}</span>
+                <SchemeChip scheme={patient.scheme} companyName={patient.companyName} schemeValidTo={patient.schemeValidTo} />
+                {!patient.schemeSetAt ? (
+                  <span className="text-[11px] font-semibold text-pink-800">Scheme not confirmed</span>
+                ) : null}
+              </p>
               <p className="text-xs text-pink-800 font-medium">
                 GARDEN CITY SPECIALIST HOSPITAL · KADUNA, NIGERIA
               </p>
@@ -983,6 +1013,12 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
                   </div>
                 </div>
               </div>
+
+              {editing && (
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 rounded border border-pink-300 bg-white p-3">
+                  <SchemeFields value={scheme} onChange={setScheme} controlClassName="bg-white border-pink-300" />
+                </div>
+              )}
 
             </div>
           )}

@@ -11,6 +11,7 @@ import {
   index,
   uniqueIndex,
   primaryKey,
+  date,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -193,6 +194,9 @@ export const activityAction = pgEnum("activity_action", [
   "record_shared_internally",
 ]);
 
+// Step 25: the payment scheme is part of the patient's record; the cashier reads it.
+export const patientScheme = pgEnum("patient_scheme", ["self_paying", "nhis", "kachma", "company"]);
+
 export const patients = pgTable("patients", {
   id: uuid("id").primaryKey().defaultRandom(),
   surname: text("surname").notNull(),
@@ -230,11 +234,20 @@ export const patients = pgTable("patients", {
   paymentEvidenceName: text("payment_evidence_name").default(""),
   paymentNotes: text("payment_notes").default(""),
   insuranceScheme: text("insurance_scheme").default(""),
+  scheme: patientScheme("scheme").notNull().default("self_paying"),
+  // Enrollee (NHIS/KACHMA) or HMO (company) number; required unless self-paying (DB check).
+  schemeNumber: text("scheme_number"),
+  schemeValidTo: date("scheme_valid_to"),
+  companyName: text("company_name"),
+  // When the front desk last saved the scheme. Null = never confirmed (the
+  // Step 25 backfill), which is what the Patients list's "Scheme not set" filter finds.
+  schemeSetAt: timestamp("scheme_set_at"),
   caseFileData: jsonb("case_file_data").default({}),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 }, (table) => [
   index("patients_payment_status_idx").on(table.paymentStatus),
+  index("patients_scheme_idx").on(table.scheme),
 ]);
 
 export const formRecords = pgTable(
@@ -772,6 +785,11 @@ export const receipts = pgTable(
     voidedBy: text("voided_by").references(() => user.id),
     voidedAt: timestamp("voided_at", { withTimezone: true }),
     voidReason: text("void_reason"),
+    // Step 26: the scheme the sale was under, snapshotted for claims (the patient's
+    // record may change later). Null on receipts issued before Step 26.
+    scheme: patientScheme("scheme"),
+    schemeNumber: text("scheme_number"),
+    companyName: text("company_name"),
   },
   (table) => [
     index("receipts_shift_idx").on(table.shiftId, table.issuedAt),
@@ -791,7 +809,11 @@ export const receiptLines = pgTable(
     description: text("description").notNull(),
     qty: integer("qty").notNull(),
     unitPriceKobo: bigint("unit_price_kobo", { mode: "number" }).notNull(),
+    // Step 26: the full value dispensed, split into what the scheme owes and what the
+    // patient paid at the desk. DB check: covered + paid = line total, none negative.
     lineTotalKobo: bigint("line_total_kobo", { mode: "number" }).notNull(),
+    coveredKobo: bigint("covered_kobo", { mode: "number" }).notNull().default(0),
+    paidKobo: bigint("paid_kobo", { mode: "number" }).notNull(),
   },
   (table) => [index("receipt_lines_receipt_idx").on(table.receiptId)],
 );

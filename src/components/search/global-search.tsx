@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { FORM_ROUTES, FORM_TYPE_LABELS } from "@/lib/routes";
 import type { SearchResultRecord } from "@/lib/search";
+import { SchemeChip } from "@/components/patients/scheme-chip";
 
 export function GlobalSearch() {
   const [open, setOpen] = useState(false);
@@ -193,6 +194,12 @@ function ResultGroup({
                 <span className="font-semibold text-sm text-foreground truncate">
                   {item.patient.surname}, {item.patient.firstNames}
                 </span>
+                <SchemeChip
+                  scheme={item.patient.scheme}
+                  companyName={item.patient.companyName}
+                  schemeValidTo={item.patient.schemeValidTo}
+                  className="shrink-0"
+                />
                 <span className="text-xs text-muted-foreground font-mono">
                   {item.patient.hospitalNumber}
                 </span>

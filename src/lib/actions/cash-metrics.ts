@@ -79,7 +79,7 @@ export async function getCashMetrics(days = 30): Promise<CashMetrics> {
   }
 
   const categoryRows = await db.execute<{ category: string; total: string }>(sql`
-    SELECT coalesce(c.name, 'Free items') AS category, sum(l.line_total_kobo)::bigint AS total
+    SELECT coalesce(c.name, 'Free items') AS category, sum(l.paid_kobo)::bigint AS total
     FROM receipt_lines l
     JOIN receipts r ON r.id = l.receipt_id
     LEFT JOIN services s ON s.id = l.service_id

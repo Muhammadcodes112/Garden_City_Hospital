@@ -1,6 +1,7 @@
 import { getBaseFontFaces, getLogoMarkDataUri, getRussoOneFontFace } from "@/lib/pdf-assets";
 import { escapeHtml } from "@/lib/pdf-templates/shared";
 import { PAYMENT_MODE_LABELS, formatReceiptNo, type PaymentMode } from "@/lib/validators/cashier";
+import { formatKobo } from "@/lib/money";
 
 /**
  * A5 landscape (half an A4, as in the hospital's receipt book) cash receipt, laid out like the hospital's paper receipt book:
@@ -12,8 +13,14 @@ export type ReceiptPdfData = {
   receiptNo: number;
   issuedAt: Date;
   payerName: string;
+  /** What the patient paid: "The sum of" and the Naira box. */
   totalKobo: number;
   amountInWords: string;
+  /**
+   * Set when the sale was under a scheme: the full value of what was dispensed and
+   * the part the scheme covers, printed below the items. Null for self-paying.
+   */
+  scheme: { label: string; schemeNumber: string | null; numberLabel: "enrollee" | "HMO no."; valueKobo: number; coveredKobo: number } | null;
   paymentMode: PaymentMode;
   tellerOrTransferRef: string | null;
   chequeNo: string | null;
@@ -56,6 +63,8 @@ export function receiptPdfHtml(d: ReceiptPdfData): string {
   const refLabel = d.paymentMode === "cheque" ? "Cheque No:" : "Teller/Transfer ID:";
   const refValue = d.paymentMode === "cheque" ? d.chequeNo ?? "" : d.tellerOrTransferRef ?? "";
   const voided = d.status === "voided";
+  const fullyCovered = d.scheme !== null && d.totalKobo === 0;
+  const coveredBy = d.scheme ? `Covered by ${d.scheme.label}${d.scheme.schemeNumber ? ` (${d.scheme.numberLabel} ${d.scheme.schemeNumber})` : ""}:` : "";
 
   return `<!doctype html>
 <html>
@@ -90,6 +99,9 @@ export function receiptPdfHtml(d: ReceiptPdfData): string {
   .value { flex: 1; border-bottom: 0.25mm solid #111; min-height: 5mm; padding: 0 1mm 0.4mm; font-family: "Inter", sans-serif; font-size: 10pt; font-weight: bold; text-transform: uppercase; }
   .value.narrow { flex: 0 0 45mm; text-align: center; }
   .words { line-height: 1.5; }
+  .scheme { margin-top: 2mm; border: 0.3mm solid #111; padding: 0.8mm 2mm; font-size: 8.5pt; }
+  .scheme .row { display: flex; justify-content: space-between; gap: 4mm; line-height: 1.35; }
+  .scheme .row b { font-family: "Inter", sans-serif; }
 
   .bottom { display: flex; align-items: flex-end; gap: 10mm; margin-top: 4mm; }
   .amount-box { border: 0.4mm solid #111; display: flex; align-items: center; height: 11mm; flex: 0 0 80mm; font-weight: bold; }
@@ -138,7 +150,19 @@ export function receiptPdfHtml(d: ReceiptPdfData): string {
     <div class="line"><span class="label">The sum of:</span><span class="value words">${escapeHtml(d.amountInWords)}</span></div>
     ${ruled("Being full/part payment for:", purpose)}
     ${ruled("Naira:", nairaText, { right: { label: "Kobo:", value: koboText } })}
-    ${ruled("Payment mode:", PAYMENT_MODE_LABELS[d.paymentMode], { right: { label: refLabel, value: refValue || "—" } })}
+    ${
+      fullyCovered
+        ? ruled("Payment mode:", "None: covered dispensing, nothing to pay")
+        : ruled("Payment mode:", PAYMENT_MODE_LABELS[d.paymentMode], { right: { label: refLabel, value: refValue || "—" } })
+    }
+    ${
+      d.scheme
+        ? `<div class="scheme">
+      <div class="row"><span>Value of services:</span><b>${escapeHtml(formatKobo(d.scheme.valueKobo))}</b></div>
+      <div class="row"><span>${escapeHtml(coveredBy)}</span><b>${escapeHtml(formatKobo(d.scheme.coveredKobo))}</b></div>
+    </div>`
+        : ""
+    }
 
     ${
       voided
