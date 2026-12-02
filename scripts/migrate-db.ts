@@ -1150,6 +1150,23 @@ async function migrate() {
       `);
     });
 
+    // -------------------------------------------------------------------------
+    // Step 28: the hospital formulary on the drug catalogue (inventory_items).
+    // Columns only; the drugs themselves are seeded by scripts/seed-formulary.ts
+    // once the pharmacist has signed the list off.
+    // -------------------------------------------------------------------------
+    await sql.unsafe(`
+      DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'drug_form') THEN
+          CREATE TYPE "public"."drug_form" AS ENUM('tablet', 'capsule', 'syrup', 'suspension', 'injection', 'iv_antibiotic', 'iv_fluid');
+        END IF;
+      END $$;
+      ALTER TABLE "inventory_items" ADD COLUMN IF NOT EXISTS "form" "drug_form";
+      ALTER TABLE "inventory_items" ADD COLUMN IF NOT EXISTS "in_formulary" boolean DEFAULT false NOT NULL;
+      ALTER TABLE "inventory_items" ADD COLUMN IF NOT EXISTS "dispense_count" integer DEFAULT 0 NOT NULL;
+      CREATE INDEX IF NOT EXISTS "inventory_items_formulary_idx" ON "inventory_items" ("in_formulary", "form");
+    `);
+
     await sql.unsafe(`
       DO $$ BEGIN
         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'message_attachments_shift_report_id_shift_reports_id_fk') THEN

@@ -12,6 +12,7 @@
     "test:appointments": "npx tsx scripts/test-appointments.ts",
     "test:amount-words": "npx tsx scripts/test-amount-words.ts",
     "test:receipt-split": "npx tsx --conditions=react-server scripts/test-receipt-split.ts",
+    "test:drug-picker": "npx tsx scripts/test-drug-picker.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "npx tsx scripts/migrate-db.ts",
     "create-admin": "tsx scripts/create-admin.ts",

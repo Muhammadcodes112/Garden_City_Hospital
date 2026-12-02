@@ -23,14 +23,13 @@ function escapeHtml(s: string) {
 function formatPrescriptionItem(item: PrescriptionItem, index: number): string {
   const parts: string[] = [];
 
-  const nameStr = [item.drugName, item.strength, item.dosageForm]
-    .filter(Boolean)
-    .map(escapeHtml)
-    .join(" ");
+  if (!item.drugName && !item.strength) return "";
 
-  if (!nameStr) return "";
-
-  parts.push(`<strong>${index + 1}. ${nameStr}</strong>`);
+  // Strength prints on its own line, never run into the name (Step 28).
+  const formLine = [item.strength, item.dosageForm].filter(Boolean).map(escapeHtml).join(" · ");
+  parts.push(
+    `<strong>${index + 1}. ${escapeHtml(item.drugName || "")}</strong>${formLine ? `<div class="strength">${formLine}</div>` : ""}`,
+  );
 
   const rxDetails: string[] = [];
   if (item.dose) rxDetails.push(escapeHtml(item.dose));
@@ -40,14 +39,14 @@ function formatPrescriptionItem(item: PrescriptionItem, index: number): string {
   if (item.quantity) rxDetails.push(`(Qty: ${escapeHtml(item.quantity)})`);
 
   if (rxDetails.length > 0) {
-    parts.push(rxDetails.join(", "));
+    parts.push(`<div class="details">${rxDetails.join(", ")}</div>`);
   }
 
   if (item.instructions) {
     parts.push(`<div class="instructions">${escapeHtml(item.instructions)}</div>`);
   }
 
-  return `<li class="rx-item">${parts.join(" — ")}</li>`;
+  return `<li class="rx-item">${parts.join("")}</li>`;
 }
 
 function signatureHtml(sig: PrescriptionData["prescriberSignature"]) {
@@ -202,6 +201,13 @@ export function prescriptionPdfHtml(opts: {
     margin-bottom: 12px;
     font-size: 10pt;
     line-height: 1.4;
+  }
+  .rx-item .strength {
+    font-weight: bold;
+    margin-left: 16px;
+  }
+  .rx-item .details {
+    margin-left: 16px;
   }
   .rx-item .instructions {
     font-style: italic;

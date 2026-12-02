@@ -1,8 +1,8 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { formRecords, patients } from "@/db/schema";
+import { formRecords, inventoryItems, patients } from "@/db/schema";
 import { requireStaff } from "@/lib/authz";
 import { logEvent, countChangedFields, type ActorRole } from "@/lib/activity";
 import {
@@ -207,18 +207,30 @@ export async function completePrescriptionForm(
 
     const searchText = buildSearchText(patientParsed, dataParsed, "prescription");
     const now = new Date();
-    const [updated] = await db
-      .update(formRecords)
-      .set({
-        patientId: input.patient.id,
-        data: dataParsed,
-        status: "completed",
-        searchText,
-        completedAt: now,
-        updatedAt: now,
-      })
-      .where(eq(formRecords.id, input.recordId))
-      .returning({ updatedAt: formRecords.updatedAt });
+    // Each catalogue drug on the prescription counts once, so the picker learns
+    // what the hospital actually prescribes. Same transaction as the completion.
+    const drugIds = [...new Set(dataParsed.items.map((i) => i.inventoryItemId).filter((id): id is string => Boolean(id)))];
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(formRecords)
+        .set({
+          patientId: input.patient.id,
+          data: dataParsed,
+          status: "completed",
+          searchText,
+          completedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(formRecords.id, input.recordId))
+        .returning({ updatedAt: formRecords.updatedAt });
+      if (drugIds.length) {
+        await tx
+          .update(inventoryItems)
+          .set({ dispenseCount: sql`${inventoryItems.dispenseCount} + 1` })
+          .where(inArray(inventoryItems.id, drugIds));
+      }
+      return row;
+    });
 
     await logEvent({
       category: "records",

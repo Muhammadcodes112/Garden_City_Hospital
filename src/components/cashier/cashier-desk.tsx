@@ -135,7 +135,8 @@ function drugTile(d: CashierDrugItem): Tile {
     detail: pack || null,
     priceKobo: Math.round(d.unitPrice * 100),
     folderColour: null,
-    needsPrice: false,
+    // A drug the pharmacy hasn't priced yet (e.g. a new formulary drug) can't be sold.
+    needsPrice: d.unitPrice <= 0,
     typed: false,
     drug: d,
   };
@@ -354,6 +355,10 @@ export function CashierDesk({
   }
 
   function addDrug(d: CashierDrugItem) {
+    if (d.unitPrice <= 0) {
+      setPriceNotice(`${d.name}${d.strength ? ` ${d.strength}` : ""} has no price yet. The pharmacy must set it before it can be sold.`);
+      return;
+    }
     setPriceNotice(null);
     setLines((prev) => {
       const existing = prev.find((l) => l.drugId === d.id);

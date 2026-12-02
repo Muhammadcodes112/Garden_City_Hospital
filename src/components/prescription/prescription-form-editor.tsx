@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2, ArrowUp, ArrowDown, Pill, StickyNote } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,6 +9,8 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { PatientPicker, type PatientFields } from "@/components/lab/patient-picker";
+import { DrugPicker } from "@/components/prescription/drug-picker";
+import type { DrugForm } from "@/lib/formulary";
 import { SignaturePad } from "@/components/forms/signature-pad";
 import { FindingsSuggestField } from "@/components/forms/findings-suggest";
 import { saveToClinicalHistory } from "@/lib/clinical-history-storage";
@@ -44,6 +46,17 @@ type AutosavePayload = {
 
 type Props = {
   initial: PrescriptionFormBundle;
+};
+
+/** The prescription's dosage form for each formulary form (IV ones are injections given IV). */
+const PICKER_DOSAGE_FORM: Record<DrugForm, string> = {
+  tablet: "tablet",
+  capsule: "capsule",
+  syrup: "syrup",
+  suspension: "suspension",
+  injection: "injection",
+  iv_antibiotic: "injection",
+  iv_fluid: "other",
 };
 
 export function PrescriptionFormEditor({ initial }: Props) {
@@ -355,19 +368,32 @@ export function PrescriptionFormEditor({ initial }: Props) {
                 </div>
                 <div>
                   <Label>Drug Name</Label>
-                  <DrugInput
+                  <DrugPicker
                     value={item.drugName}
-                    onChange={(val) => updateItem(index, "drugName", val)}
-                    onSelectInventoryItem={(inv) => {
+                    selectedId={item.inventoryItemId}
+                    onType={(val) => {
+                      // Editing the name breaks the link to the catalogue drug it was chosen from.
                       setData((prev) => {
                         const nextItems = [...prev.items];
+                        nextItems[index] = { ...nextItems[index]!, drugName: val, inventoryItemId: undefined };
+                        return { ...prev, items: nextItems };
+                      });
+                    }}
+                    onSelect={(drug) => {
+                      setData((prev) => {
+                        const nextItems = [...prev.items];
+                        const cur = nextItems[index]!;
                         nextItems[index] = {
-                          ...nextItems[index],
-                          drugName: inv.name,
-                          strength: inv.strength || nextItems[index].strength,
-                          frequency: inv.defaultFrequency || nextItems[index].frequency,
-                          duration: inv.defaultDuration || nextItems[index].duration,
-                          unitPrice: inv.unitPrice,
+                          ...cur,
+                          inventoryItemId: drug.id,
+                          drugName: drug.name,
+                          // Strength is its own field: two strengths are two catalogue rows.
+                          strength: drug.strength || "",
+                          dosageForm: drug.form ? PICKER_DOSAGE_FORM[drug.form] : cur.dosageForm,
+                          route: drug.form === "iv_antibiotic" || drug.form === "iv_fluid" ? "IV" : cur.route,
+                          frequency: drug.defaultFrequency || cur.frequency,
+                          duration: drug.defaultDuration || cur.duration,
+                          unitPrice: drug.unitPrice,
                         };
                         return { ...prev, items: nextItems };
                       });
@@ -579,102 +605,3 @@ export function PrescriptionFormEditor({ initial }: Props) {
   );
 }
 
-type InventoryPreset = {
-  id: string;
-  name: string;
-  strength?: string | null;
-  dosageForm?: string | null;
-  unitPrice: number;
-  defaultFrequency?: string | null;
-  defaultDuration?: string | null;
-};
-
-function DrugInput({
-  value,
-  onChange,
-  onSelectInventoryItem,
-  disabled,
-}: {
-  value: string;
-  onChange: (val: string) => void;
-  onSelectInventoryItem?: (item: InventoryPreset) => void;
-  disabled: boolean;
-}) {
-  const [catalogItems, setCatalogItems] = useState<InventoryPreset[]>([]);
-  const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    fetch("/api/inventory")
-      .then((res) => (res.ok ? res.json() : { items: [] }))
-      .then((data) => {
-        if (active && data.items) {
-          setCatalogItems(data.items);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const filtered = useMemo(() => {
-    const q = (value || "").toLowerCase().trim();
-    if (!q) return catalogItems.slice(0, 8);
-    return catalogItems
-      .filter(
-        (item) =>
-          item.name.toLowerCase().includes(q) ||
-          (item.strength && item.strength.toLowerCase().includes(q))
-      )
-      .slice(0, 10);
-  }, [value, catalogItems]);
-
-  return (
-    <div className="relative">
-      <Input
-        value={value}
-        onChange={(e) => {
-          onChange(e.target.value);
-          setOpen(true);
-        }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setTimeout(() => setOpen(false), 200)}
-        placeholder="Search drug or select from catalog..."
-        disabled={disabled}
-        className="h-9 text-xs"
-      />
-      {open && filtered.length > 0 ? (
-        <ul className="absolute left-0 right-0 top-full z-50 mt-1 max-h-56 overflow-auto rounded-md border border-border bg-popover py-1 text-xs shadow-lg text-popover-foreground">
-          {filtered.map((item) => (
-            <li
-              key={item.id || item.name}
-              className="cursor-pointer px-3 py-2 hover:bg-accent hover:text-accent-foreground flex items-center justify-between gap-2 border-b border-border/40 last:border-0"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                onChange(item.name);
-                if (onSelectInventoryItem) {
-                  onSelectInventoryItem(item);
-                }
-                setOpen(false);
-              }}
-            >
-              <div>
-                <div className="font-bold text-foreground text-xs">{item.name}</div>
-                <div className="text-[11px] text-muted-foreground flex items-center gap-1.5 mt-0.5">
-                  {item.strength && <span className="font-semibold text-emerald-600">{item.strength}</span>}
-                  {item.defaultFrequency && <span>· {item.defaultFrequency}</span>}
-                </div>
-              </div>
-              {item.unitPrice > 0 && (
-                <Badge variant="secondary" className="text-[11px] font-bold text-emerald-700 bg-emerald-50 dark:bg-emerald-950 dark:text-emerald-300 shrink-0">
-                  ₦{item.unitPrice.toLocaleString("en-NG")}
-                </Badge>
-              )}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </div>
-  );
-}

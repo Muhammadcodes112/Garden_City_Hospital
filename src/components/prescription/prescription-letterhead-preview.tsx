@@ -131,7 +131,8 @@ export function PrescriptionLetterheadPreview({ patient, data, isDraft }: Props)
                   <tr key={idx} className="hover:bg-slate-50">
                     <td className="py-1.5 px-2 text-center text-slate-500 font-bold">{idx + 1}</td>
                     <td className="py-1.5 px-2 font-bold text-slate-900">
-                      {item.drugName || "—"} {item.strength ? `(${item.strength})` : ""}
+                      {item.drugName || "—"}
+                      {item.strength ? <span className="block text-[11px] font-semibold text-slate-600">{item.strength}</span> : null}
                     </td>
                     <td className="py-1.5 px-2 text-slate-700">{item.dose || "—"}</td>
                     <td className="py-1.5 px-2 text-slate-700">{item.frequency || "—"}</td>

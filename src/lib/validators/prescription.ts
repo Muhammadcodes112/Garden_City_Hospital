@@ -29,6 +29,9 @@ export const ROUTES = [
 
 export const prescriptionItemSchema = z.object({
   id: z.string().optional(),
+  // The catalogue drug the doctor chose (Step 28). Absent when the name was typed
+  // as written; cleared if the name is edited after choosing.
+  inventoryItemId: z.string().uuid().optional(),
   drugName: z.string().optional().default(""),
   strength: z.string().optional().default(""),
   dosageForm: z.string().optional().default("tablet"),

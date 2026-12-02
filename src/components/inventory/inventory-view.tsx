@@ -265,7 +265,7 @@ export function InventoryView() {
                         </Badge>
                       </td>
                       <td className="p-3 font-bold text-emerald-700 dark:text-emerald-400 text-sm tabular-nums">
-                        ₦{item.unitPrice.toLocaleString("en-NG")}
+                        {item.unitPrice > 0 ? `₦${item.unitPrice.toLocaleString("en-NG")}` : <span className="text-amber-700 dark:text-amber-400">Set price</span>}
                       </td>
                       <td className="p-3 text-muted-foreground">
                         {item.defaultFrequency && (
@@ -327,7 +327,7 @@ export function InventoryView() {
 
                   <div className="mt-2.5 flex items-center justify-between gap-2">
                     <span className="font-bold text-emerald-700 dark:text-emerald-400 text-base tabular-nums">
-                      ₦{item.unitPrice.toLocaleString("en-NG")}
+                      {item.unitPrice > 0 ? `₦${item.unitPrice.toLocaleString("en-NG")}` : <span className="text-amber-700 dark:text-amber-400">Set price</span>}
                     </span>
                     <span className="font-semibold text-foreground text-xs tabular-nums shrink-0">
                       {item.stockQuantity ?? 100} units
