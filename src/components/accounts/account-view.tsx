@@ -139,11 +139,11 @@ export function AccountView({ data, filter }: { data: AccountPageData; filter: {
         </div>
       </section>
 
-      <div className="grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
+      <div className="grid gap-4 2xl:grid-cols-[280px_minmax(0,1fr)]">
         {/* Members */}
         <section className="self-start rounded-xl border border-border bg-card p-3">
           <h2 className="px-1 pb-2 text-sm font-bold text-foreground">Members</h2>
-          <ul className="space-y-1">
+          <ul className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-1">
             {account.holderPatientId === null ? (
               <li className="rounded-lg border border-dashed border-border px-3 py-2">
                 <p className="flex items-center gap-1.5 text-sm font-semibold text-foreground">

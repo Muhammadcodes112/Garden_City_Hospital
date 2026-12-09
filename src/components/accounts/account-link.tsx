@@ -36,10 +36,10 @@ export function AccountLink({ patientId, className }: { patientId: string; class
     >
       <Wallet className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
       <span className="min-w-0 flex-1 leading-tight">
-        <span className="block truncate font-semibold text-foreground">
-          <span className="font-mono">{a.hospitalNo}</span> · {a.isHolder ? "Sponsor of this account" : `Billed to ${a.sponsorName}`}
+        <span className="block truncate font-mono font-semibold text-foreground">{a.hospitalNo}</span>
+        <span className="block truncate text-muted-foreground">
+          {a.isHolder ? `Sponsor · ${a.displayName}` : `Billed to ${a.sponsorName}`}
         </span>
-        <span className="block truncate text-muted-foreground">{a.displayName}</span>
       </span>
       <BalanceFigure kobo={a.balanceKobo} className="shrink-0 text-sm" />
     </Link>
