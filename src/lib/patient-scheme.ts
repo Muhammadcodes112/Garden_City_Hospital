@@ -11,7 +11,7 @@ export const PATIENT_SCHEMES = ["self_paying", "nhis", "kachma", "company"] as c
 export type PatientScheme = (typeof PATIENT_SCHEMES)[number];
 
 export const SCHEME_LABELS: Record<PatientScheme, string> = {
-  self_paying: "Self-paying",
+  self_paying: "Billing",
   nhis: "NHIS",
   kachma: "KACHMA",
   company: "Company",
