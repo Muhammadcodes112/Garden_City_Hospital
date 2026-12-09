@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { accountEntries, accounts, formAutopostSettings, inventoryItems, patients, services, user } from "@/db/schema";
+import { accountEntries, accounts, admissions, formAutopostSettings, inventoryItems, patients, services, user } from "@/db/schema";
 import { logEvent, type ActorRole } from "@/lib/activity";
 import { CASHIER_VOID_WINDOW_HOURS, isWithinCashierVoidWindow } from "@/lib/cashier-policy";
 import { formatKobo, MAX_PRICE_KOBO } from "@/lib/money";
@@ -99,6 +99,8 @@ export type EntryInput = {
   amountKobo: number;
   receiptId?: string | null;
   formRecordId?: string | null;
+  /** Normally left out: an entry for a member with an open stay is tagged with it automatically. */
+  admissionId?: string | null;
 };
 
 export type PostSource = "desk" | "deposit" | "form" | "account_page";
@@ -162,6 +164,19 @@ export async function postEntries(
     }
   }
 
+  // Step 30: entries posted while a member is admitted belong to that stay, so the discharge
+  // bill knows them. An entry for the account itself goes to its stay when only one is open.
+  const openStays = await client
+    .select({ id: admissions.id, patientId: admissions.patientId })
+    .from(admissions)
+    .where(and(eq(admissions.accountId, accountId), ne(admissions.status, "discharged")));
+  const stayFor = (e: EntryInput): string | null => {
+    if (e.admissionId !== undefined) return e.admissionId;
+    if (e.kind === "balance_bf") return null;
+    if (e.patientId) return openStays.find((s) => s.patientId === e.patientId)?.id ?? null;
+    return openStays.length === 1 ? openStays[0]!.id : null;
+  };
+
   const today = lagosToday();
   const entryIds = await inTx(client, async (tx) => {
     const rows = await tx
@@ -177,6 +192,7 @@ export async function postEntries(
           amountKobo: e.amountKobo,
           receiptId: e.receiptId ?? null,
           formRecordId: e.formRecordId ?? null,
+          admissionId: stayFor(e),
           postedBy: actor.id,
         })),
       )

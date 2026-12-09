@@ -20,6 +20,9 @@ export const PATIENT_STATUSES = [
   "Discharged",
 ] as const;
 
+/** The wards a patient can be admitted to (Step 30), from the "Admitted · <ward>" statuses. */
+export const WARDS = PATIENT_STATUSES.filter((s) => s.startsWith("Admitted · ")).map((s) => s.slice("Admitted · ".length));
+
 export const draftPatientSchema = z.object({
   surname: z.string().optional().default(""),
   firstNames: z.string().optional().default(""),

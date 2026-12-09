@@ -39,3 +39,15 @@ export function parseNairaToKobo(input: string): number | null {
   const total = naira * 100 + kobo;
   return Number.isSafeInteger(total) ? total : null;
 }
+
+/**
+ * Printed documents (Medical Bill, Statement of Account): thousands
+ * separators and always two decimals, no ₦ sign, negatives in brackets.
+ * 35140000 -> "351,400.00"; -15000000 -> "(150,000.00)".
+ */
+export function formatAmount(kobo: number): string {
+  const abs = Math.abs(kobo);
+  const whole = Math.floor(abs / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const text = `${whole}.${(abs % 100).toString().padStart(2, "0")}`;
+  return kobo < 0 ? `(${text})` : text;
+}

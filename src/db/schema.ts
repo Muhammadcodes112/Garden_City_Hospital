@@ -930,7 +930,8 @@ export const accountEntries = pgTable(
     amountKobo: bigint("amount_kobo", { mode: "number" }).notNull(),
     // Set only when money changed hands at the desk (deposit/payment).
     receiptId: uuid("receipt_id").references(() => receipts.id),
-    // Step 30 (admissions). No FK until that table exists.
+    // The stay it belongs to (Step 30): set automatically while the member has an open admission.
+    // FK to admissions is created in scripts/step30-admissions.ts (declared later in this file).
     admissionId: uuid("admission_id"),
     // The completed lab request / prescription that posted it, so completing it again never charges twice.
     formRecordId: uuid("form_record_id").references(() => formRecords.id, { onDelete: "set null" }),
@@ -957,4 +958,91 @@ export const formAutopostSettings = pgTable("form_autopost_settings", {
   enabled: boolean("enabled").notNull().default(false),
   updatedBy: text("updated_by").references(() => user.id),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ---------------------------------------------------------------------------
+// Step 30: admissions and the Medical Bill. A bill is one patient's stay; the
+// balance behind it belongs to the account. Once prepared, a bill's figures
+// are frozen in `snapshot` (DB trigger): a late charge needs a REVISED bill,
+// which supersedes it. Numbers come from discharge_bill_no_seq.
+// ---------------------------------------------------------------------------
+
+export const admissionStatus = pgEnum("admission_status", ["admitted", "bill_pending", "discharged"]);
+export const dischargeBillStatus = pgEnum("discharge_bill_status", ["draft", "awaiting_approval", "approved", "settled"]);
+
+export const admissions = pgTable(
+  "admissions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    ward: text("ward").notNull(),
+    bed: text("bed"),
+    admittedAt: date("admitted_at").notNull(),
+    dischargedAt: date("discharged_at"),
+    status: admissionStatus("status").notNull().default("admitted"),
+    // The current bill (the latest revision). FK created in scripts/step30-admissions.ts.
+    dischargeBillId: uuid("discharge_bill_id"),
+    admittedBy: text("admitted_by")
+      .notNull()
+      .references(() => user.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("admissions_one_open_idx").on(table.patientId).where(sql`status <> 'discharged'`),
+    index("admissions_account_idx").on(table.accountId, table.status),
+  ],
+);
+
+export const dischargeBills = pgTable(
+  "discharge_bills",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    billNo: bigint("bill_no", { mode: "number" })
+      .notNull()
+      .unique()
+      .default(sql`nextval('discharge_bill_no_seq')`),
+    admissionId: uuid("admission_id")
+      .notNull()
+      .references(() => admissions.id),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id),
+    totalBillKobo: bigint("total_bill_kobo", { mode: "number" }).notNull(),
+    depositKobo: bigint("deposit_kobo", { mode: "number" }).notNull(),
+    balanceKobo: bigint("balance_kobo", { mode: "number" }).notNull(),
+    snapshot: jsonb("snapshot").notNull(),
+    preparedBy: text("prepared_by")
+      .notNull()
+      .references(() => user.id),
+    preparedAt: timestamp("prepared_at", { withTimezone: true }).notNull().defaultNow(),
+    approvedBy: text("approved_by").references(() => user.id),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    supersedesBillId: uuid("supersedes_bill_id"),
+    status: dischargeBillStatus("status").notNull().default("awaiting_approval"),
+  },
+  (table) => [index("discharge_bills_admission_idx").on(table.admissionId)],
+);
+
+export const billingSettings = pgTable("billing_settings", {
+  id: text("id").primaryKey().default("default"),
+  // Discharge waits for management to approve the bill (the paper's MGT signature). Default on.
+  billApprovalRequired: boolean("bill_approval_required").notNull().default(true),
+  updatedBy: text("updated_by").references(() => user.id),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// The statement of account's middle columns. Seeded CONS / LAB / DRUGS (the paper format).
+export const statementColumns = pgTable("statement_columns", {
+  category: accountEntryCategory("category").primaryKey(),
+  label: text("label").notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
+  enabled: boolean("enabled").notNull().default(true),
 });

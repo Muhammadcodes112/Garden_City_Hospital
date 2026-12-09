@@ -1,6 +1,7 @@
 import "dotenv/config";
 import postgres from "postgres";
 import { step29Up } from "./step29-accounts";
+import { step30Up } from "./step30-admissions";
 
 async function migrate() {
   if (!process.env.DATABASE_URL) {
@@ -1177,6 +1178,10 @@ async function migrate() {
       const { created } = await step29Up(tx);
       console.log(`Step 29: ${created} individual account(s) created for existing patients.`);
     });
+
+    // Step 30: admissions, discharge bills, billing settings, statement columns.
+    await sql.begin((tx) => step30Up(tx));
+    console.log("Step 30: admissions and discharge bills ready.");
 
     await sql.unsafe(`
       DO $$ BEGIN

@@ -19,6 +19,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import * as schema from "../src/db/schema";
 import { step29Counts, step29Up } from "./step29-accounts";
+import { step30Up } from "./step30-admissions";
 import {
   accountBalanceKobo,
   accountBalancesKobo,
@@ -68,6 +69,7 @@ async function main() {
       const pgTx = (tx as unknown as { session: { client: postgres.TransactionSql } }).session.client;
       const countsBefore = await step29Counts(pgTx);
       await step29Up(pgTx);
+      await step30Up(pgTx); // postEntries tags entries with an open admission (Step 30)
       const countsAfter = await step29Counts(pgTx);
       console.log("Migration counts before/after:", countsBefore, countsAfter);
       check(countsAfter.patientsWithoutAccount === 0, "every migrated patient has an account", countsAfter);
@@ -81,10 +83,10 @@ async function main() {
       );
 
       const named = (await tx.execute(
-        sql`SELECT p.first_names AS f, p.surname AS s, a.display_name AS d FROM patients p JOIN accounts a ON a.id = p.account_id WHERE trim(p.first_names || p.surname) <> ''`,
+        sql`SELECT p.first_names AS f, p.surname AS s, a.display_name AS d FROM patients p JOIN accounts a ON a.id = p.account_id WHERE a.type = 'individual' AND a.holder_patient_id = p.id AND trim(p.first_names || p.surname) <> ''`,
       )) as unknown as { f: string; s: string; d: string }[];
       const misnamed = named.filter((r) => r.d !== `${r.f} ${r.s}`.trim().replace(/\s+/g, " ").toUpperCase());
-      check(misnamed.length === 0, "each migrated account is named after its patient", misnamed);
+      check(misnamed.length === 0, "each one-person individual account is named after its patient", misnamed);
 
       // --- A patient with no account cannot exist -----------------------------------
       const noAccount = await errorOf(tx as never, (async (sp: typeof tx) => {

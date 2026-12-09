@@ -20,6 +20,9 @@
  *   receipt_no_seq  USAGE (nextval) — numbers come from the sequence only.
  *   accounts        SELECT (Step 29: the sponsor account a sale is posted to).
  *   account_entries SELECT, INSERT; UPDATE (voided_at, voided_by, void_reason) only (DB trigger: append-only).
+ *   admissions      SELECT, INSERT; UPDATE (status, discharged_at, discharge_bill_id) (Step 30).
+ *   discharge_bills SELECT, INSERT; UPDATE (status, approved_by, approved_at) only (DB trigger freezes the rest).
+ *   patients        also UPDATE (status, updated_at): admitting/discharging mirrors the stay on the record.
  *   activity_events INSERT (logging), no read.
  *
  * No access at all to form_records, vitals, medication charts, messages,
@@ -45,7 +48,7 @@ const GRANTS = `
   GRANT USAGE ON SCHEMA public TO "${ROLE}";
 
   REVOKE ALL ON "patients" FROM "${ROLE}";
-  GRANT SELECT ("id", "surname", "first_names", "hospital_number", "age", "dob", "sex", "phone", "insurance_scheme", "scheme", "scheme_number", "scheme_valid_to", "company_name", "account_id", "label", "last_visit") ON "patients" TO "${ROLE}";
+  GRANT SELECT ("id", "surname", "first_names", "hospital_number", "age", "dob", "sex", "phone", "insurance_scheme", "scheme", "scheme_number", "scheme_valid_to", "company_name", "account_id", "label", "last_visit", "status") ON "patients" TO "${ROLE}";
 
   REVOKE ALL ON "user" FROM "${ROLE}";
   GRANT SELECT ("id", "name") ON "user" TO "${ROLE}";
@@ -66,6 +69,14 @@ const GRANTS = `
   GRANT SELECT ON "accounts" TO "${ROLE}";
   GRANT SELECT, INSERT ON "account_entries" TO "${ROLE}";
   GRANT UPDATE ("voided_at", "voided_by", "void_reason") ON "account_entries" TO "${ROLE}";
+
+  GRANT SELECT, INSERT ON "admissions" TO "${ROLE}";
+  GRANT UPDATE ("status", "discharged_at", "discharge_bill_id") ON "admissions" TO "${ROLE}";
+  GRANT SELECT, INSERT ON "discharge_bills" TO "${ROLE}";
+  GRANT UPDATE ("status", "approved_by", "approved_at") ON "discharge_bills" TO "${ROLE}";
+  GRANT USAGE ON SEQUENCE "discharge_bill_no_seq" TO "${ROLE}";
+  GRANT SELECT ON "billing_settings", "statement_columns" TO "${ROLE}";
+  GRANT UPDATE ("status", "updated_at") ON "patients" TO "${ROLE}";
 
   GRANT INSERT ON "activity_events" TO "${ROLE}";
 `;

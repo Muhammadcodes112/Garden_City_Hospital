@@ -1,0 +1,19 @@
+import { NextResponse } from "next/server";
+import { getCashierDb } from "@/db/cashier";
+import { requireBillingAccess } from "@/lib/authz";
+import { getMedicalBillDoc } from "@/lib/admissions";
+import { medicalBillHtml } from "@/lib/pdf-templates/medical-bill";
+import { documentResponse } from "@/lib/pdf-templates/document-response";
+
+export const maxDuration = 60;
+export const dynamic = "force-dynamic";
+
+/** The Medical Bill, always printed from its frozen snapshot. */
+export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  await requireBillingAccess();
+  const { id } = await ctx.params;
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  const doc = await getMedicalBillDoc(getCashierDb(), id);
+  if (!doc) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  return documentResponse(req, medicalBillHtml(doc), `MedicalBill_${doc.billNo}`);
+}

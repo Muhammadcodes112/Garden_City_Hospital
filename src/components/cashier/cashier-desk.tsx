@@ -33,6 +33,7 @@ import {
 } from "@/lib/actions/cashier";
 import type { ShiftReportSnapshot } from "@/lib/cashier-service";
 import type { AccountSummary } from "@/lib/accounts";
+import { getDeskBill, settleBill, type DeskBill } from "@/lib/actions/admissions";
 import { STALE_SHIFT_HOURS, SHIFT_VOID_ALERT_THRESHOLD, describeVariance } from "@/lib/cashier-policy";
 import { formatKobo, koboToNairaInput, parseNairaToKobo } from "@/lib/money";
 import { FOLDER_SWATCH } from "@/lib/folder-colours";
@@ -204,6 +205,7 @@ export function CashierDesk({
   catalogue,
   drugs = [],
   depositAccountId = null,
+  settleBillId = null,
 }: {
   initialShift: ShiftSummary | null;
   initialReceipts: ReceiptSummary[];
@@ -211,6 +213,8 @@ export function CashierDesk({
   drugs?: CashierDrugItem[];
   /** Opened from an account page's "Record a deposit". */
   depositAccountId?: string | null;
+  /** Opened from the Admissions page's "Settle at the desk" (Step 30). */
+  settleBillId?: string | null;
 }) {
   const router = useRouter();
   const [shift, setShift] = useState(initialShift);
@@ -241,6 +245,10 @@ export function CashierDesk({
   const [accountPay, setAccountPay] = useState<AccountPay | null>(null);
   const [payForm, setPayForm] = useState<PayForm>({ kind: "deposit", amount: "", payer: "", mode: null, ref: "", chequeNo: "" });
   const depositLinkHandled = useRef(false);
+  // A discharge bill being settled (Step 30): the amount is the bill's, not typed.
+  const [billToSettle, setBillToSettle] = useState<DeskBill | null>(null);
+  const [settleForm, setSettleForm] = useState<{ payer: string; mode: PaymentMode | null; ref: string; chequeNo: string }>({ payer: "", mode: null, ref: "", chequeNo: "" });
+  const settleLinkHandled = useRef(false);
 
   // Sale
   const [lines, setLines] = useState<DeskLine[]>([]);
@@ -646,6 +654,61 @@ export function CashierDesk({
       .catch((err) => console.error("Account failed:", err));
   }, [shift, depositAccountId]);
 
+  useEffect(() => {
+    if (!shift || !settleBillId || settleLinkHandled.current) return;
+    settleLinkHandled.current = true;
+    getDeskBill(settleBillId)
+      .then((b) => {
+        if (!b) return toast.error("That bill no longer exists");
+        setSettleForm({ payer: "", mode: null, ref: "", chequeNo: "" });
+        setBillToSettle(b);
+      })
+      .catch((err) => console.error("Bill failed:", err));
+  }, [shift, settleBillId]);
+
+  const canSettle =
+    Boolean(billToSettle) &&
+    !billToSettle?.blocker &&
+    settleForm.payer.trim().length > 0 &&
+    (billToSettle!.dueKobo === 0 || settleForm.mode !== null) &&
+    (settleForm.mode !== "cheque" || settleForm.chequeNo.trim().length > 0);
+
+  async function handleSettle() {
+    if (!billToSettle || !canSettle || busy) return;
+    setBusy(true);
+    try {
+      const res = await settleBill({
+        billId: billToSettle.billId,
+        payerName: settleForm.payer.trim(),
+        paymentMode: settleForm.mode ?? "cash",
+        tellerOrTransferRef: settleForm.ref.trim() || undefined,
+        chequeNo: settleForm.chequeNo.trim() || undefined,
+      });
+      if (!res.success) {
+        toast.error(res.error);
+        return;
+      }
+      setBillToSettle(null);
+      if (!res.receiptId || !res.receiptNo) {
+        toast.success(`Bill ${billToSettle.billNo} settled: nothing left to pay. ${billToSettle.patientName} is discharged.`);
+        return;
+      }
+      toast.success(`Bill ${billToSettle.billNo} settled. ${billToSettle.patientName} is discharged.`);
+      setIssued({ id: res.receiptId, receiptNo: res.receiptNo, payer: settleForm.payer.trim(), totalKobo: res.paidKobo });
+      setIssuedHtml(null);
+      fetch(`/api/cashier/receipts/${res.receiptId}/pdf?html=1`)
+        .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then(setIssuedHtml)
+        .catch((err) => console.error("Receipt preview failed:", err));
+      refresh().catch((err) => console.error("Refresh after settlement failed:", err));
+    } catch (err) {
+      console.error("Settle failed:", err);
+      toast.error("Could not settle the bill. Nothing was taken; try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const payKobo = parseNairaToKobo(payForm.amount);
   const canPay =
     Boolean(accountPay) &&
@@ -704,7 +767,7 @@ export function CashierDesk({
     if (!shift) return;
     function onKey(e: KeyboardEvent) {
       // Open dialogs (receipt, close shift, shift receipts) own their keys; Radix closes them on Esc.
-      if (issued || closing || receiptsDialogOpen || overrideOpen || accountPay) return;
+      if (issued || closing || receiptsDialogOpen || overrideOpen || accountPay || billToSettle) return;
       const el = document.activeElement;
       const typing = isTyping(el);
       if (e.key === "F9") {
@@ -1613,6 +1676,78 @@ export function CashierDesk({
               <Printer className="h-4 w-4" /> Print
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(billToSettle)} onOpenChange={(open) => !open && setBillToSettle(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Settle bill Nº {billToSettle?.billNo}</DialogTitle>
+            <DialogDescription>
+              {billToSettle ? `${billToSettle.patientName} · file ${billToSettle.fileNo}. ` : ""}A receipt is issued for the balance, the account is credited, and the patient is discharged.
+            </DialogDescription>
+          </DialogHeader>
+          {billToSettle ? (
+            <form
+              className="space-y-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSettle();
+              }}
+            >
+              {billToSettle.blocker ? (
+                <p role="alert" className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-200">
+                  {billToSettle.blocker}
+                </p>
+              ) : null}
+              <div className="flex items-baseline justify-between">
+                <span className="text-sm font-bold uppercase">To pay now</span>
+                <span className={cn(MONEY, "text-[28px] font-black")}>{formatKobo(billToSettle.dueKobo)}</span>
+              </div>
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-muted-foreground">Received from</span>
+                <Input className="h-[44px]" value={settleForm.payer} onChange={(e) => setSettleForm({ ...settleForm, payer: e.target.value })} autoFocus />
+              </label>
+              {billToSettle.dueKobo > 0 ? (
+                <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Payment mode">
+                  {PAYMENT_MODES.map((m) => {
+                    const Icon = MODE_ICONS[m];
+                    return (
+                      <Button
+                        key={m}
+                        type="button"
+                        variant={settleForm.mode === m ? "default" : "outline"}
+                        className="h-[48px] flex-col gap-0 px-1 text-sm font-bold"
+                        onClick={() => setSettleForm({ ...settleForm, mode: m })}
+                        aria-pressed={settleForm.mode === m}
+                      >
+                        <Icon className="h-4 w-4" aria-hidden />
+                        {PAYMENT_MODE_LABELS[m]}
+                      </Button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">Deposits already cover this bill: nothing to take.</p>
+              )}
+              {settleForm.mode && settleForm.mode !== "cash" ? (
+                <Input
+                  className="h-[44px]"
+                  placeholder={settleForm.mode === "cheque" ? "Cheque number (required)" : "Reference (optional)"}
+                  value={settleForm.mode === "cheque" ? settleForm.chequeNo : settleForm.ref}
+                  onChange={(e) => setSettleForm(settleForm.mode === "cheque" ? { ...settleForm, chequeNo: e.target.value } : { ...settleForm, ref: e.target.value })}
+                />
+              ) : null}
+              <DialogFooter className="gap-2">
+                <Button type="button" variant="outline" className="h-[44px]" onClick={() => setBillToSettle(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" className="h-[44px] gap-1.5" disabled={!canSettle || busy}>
+                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />} {billToSettle.dueKobo > 0 ? "Take payment and settle" : "Settle"}
+                </Button>
+              </DialogFooter>
+            </form>
+          ) : null}
         </DialogContent>
       </Dialog>
 

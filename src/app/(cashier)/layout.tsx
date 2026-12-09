@@ -64,6 +64,9 @@ export default async function CashierLayout({ children }: { children: React.Reac
           {/* The cashier desk portals its shift fields and actions in here. */}
           <div id="cashier-bar" className="flex min-w-0 flex-1 items-center" />
           <div className="flex shrink-0 items-center gap-3">
+            <Link href="/admissions" className="text-xs font-semibold text-white/80 hover:text-white underline-offset-2 hover:underline">
+              Admissions
+            </Link>
             {role === "super_admin" ? (
               <Link href="/dashboard" className="text-xs font-semibold text-white/80 hover:text-white underline-offset-2 hover:underline">
                 Back to dashboard
