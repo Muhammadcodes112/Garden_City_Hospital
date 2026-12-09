@@ -1,8 +1,10 @@
 import "server-only";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getCashierDb } from "@/db/cashier";
 import {
+  accountEntries,
+  accounts,
   cashierShifts,
   patients,
   receiptLines,
@@ -16,7 +18,17 @@ import { logEvent } from "@/lib/activity";
 import { nairaAmountInWords } from "@/lib/amount-words";
 import { MAX_PRICE_KOBO, formatKobo, parseNairaToKobo } from "@/lib/money";
 import { CASHIER_VOID_WINDOW_HOURS, SHIFT_VOID_ALERT_THRESHOLD, describeVariance, isWithinCashierVoidWindow } from "@/lib/cashier-policy";
-import { PAYMENT_MODES, formatReceiptNo, issueReceiptSchema, type PaymentMode } from "@/lib/validators/cashier";
+import {
+  PAYMENT_MODES,
+  accountPaymentSchema,
+  formatReceiptNo,
+  issueReceiptSchema,
+  postToAccountSchema,
+  type PaymentMode,
+  type ReceiptLineInput,
+} from "@/lib/validators/cashier";
+import { categoryForServiceCategory, type EntryCategory } from "@/lib/account-labels";
+import { postEntries, voidEntriesForReceipt } from "@/lib/accounts";
 import { SCHEME_LABELS, type PatientScheme } from "@/lib/patient-scheme";
 
 /**
@@ -50,6 +62,106 @@ export async function openShiftOf(cashierId: string, client: Db | Tx = getCashie
 // ---------------------------------------------------------------------------
 // Issue
 // ---------------------------------------------------------------------------
+
+type PricedLine = {
+  serviceId: string | null;
+  description: string;
+  qty: number;
+  unitPriceKobo: number;
+  lineTotalKobo: number;
+  coveredKobo: number;
+  paidKobo: number;
+};
+
+/**
+ * Prices a sale's lines: catalogue prices come from the server, never the
+ * browser, except typed amounts. Shared by receipts and "Post to account",
+ * so a sale is worth the same whichever way it is settled.
+ */
+async function priceLines(
+  db: Db | Tx,
+  input: ReceiptLineInput[],
+  onScheme: boolean,
+): Promise<{ ok: true; lines: (PricedLine & { category: EntryCategory })[] } | { ok: false; error: string }> {
+  const bad = (error: string) => ({ ok: false, error }) as const;
+  // Prices come from the catalogue, never the browser, except services that
+  // allow a typed amount ("Others") and free items.
+  const serviceIds = [...new Set(input.map((l) => l.serviceId).filter((id): id is string => Boolean(id)))];
+  const catalogue = serviceIds.length
+    ? await db
+        .select({
+          id: services.id,
+          name: services.name,
+          priceKobo: services.priceKobo,
+          allowCustomAmount: services.allowCustomAmount,
+          active: services.active,
+          category: serviceCategories.name,
+        })
+        .from(services)
+        .innerJoin(serviceCategories, eq(services.categoryId, serviceCategories.id))
+        .where(inArray(services.id, serviceIds))
+    : [];
+  const byId = new Map(catalogue.map((s) => [s.id, s]));
+
+  const lines: (PricedLine & { category: EntryCategory })[] = [];
+  for (const l of input) {
+    const svc = l.serviceId ? byId.get(l.serviceId) : undefined;
+    if (l.serviceId && (!svc || !svc.active)) return bad("An item on this receipt is no longer on the price list");
+    let unitPriceKobo: number;
+    let description: string;
+    // Allow custom amount if the item has no catalogue entry, if the service allows custom amount,
+    // if the service has no price set (priceKobo <= 0), or if the cashier provided a custom amount.
+    const isCustomOrUnpriced = !svc || svc.allowCustomAmount || svc.priceKobo <= 0 || Boolean(l.amount !== undefined);
+    if (isCustomOrUnpriced) {
+      const amount = l.amount !== undefined ? parseNairaToKobo(l.amount) : (svc && svc.priceKobo > 0 ? svc.priceKobo : null);
+      if (amount === null || amount < 0) return bad(`Enter an amount for ${svc?.name ?? "the item"}`);
+      unitPriceKobo = amount;
+      const trimmedDesc = l.description?.trim();
+      if (trimmedDesc) {
+        if (svc && svc.name.toLowerCase() !== "others" && !trimmedDesc.toLowerCase().startsWith(svc.name.toLowerCase())) {
+          description = `${svc.name}: ${trimmedDesc}`;
+        } else {
+          description = trimmedDesc;
+        }
+      } else {
+        description = svc?.name || "Payment";
+      }
+      if (!description) return bad("Describe what the payment is for");
+    } else {
+      unitPriceKobo = svc.priceKobo;
+      const trimmedDesc = l.description?.trim();
+      description = trimmedDesc
+        ? (trimmedDesc.toLowerCase().startsWith(svc.name.toLowerCase()) ? trimmedDesc : `${svc.name}: ${trimmedDesc}`)
+        : svc.name;
+    }
+    const lineTotalKobo = unitPriceKobo * l.qty;
+    // Self-paying: the patient pays the whole line. On a scheme the line keeps its full
+    // value (the hospital claims it) and the patient pays only what the cashier typed.
+    let paidKobo = lineTotalKobo;
+    if (onScheme) {
+      if (lineTotalKobo <= 0) return bad(`${description} has no value. Set the price dispensed so it can be claimed.`);
+      const typed = l.paid?.trim() ? parseNairaToKobo(l.paid) : 0;
+      if (typed === null) return bad(`Enter what the patient pays for ${description}`);
+      if (typed > lineTotalKobo) {
+        return bad(`The patient can't pay ${formatKobo(typed)} for ${description}: the line is only worth ${formatKobo(lineTotalKobo)}`);
+      }
+      paidKobo = typed;
+    }
+    lines.push({
+      serviceId: svc?.id ?? null,
+      description,
+      qty: l.qty,
+      unitPriceKobo,
+      lineTotalKobo,
+      coveredKobo: lineTotalKobo - paidKobo,
+      paidKobo,
+      category: svc ? categoryForServiceCategory(svc.category) : l.drugId ? "drugs" : "other",
+    });
+  }
+
+  return { ok: true, lines };
+}
+
 
 /** `client` defaults to the cashier connection; the shift test passes its own transaction. */
 export async function issueReceiptAs(
@@ -93,71 +205,18 @@ export async function issueReceiptAs(
   const schemeNumber = onScheme && !overridden ? recorded.schemeNumber : null;
   const companyName = v.scheme !== "company" ? null : overridden ? v.schemeCompanyName?.trim() || null : recorded.companyName;
 
-  // Prices come from the catalogue, never the browser, except services that
-  // allow a typed amount ("Others") and free items.
-  const serviceIds = [...new Set(v.lines.map((l) => l.serviceId).filter((id): id is string => Boolean(id)))];
-  const catalogue = serviceIds.length
-    ? await db
-        .select({ id: services.id, name: services.name, priceKobo: services.priceKobo, allowCustomAmount: services.allowCustomAmount, active: services.active })
-        .from(services)
-        .where(inArray(services.id, serviceIds))
-    : [];
-  const byId = new Map(catalogue.map((s) => [s.id, s]));
-
-  const lines: {
-    serviceId: string | null;
-    description: string;
-    qty: number;
-    unitPriceKobo: number;
-    lineTotalKobo: number;
-    coveredKobo: number;
-    paidKobo: number;
-  }[] = [];
-  for (const l of v.lines) {
-    const svc = l.serviceId ? byId.get(l.serviceId) : undefined;
-    if (l.serviceId && (!svc || !svc.active)) return fail(400, "An item on this receipt is no longer on the price list");
-    let unitPriceKobo: number;
-    let description: string;
-    // Allow custom amount if the item has no catalogue entry, if the service allows custom amount,
-    // if the service has no price set (priceKobo <= 0), or if the cashier provided a custom amount.
-    const isCustomOrUnpriced = !svc || svc.allowCustomAmount || svc.priceKobo <= 0 || Boolean(l.amount !== undefined);
-    if (isCustomOrUnpriced) {
-      const amount = l.amount !== undefined ? parseNairaToKobo(l.amount) : (svc && svc.priceKobo > 0 ? svc.priceKobo : null);
-      if (amount === null || amount < 0) return fail(400, `Enter an amount for ${svc?.name ?? "the item"}`);
-      unitPriceKobo = amount;
-      const trimmedDesc = l.description?.trim();
-      if (trimmedDesc) {
-        if (svc && svc.name.toLowerCase() !== "others" && !trimmedDesc.toLowerCase().startsWith(svc.name.toLowerCase())) {
-          description = `${svc.name}: ${trimmedDesc}`;
-        } else {
-          description = trimmedDesc;
-        }
-      } else {
-        description = svc?.name || "Payment";
-      }
-      if (!description) return fail(400, "Describe what the payment is for");
-    } else {
-      unitPriceKobo = svc.priceKobo;
-      const trimmedDesc = l.description?.trim();
-      description = trimmedDesc
-        ? (trimmedDesc.toLowerCase().startsWith(svc.name.toLowerCase()) ? trimmedDesc : `${svc.name}: ${trimmedDesc}`)
-        : svc.name;
-    }
-    const lineTotalKobo = unitPriceKobo * l.qty;
-    // Self-paying: the patient pays the whole line. On a scheme the line keeps its full
-    // value (the hospital claims it) and the patient pays only what the cashier typed.
-    let paidKobo = lineTotalKobo;
-    if (onScheme) {
-      if (lineTotalKobo <= 0) return fail(400, `${description} has no value. Set the price dispensed so it can be claimed.`);
-      const typed = l.paid?.trim() ? parseNairaToKobo(l.paid) : 0;
-      if (typed === null) return fail(400, `Enter what the patient pays for ${description}`);
-      if (typed > lineTotalKobo) {
-        return fail(400, `The patient can't pay ${formatKobo(typed)} for ${description}: the line is only worth ${formatKobo(lineTotalKobo)}`);
-      }
-      paidKobo = typed;
-    }
-    lines.push({ serviceId: svc?.id ?? null, description, qty: l.qty, unitPriceKobo, lineTotalKobo, coveredKobo: lineTotalKobo - paidKobo, paidKobo });
-  }
+  const priced = await priceLines(db, v.lines, onScheme);
+  if (!priced.ok) return fail(400, priced.error);
+  // The ledger category only matters when a sale is posted to an account; a receipt line has none.
+  const lines: PricedLine[] = priced.lines.map((l) => ({
+    serviceId: l.serviceId,
+    description: l.description,
+    qty: l.qty,
+    unitPriceKobo: l.unitPriceKobo,
+    lineTotalKobo: l.lineTotalKobo,
+    coveredKobo: l.coveredKobo,
+    paidKobo: l.paidKobo,
+  }));
 
   // The receipt's total is what the patient handed over; covered amounts are owed by the scheme.
   const totalKobo = lines.reduce((sum, l) => sum + l.paidKobo, 0);
@@ -227,6 +286,134 @@ export async function issueReceiptAs(
 }
 
 // ---------------------------------------------------------------------------
+// Sponsor accounts (Step 29)
+// ---------------------------------------------------------------------------
+
+/**
+ * "Post to account": the sale becomes charges on the patient's sponsor
+ * account. No receipt is issued and no cash is taken, so nothing here touches
+ * the shift's cash. Self-paying sales only: a scheme sale goes through a
+ * receipt, which is what records the scheme's claim.
+ */
+export async function postSaleToAccountAs(
+  actor: Actor,
+  input: unknown,
+  client: Db | Tx = getCashierDb(),
+): Promise<ServiceResult<{ accountId: string; hospitalNo: string; totalKobo: number }>> {
+  if (actor.role !== "cashier") return fail(403, "Only cashier accounts post sales to accounts");
+  const parsed = postToAccountSchema.safeParse(input);
+  if (!parsed.success) return fail(400, parsed.error.issues[0]?.message ?? "Invalid sale");
+  const v = parsed.data;
+  if (!(await openShiftOf(actor.id, client))) return fail(409, "Start a shift before posting sales");
+
+  const [p] = await client
+    .select({ accountId: patients.accountId, scheme: patients.scheme, hospitalNo: accounts.hospitalNo })
+    .from(patients)
+    .innerJoin(accounts, eq(patients.accountId, accounts.id))
+    .where(eq(patients.id, v.patientId));
+  if (!p) return fail(404, "That patient no longer exists");
+  if (p.scheme !== "self_paying") {
+    return fail(400, `This patient is ${SCHEME_LABELS[p.scheme]}: issue a receipt so the scheme's cover is recorded for the claim.`);
+  }
+
+  const priced = await priceLines(client, v.lines, false);
+  if (!priced.ok) return fail(400, priced.error);
+  const charges = priced.lines.filter((l) => l.lineTotalKobo > 0);
+  if (charges.length === 0) return fail(400, "Nothing on this sale has a value to post");
+
+  const res = await postEntries(
+    client,
+    actor,
+    p.accountId,
+    charges.map((l) => ({
+      patientId: v.patientId,
+      kind: "charge",
+      category: l.category,
+      description: l.qty > 1 ? `${l.description} ×${l.qty}` : l.description,
+      amountKobo: l.lineTotalKobo,
+    })),
+    "desk",
+  );
+  if (!res.ok) return fail(res.status, res.error);
+  return { status: 200, body: { accountId: p.accountId, hospitalNo: p.hospitalNo, totalKobo: charges.reduce((sum, l) => sum + l.lineTotalKobo, 0) } };
+}
+
+class AccountPaymentFailed extends Error {
+  constructor(
+    readonly status: 400 | 403 | 404 | 409,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * A deposit or payment onto an account, taken at the desk: a real receipt
+ * (the cash counts toward the shift) AND a negative ledger entry linked to it
+ * (the credit counts toward the account), in one transaction. The receipt is
+ * made out to the payer; it reaches the account through the entry.
+ */
+export async function recordAccountPaymentAs(
+  actor: Actor,
+  input: unknown,
+  client: Db | Tx = getCashierDb(),
+): Promise<ServiceResult<{ receiptId: string; receiptNo: string }>> {
+  if (actor.role !== "cashier") return fail(403, "Only cashier accounts take payments");
+  const parsed = accountPaymentSchema.safeParse(input);
+  if (!parsed.success) return fail(400, parsed.error.issues[0]?.message ?? "Invalid payment");
+  const v = parsed.data;
+  const amountKobo = parseNairaToKobo(v.amount);
+  if (amountKobo === null || amountKobo <= 0) return fail(400, "Enter the amount received");
+  const [a] = await client
+    .select({ hospitalNo: accounts.hospitalNo, displayName: accounts.displayName })
+    .from(accounts)
+    .where(eq(accounts.id, v.accountId));
+  if (!a) return fail(404, "Account not found");
+  const what = v.kind === "deposit" ? "Deposit" : "Payment";
+
+  try {
+    return await client.transaction(async (tx): Promise<ServiceResult<{ receiptId: string; receiptNo: string }>> => {
+      const issued = await issueReceiptAs(
+        actor,
+        {
+          patientId: null,
+          payerName: v.payerName,
+          paymentMode: v.paymentMode,
+          tellerOrTransferRef: v.tellerOrTransferRef,
+          chequeNo: v.chequeNo,
+          scheme: "self_paying",
+          lines: [{ serviceId: null, qty: 1, amount: v.amount, description: `${what} to account ${a.hospitalNo} (${a.displayName})` }],
+        },
+        tx,
+      );
+      if (issued.status !== 200) return issued;
+      const posted = await postEntries(
+        tx,
+        actor,
+        v.accountId,
+        [
+          {
+            patientId: v.patientId ?? null,
+            kind: v.kind,
+            category: "other",
+            description: `${what}, receipt ${issued.body.receiptNo} (${v.paymentMode})`,
+            amountKobo: -amountKobo,
+            receiptId: issued.body.receiptId,
+          },
+        ],
+        "deposit",
+      );
+      // Roll the receipt back with it: the cash and the credit go together or not at all.
+      if (!posted.ok) throw new AccountPaymentFailed(posted.status, posted.error);
+      return issued;
+    });
+  } catch (err) {
+    if (err instanceof AccountPaymentFailed) return fail(err.status, err.message);
+    throw err;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Void
 // ---------------------------------------------------------------------------
 
@@ -236,12 +423,17 @@ export async function issueReceiptAs(
  * receipt of any age; that is logged as a privileged action. A reason is
  * always required, and the receipt keeps its number and stays on reports.
  */
-export async function voidReceiptAs(actor: Actor, receiptId: string, reason: unknown): Promise<ServiceResult<{ voided: true }>> {
+export async function voidReceiptAs(
+  actor: Actor,
+  receiptId: string,
+  reason: unknown,
+  client: Db | Tx = getCashierDb(),
+): Promise<ServiceResult<{ voided: true }>> {
   const trimmed = typeof reason === "string" ? reason.trim() : "";
   if (trimmed.length < 3) return fail(400, "A void needs a typed reason");
   if (!/^[0-9a-f-]{36}$/i.test(receiptId)) return fail(404, "Receipt not found");
 
-  const db = getCashierDb();
+  const db = client;
   const [r] = await db
     .select({
       receiptNo: receipts.receiptNo,
@@ -258,7 +450,7 @@ export async function voidReceiptAs(actor: Actor, receiptId: string, reason: unk
 
   if (actor.role === "cashier") {
     if (r.issuedBy !== actor.id) return fail(403, "You can only void your own receipts. Ask a super admin.");
-    const shift = await openShiftOf(actor.id);
+    const shift = await openShiftOf(actor.id, db);
     if (!shift || r.shiftId !== shift.id) return fail(403, "This receipt is not in your open shift. Ask a super admin.");
     if (!isWithinCashierVoidWindow(r.issuedAt)) {
       return fail(403, `Receipts older than ${CASHIER_VOID_WINDOW_HOURS} hours can only be voided by a super admin.`);
@@ -281,6 +473,8 @@ export async function voidReceiptAs(actor: Actor, receiptId: string, reason: unk
       targetId: receiptId,
       metadata: { receiptNo: r.receiptNo, totalKobo: r.totalKobo, reason: trimmed, privileged, issuedBy: r.issuedBy, shiftId: r.shiftId },
     });
+    // A deposit/payment receipt takes its account credit with it.
+    await voidEntriesForReceipt(tx, actor, receiptId, formatReceiptNo(r.receiptNo), trimmed);
   });
   return { status: 200, body: { voided: true } };
 }
@@ -290,8 +484,11 @@ export async function voidReceiptAs(actor: Actor, receiptId: string, reason: unk
 // ---------------------------------------------------------------------------
 
 export type ShiftReportSnapshot = {
-  /** 2 = Step 26: amounts are what patients paid; scheme-covered value is reported apart in `receivable`. */
-  version: 1 | 2;
+  /**
+   * 2 = Step 26: amounts are what patients paid; scheme-covered value is reported apart in `receivable`.
+   * 3 = Step 29: adds `postedToAccounts`.
+   */
+  version: 1 | 2 | 3;
   generatedAt: string;
   shift: {
     id: string;
@@ -308,6 +505,8 @@ export type ShiftReportSnapshot = {
   /** Owed by schemes for covered lines. Not in the drawer; never part of expected cash. Absent on version 1. */
   receivable?: { label: string; receiptCount: number; coveredKobo: number }[];
   byCategory: { category: string; totalKobo: number }[];
+  /** Charges posted to sponsor accounts during the shift: owed, not taken. Never part of expected cash. Absent before version 3. */
+  postedToAccounts?: { count: number; totalKobo: number };
   receipts: {
     receiptNo: string;
     issuedAt: string;
@@ -440,8 +639,26 @@ export async function buildShiftReport(
   const closedAt = closing ? closing.closedAt : shift.closedAt;
   const end = closedAt ?? new Date();
 
+  // Charges this cashier posted to accounts while the shift was open. Reported
+  // on their own line and never added to anything above: no money changed hands.
+  const [posted] = await client
+    .select({
+      count: sql<number>`count(*)::int`,
+      totalKobo: sql<number>`coalesce(sum(${accountEntries.amountKobo}), 0)::bigint`,
+    })
+    .from(accountEntries)
+    .where(
+      and(
+        eq(accountEntries.postedBy, shift.cashierId),
+        eq(accountEntries.kind, "charge"),
+        isNull(accountEntries.voidedAt),
+        gte(accountEntries.postedAt, shift.openedAt),
+        lte(accountEntries.postedAt, end),
+      ),
+    );
+
   return {
-    version: 2,
+    version: 3,
     generatedAt: new Date().toISOString(),
     shift: {
       id: shift.id,
@@ -462,6 +679,7 @@ export async function buildShiftReport(
     byMode,
     receivable,
     byCategory: [...catTotals.entries()].map(([category, totalKobo]) => ({ category, totalKobo })).sort((a, b) => b.totalKobo - a.totalKobo),
+    postedToAccounts: { count: posted?.count ?? 0, totalKobo: Number(posted?.totalKobo ?? 0) },
     receipts: rows.map((r) => ({
       receiptNo: formatReceiptNo(r.receiptNo),
       issuedAt: r.issuedAt.toISOString(),

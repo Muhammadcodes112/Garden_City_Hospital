@@ -197,8 +197,49 @@ export const activityAction = pgEnum("activity_action", [
 // Step 25: the payment scheme is part of the patient's record; the cashier reads it.
 export const patientScheme = pgEnum("patient_scheme", ["self_paying", "nhis", "kachma", "company"]);
 
+// ---------------------------------------------------------------------------
+// Step 29: sponsor accounts. The hospital number belongs to the ACCOUNT; a
+// father, his wife and children are all patients under one number, and every
+// charge any of them makes lands on his balance. The holder is a member of
+// his own account (holder_patient_id), or, for a company or an absent
+// sponsor, only a name (holder_name). DB check: exactly one of the two.
+// holder_patient_id's FK (DEFERRABLE: account and holder are inserted
+// together) and the holder-is-a-member rule are created in
+// scripts/step29-accounts.ts, as is the trigger that keeps
+// patients.hospital_number equal to the account's hospital_no.
+// ---------------------------------------------------------------------------
+
+export const accountType = pgEnum("account_type", ["individual", "family", "corporate"]);
+export const accountStatus = pgEnum("account_status", ["open", "closed"]);
+
+export const accounts = pgTable(
+  "accounts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    hospitalNo: text("hospital_no").notNull().unique(),
+    displayName: text("display_name").notNull(),
+    holderPatientId: uuid("holder_patient_id"),
+    holderName: text("holder_name"),
+    holderPhone: text("holder_phone"),
+    type: accountType("type").notNull(),
+    // The registration folder (a service in "Registration (folders)"). Null on migrated accounts.
+    folderServiceId: uuid("folder_service_id").references(() => services.id),
+    // Members inherit it at registration unless their own record says otherwise.
+    scheme: patientScheme("scheme"),
+    status: accountStatus("status").notNull().default("open"),
+    openedAt: timestamp("opened_at", { withTimezone: true }).notNull().defaultNow(),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+  },
+  (table) => [index("accounts_holder_patient_idx").on(table.holderPatientId)],
+);
+
 export const patients = pgTable("patients", {
   id: uuid("id").primaryKey().defaultRandom(),
+  accountId: uuid("account_id")
+    .notNull()
+    .references(() => accounts.id),
+  // Short form on a statement row: "ALH ASD", "MRS ASD". Defaults to initials.
+  label: text("label"),
   surname: text("surname").notNull(),
   firstNames: text("first_names").notNull(),
   age: text("age").default(""),
@@ -207,7 +248,9 @@ export const patients = pgTable("patients", {
   maritalStatus: text("marital_status").default(""),
   phone: text("phone").default(""),
   address: text("address").default(""),
-  hospitalNumber: text("hospital_number").notNull().unique(),
+  // Step 29: a mirror of the account's hospital_no, kept equal by a DB trigger
+  // (members share it). Read it freely; the number itself lives on accounts.
+  hospitalNumber: text("hospital_number").notNull(),
   nextOfKinName: text("next_of_kin_name").default(""),
   nextOfKinRelationship: text("next_of_kin_relationship").default(""),
   nextOfKinPhone: text("next_of_kin_phone").default(""),
@@ -248,6 +291,8 @@ export const patients = pgTable("patients", {
 }, (table) => [
   index("patients_payment_status_idx").on(table.paymentStatus),
   index("patients_scheme_idx").on(table.scheme),
+  index("patients_account_idx").on(table.accountId),
+  index("patients_hospital_number_idx").on(table.hospitalNumber),
 ]);
 
 export const formRecords = pgTable(
@@ -853,4 +898,63 @@ export const shiftReports = pgTable("shift_reports", {
     .references(() => cashierShifts.id),
   snapshot: jsonb("snapshot").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ---------------------------------------------------------------------------
+// Step 29: the account ledger. The ONLY source of truth for a balance:
+// balance = SUM(amount_kobo) over entries that aren't voided. No balance is
+// stored anywhere. A charge is money OWED, never money received: it is never
+// summed with receipts, and only a deposit/payment (which carries the desk
+// receipt that took the cash) links the two. Append-only (DB trigger): a
+// mistake is voided with a reason, never edited or deleted.
+// ---------------------------------------------------------------------------
+
+export const accountEntryKind = pgEnum("account_entry_kind", ["charge", "deposit", "payment", "adjustment", "balance_bf"]);
+export const accountEntryCategory = pgEnum("account_entry_category", ["consultation", "lab", "drugs", "scan", "admission", "other"]);
+
+export const accountEntries = pgTable(
+  "account_entries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    // Which member it was for. The balance still belongs to the account.
+    patientId: uuid("patient_id").references(() => patients.id, { onDelete: "set null" }),
+    // The clinical date, which may differ from when it was typed.
+    entryDate: date("entry_date").notNull(),
+    kind: accountEntryKind("kind").notNull(),
+    category: accountEntryCategory("category").notNull(),
+    description: text("description").notNull(),
+    // POSITIVE = owed (charge); NEGATIVE = deposit, payment or credit. DB checks the sign per kind.
+    amountKobo: bigint("amount_kobo", { mode: "number" }).notNull(),
+    // Set only when money changed hands at the desk (deposit/payment).
+    receiptId: uuid("receipt_id").references(() => receipts.id),
+    // Step 30 (admissions). No FK until that table exists.
+    admissionId: uuid("admission_id"),
+    // The completed lab request / prescription that posted it, so completing it again never charges twice.
+    formRecordId: uuid("form_record_id").references(() => formRecords.id, { onDelete: "set null" }),
+    postedBy: text("posted_by")
+      .notNull()
+      .references(() => user.id),
+    postedAt: timestamp("posted_at", { withTimezone: true }).notNull().defaultNow(),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    voidedBy: text("voided_by").references(() => user.id),
+    voidReason: text("void_reason"),
+  },
+  (table) => [
+    index("account_entries_account_idx").on(table.accountId, table.entryDate),
+    index("account_entries_patient_idx").on(table.patientId),
+    index("account_entries_posted_idx").on(table.postedBy, table.postedAt),
+    index("account_entries_form_record_idx").on(table.formRecordId),
+  ],
+);
+
+// Step 29: whether completing a clinical form posts its charge to the
+// patient's account. One row per form type; no row = off.
+export const formAutopostSettings = pgTable("form_autopost_settings", {
+  formType: formType("form_type").primaryKey(),
+  enabled: boolean("enabled").notNull().default(false),
+  updatedBy: text("updated_by").references(() => user.id),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

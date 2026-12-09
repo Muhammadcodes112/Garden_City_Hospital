@@ -16,8 +16,10 @@ function lagosToday(): string {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
 }
 
-export default async function CashierPage() {
+export default async function CashierPage(props: { searchParams: Promise<{ account?: string }> }) {
   const { role } = await requireCashierArea();
+  // "Record a deposit" on an account page links here with the account (Step 29).
+  const { account } = await props.searchParams;
   if (!isCashierDbConfigured()) return null; // the layout shows the setup notice
 
   if (role === "super_admin") {
@@ -37,6 +39,7 @@ export default async function CashierPage() {
       initialReceipts={receipts}
       catalogue={catalogue}
       drugs={drugs}
+      depositAccountId={account && /^[0-9a-f-]{36}$/i.test(account) ? account : null}
     />
   );
 }

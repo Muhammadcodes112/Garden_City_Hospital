@@ -1,10 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireStaff } from "@/lib/authz";
+import { getRole, requireStaff } from "@/lib/authz";
 import { db } from "@/db";
 import { patients, formRecords } from "@/db/schema";
 import { eq, ilike, isNull, or, desc, sql } from "drizzle-orm";
 import { NIGERIAN_PHONE_MESSAGE, isValidNigerianPhone } from "@/lib/validators/phone";
 import { schemeFieldsSchema } from "@/lib/patient-scheme";
+import { registerPatient } from "@/lib/accounts";
+import { ACCOUNT_TYPES } from "@/lib/account-labels";
+import { z } from "zod";
+
+// "New account, or add someone to an existing one?" Absent (older clients) = a new individual account.
+const accountChoiceSchema = z
+  .discriminatedUnion("mode", [
+    z.object({ mode: z.literal("existing"), accountId: z.string().uuid() }),
+    z.object({
+      mode: z.literal("new"),
+      type: z.enum(ACCOUNT_TYPES),
+      folderServiceId: z.string().uuid().nullish(),
+      displayName: z.string().trim().max(120).nullish(),
+      holderName: z.string().trim().max(120).nullish(),
+      holderPhone: z.string().trim().max(20).nullish(),
+    }),
+  ])
+  .default({ mode: "new", type: "individual" });
 
 export async function GET(req: NextRequest) {
   await requireStaff();
@@ -84,7 +102,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  await requireStaff();
+  const session = await requireStaff();
 
   try {
     const body = await req.json();
@@ -137,7 +155,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: scheme.error.issues[0]?.message ?? "Invalid payment scheme" }, { status: 400 });
     }
 
-    // Auto-generate Hospital Number if not provided
+    const choice = accountChoiceSchema.safeParse(body.account ?? undefined);
+    if (!choice.success) {
+      return NextResponse.json({ error: choice.error.issues[0]?.message ?? "Choose a new or existing account" }, { status: 400 });
+    }
+
+    // Auto-generate the account's Hospital Number if not provided (new accounts only).
     let mrn = hospitalNumber?.trim();
     if (!mrn) {
       const year = new Date().getFullYear();
@@ -145,52 +168,67 @@ export async function POST(req: NextRequest) {
       mrn = `GCSH/${year}/${randomDigits}`;
     }
 
-    const [newPatient] = await db
-      .insert(patients)
-      .values({
-        surname: surname.trim(),
-        firstNames: firstNames.trim(),
-        age: age || "",
-        sex: sex || "",
-        dob: dob || "",
-        maritalStatus: maritalStatus || "",
-        phone: phone || "",
-        address: address || "",
-        hospitalNumber: mrn,
-        nextOfKinName: nextOfKinName || "",
-        nextOfKinRelationship: nextOfKinRelationship || "",
-        nextOfKinPhone: nextOfKinPhone || "",
-        nextOfKinAddress: nextOfKinAddress || "",
-        xRayNumber: xRayNumber || "",
-        placeOfOrigin: placeOfOrigin || "",
-        tribe: tribe || "",
-        occupation: occupation || "",
-        religion: religion || "",
-        bloodGroup: bloodGroup || "",
-        rhesus: rhesus || "",
-        genotype: genotype || "",
-        allergies: allergies || "",
-        status: status || "Outpatient",
-        doctor: doctor || "",
-        ...scheme.data,
-        // Registered without a scheme in the request (older clients): leave it in the "not set" backlog.
-        schemeSetAt: body.scheme ? new Date() : null,
-        lastVisit: new Date().toISOString().split("T")[0],
-        caseFileData: caseFileData || {
-          hospitalHistory: [],
-          diagnoses: [],
-          operations: [],
-          vitals: { bp: "120/80", pulse: "75", temp: "36.8°C", spo2: "98%" },
-          prescriptions: [],
-          consent: { agreed: true, date: new Date().toISOString().split("T")[0] },
-        },
-      })
-      .returning();
+    const values = {
+      label: typeof body.label === "string" ? body.label.trim().toUpperCase() || null : null,
+      surname: surname.trim(),
+      firstNames: firstNames.trim(),
+      age: age || "",
+      sex: sex || "",
+      dob: dob || "",
+      maritalStatus: maritalStatus || "",
+      phone: phone || "",
+      address: address || "",
+      nextOfKinName: nextOfKinName || "",
+      nextOfKinRelationship: nextOfKinRelationship || "",
+      nextOfKinPhone: nextOfKinPhone || "",
+      nextOfKinAddress: nextOfKinAddress || "",
+      xRayNumber: xRayNumber || "",
+      placeOfOrigin: placeOfOrigin || "",
+      tribe: tribe || "",
+      occupation: occupation || "",
+      religion: religion || "",
+      bloodGroup: bloodGroup || "",
+      rhesus: rhesus || "",
+      genotype: genotype || "",
+      allergies: allergies || "",
+      status: status || "Outpatient",
+      doctor: doctor || "",
+      ...scheme.data,
+      // Registered without a scheme in the request (older clients): leave it in the "not set" backlog.
+      schemeSetAt: body.scheme ? new Date() : null,
+      lastVisit: new Date().toISOString().split("T")[0],
+      caseFileData: caseFileData || {
+        hospitalHistory: [],
+        diagnoses: [],
+        operations: [],
+        vitals: { bp: "120/80", pulse: "75", temp: "36.8°C", spo2: "98%" },
+        prescriptions: [],
+        consent: { agreed: true, date: new Date().toISOString().split("T")[0] },
+      },
+    };
+
+    const actor = { id: session.user.id, name: session.user.name, role: getRole(session) };
+    const c = choice.data;
+    const result = await db.transaction(async (tx) => {
+      const res = await registerPatient(
+        tx,
+        actor,
+        values,
+        c.mode === "existing"
+          ? c
+          : { mode: "new", account: { ...c, hospitalNo: mrn, scheme: scheme.data.scheme } },
+      );
+      if (!res.ok) return res;
+      const [row] = await tx.select().from(patients).where(eq(patients.id, res.value.patientId));
+      return { ok: true as const, value: row! };
+    });
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+    const newPatient = result.value;
 
     return NextResponse.json(newPatient, { status: 201 });
   } catch (err: any) {
     console.error("Failed to create patient:", err);
-    if (err?.code === "23505") {
+    if ((err?.code ?? err?.cause?.code) === "23505") {
       return NextResponse.json({ error: "Hospital Number already exists" }, { status: 409 });
     }
     return NextResponse.json({ error: "Failed to create patient file" }, { status: 500 });

@@ -22,6 +22,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import * as schema from "../src/db/schema";
 import { closeShiftAs, issueReceiptAs } from "../src/lib/cashier-service";
+import { registerPatient } from "../src/lib/accounts";
 import { receiptPdfHtml } from "../src/lib/pdf-templates/receipt";
 
 let failed = 0;
@@ -49,10 +50,15 @@ async function main() {
       await tx.insert(schema.user).values({ id: cashierId, name: "Split Test Cashier", email: `${cashierId}@test.invalid`, role: "cashier" });
       const actor = { id: cashierId, name: "Split Test Cashier", role: "cashier" as const };
 
-      const [nhis] = await tx
-        .insert(schema.patients)
-        .values({ surname: "Test", firstNames: "Nhis", hospitalNumber: `TEST-${randomUUID().slice(0, 8)}`, scheme: "nhis", schemeNumber: "12345678" })
-        .returning({ id: schema.patients.id });
+      // Every patient is registered on an account (Step 29).
+      const registered = await registerPatient(
+        tx,
+        actor,
+        { surname: "Test", firstNames: "Nhis", scheme: "nhis", schemeNumber: "12345678" },
+        { mode: "new", account: { type: "individual", hospitalNo: `TEST-${randomUUID().slice(0, 8)}` } },
+      );
+      if (!registered.ok) throw new Error(registered.error);
+      const nhis = { id: registered.value.patientId };
 
       const FLOAT = 5_000_00;
       await tx.insert(schema.cashierShifts).values({ cashierId, cashierName: "Split Test", openingFloatKobo: FLOAT });

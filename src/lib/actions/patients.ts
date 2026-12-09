@@ -4,9 +4,10 @@ import { eq, ilike, inArray, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { patients } from "@/db/schema";
-import { requireStaff, requireSuperAdmin } from "@/lib/authz";
+import { getRole, requireStaff, requireSuperAdmin } from "@/lib/authz";
 import { logEvent, type ActorRole } from "@/lib/activity";
-import { deletePatientsCascade } from "@/lib/patient-deletion";
+import { PatientDeletionBlocked, deletePatientsCascade } from "@/lib/patient-deletion";
+import { registerPatient } from "@/lib/accounts";
 import { patientSchema, type PatientInput } from "@/lib/validators/patient";
 
 export type PatientRow = {
@@ -58,7 +59,7 @@ export async function upsertPatientForForm(
   patientId: string | null,
   input: PatientInput,
 ): Promise<{ patientId: string }> {
-  await requireStaff();
+  const session = await requireStaff();
   const parsed = patientSchema.parse(input);
 
   if (patientId) {
@@ -72,17 +73,25 @@ export async function upsertPatientForForm(
     return { patientId };
   }
 
-  const [row] = await db
-    .insert(patients)
-    .values({
-      ...parsed,
-    })
-    .returning({ id: patients.id });
-  return { patientId: row!.id };
+  return { patientId: await registerOnOwnAccount(session, parsed) };
+}
+
+/** A patient created from a form gets their own individual account under the number typed. */
+async function registerOnOwnAccount(
+  session: Awaited<ReturnType<typeof requireStaff>>,
+  values: Omit<PatientInput, "hospitalNumber"> & { hospitalNumber: string },
+): Promise<string> {
+  const { hospitalNumber, ...rest } = values;
+  const actor = { id: session.user.id, name: session.user.name, role: getRole(session) };
+  return db.transaction(async (tx) => {
+    const res = await registerPatient(tx, actor, rest, { mode: "new", account: { type: "individual", hospitalNo: hospitalNumber } });
+    if (!res.ok) throw new Error(res.error);
+    return res.value.patientId;
+  });
 }
 
 /** Super-admin-only bulk delete, used by the Patients page's multi-select action bar. */
-export async function bulkDeletePatients(patientIds: string[]): Promise<{ count: number }> {
+export async function bulkDeletePatients(patientIds: string[]): Promise<{ count: number; error?: string }> {
   const session = await requireSuperAdmin();
   if (!patientIds || patientIds.length === 0) return { count: 0 };
 
@@ -95,24 +104,30 @@ export async function bulkDeletePatients(patientIds: string[]): Promise<{ count:
   const actorLabel = session.user.name;
   const actorRole = (session.user as { role?: ActorRole }).role ?? null;
 
-  await db.transaction(async (tx) => {
-    await deletePatientsCascade(tx, rows.map((r) => r.id));
+  try {
+    await db.transaction(async (tx) => {
+      await deletePatientsCascade(tx, rows.map((r) => r.id));
 
-    for (const row of rows) {
-      await logEvent({
-        tx,
-        category: "records",
-        action: "patient.deleted",
-        summary: `${actorLabel} deleted patient file ${row.firstNames} ${row.surname} (${row.hospitalNumber}) (bulk action)`,
-        actorId: session.user.id,
-        actorRoleAtTime: actorRole,
-        actorLabel,
-        targetType: "patient",
-        targetId: row.id,
-        metadata: { bulk: true, bulkCount: rows.length },
-      });
-    }
-  });
+      for (const row of rows) {
+        await logEvent({
+          tx,
+          category: "records",
+          action: "patient.deleted",
+          summary: `${actorLabel} deleted patient file ${row.firstNames} ${row.surname} (${row.hospitalNumber}) (bulk action)`,
+          actorId: session.user.id,
+          actorRoleAtTime: actorRole,
+          actorLabel,
+          targetType: "patient",
+          targetId: row.id,
+          metadata: { bulk: true, bulkCount: rows.length },
+        });
+      }
+    });
+  } catch (err) {
+    // Thrown errors lose their message in production server actions; return it instead.
+    if (err instanceof PatientDeletionBlocked) return { count: 0, error: err.message };
+    throw err;
+  }
 
   revalidatePath("/patients");
   revalidatePath("/dashboard");
@@ -120,20 +135,9 @@ export async function bulkDeletePatients(patientIds: string[]): Promise<{ count:
 }
 
 export async function createDraftPatient(): Promise<{ patientId: string; hospitalNumber: string }> {
-  await requireStaff();
+  const session = await requireStaff();
   const suffix = crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase();
   const hospitalNumber = `DRAFT-${suffix}`;
-  const [row] = await db
-    .insert(patients)
-    .values({
-      surname: "",
-      firstNames: "",
-      age: "",
-      sex: "",
-      phone: "",
-      address: "",
-      hospitalNumber,
-    })
-    .returning({ id: patients.id, hospitalNumber: patients.hospitalNumber });
-  return { patientId: row!.id, hospitalNumber: row!.hospitalNumber };
+  const patientId = await registerOnOwnAccount(session, { surname: "", firstNames: "", age: "", sex: "", phone: "", address: "", hospitalNumber });
+  return { patientId, hospitalNumber };
 }

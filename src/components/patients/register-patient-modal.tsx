@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -11,10 +11,24 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Loader2, UserPlus, AlertTriangle } from "lucide-react";
+import { Loader2, Search, UserPlus, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { PATIENT_STATUSES } from "@/lib/validators/patient";
 import { EMPTY_SCHEME, SchemeFields, schemeFormError, type SchemeFormValue } from "@/components/patients/scheme-fields";
+import { SchemeChip } from "@/components/patients/scheme-chip";
+import {
+  findAccountForRegistration,
+  getRegistrationFolders,
+  type RegistrationAccount,
+  type RegistrationFolder,
+} from "@/lib/actions/accounts";
+import { ACCOUNT_TYPES, ACCOUNT_TYPE_LABELS, type AccountType } from "@/lib/account-labels";
+import { formatKobo } from "@/lib/money";
+import { cn } from "@/lib/utils";
+
+/** Step 29: a patient is registered on a new account, or added under an existing hospital number. */
+type AccountMode = "new" | "existing";
+const EMPTY_NEW_ACCOUNT = { type: "individual" as AccountType, folderServiceId: "", holderName: "", holderPhone: "" };
 
 type Props = {
   open: boolean;
@@ -25,6 +39,42 @@ type Props = {
 export function RegisterPatientModal({ open, onOpenChange, onRegistered }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [scheme, setScheme] = useState<SchemeFormValue>(EMPTY_SCHEME);
+  const [accountMode, setAccountMode] = useState<AccountMode>("new");
+  const [newAccount, setNewAccount] = useState(EMPTY_NEW_ACCOUNT);
+  const [folders, setFolders] = useState<RegistrationFolder[]>([]);
+  const [lookupNo, setLookupNo] = useState("");
+  const [lookingUp, setLookingUp] = useState(false);
+  const [existing, setExisting] = useState<RegistrationAccount | null>(null);
+  const [lookupMiss, setLookupMiss] = useState(false);
+  const [label, setLabel] = useState("");
+
+  useEffect(() => {
+    if (!open || folders.length) return;
+    getRegistrationFolders()
+      .then(setFolders)
+      .catch((err) => console.error("Folders failed:", err));
+  }, [open, folders.length]);
+
+  async function lookUp() {
+    const no = lookupNo.trim();
+    if (!no) return;
+    setLookingUp(true);
+    setLookupMiss(false);
+    try {
+      const a = await findAccountForRegistration(no);
+      setExisting(a);
+      setLookupMiss(!a);
+      // Members inherit the account's scheme: reception doesn't re-select it (it can still be changed).
+      if (a?.scheme) {
+        setScheme({ scheme: a.scheme, schemeNumber: a.schemeNumber ?? "", schemeValidTo: a.schemeValidTo ?? "", companyName: a.companyName ?? "" });
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error("Could not look up that hospital number");
+    } finally {
+      setLookingUp(false);
+    }
+  }
 
   const [form, setForm] = useState({
     surname: "",
@@ -72,13 +122,39 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered }: Props
       toast.error(schemeError);
       return;
     }
+    if (accountMode === "existing" && !existing) {
+      toast.error("Find the account by its hospital number first");
+      return;
+    }
+    if (accountMode === "existing" && existing?.status !== "open") {
+      toast.error(`Account ${existing?.hospitalNo} is closed`);
+      return;
+    }
+    if (accountMode === "new" && newAccount.type === "corporate" && !newAccount.holderName.trim()) {
+      toast.error("Enter the company that holds the account");
+      return;
+    }
 
     setSubmitting(true);
     try {
       const res = await fetch("/api/patients", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, ...scheme }),
+        body: JSON.stringify({
+          ...form,
+          ...scheme,
+          label,
+          account:
+            accountMode === "existing"
+              ? { mode: "existing", accountId: existing!.id }
+              : {
+                  mode: "new",
+                  type: newAccount.type,
+                  folderServiceId: newAccount.folderServiceId || null,
+                  holderName: newAccount.type === "corporate" ? newAccount.holderName : null,
+                  holderPhone: newAccount.type === "corporate" ? newAccount.holderPhone : null,
+                },
+        }),
       });
 
       if (res.ok) {
@@ -87,6 +163,12 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered }: Props
         onRegistered();
         // Reset form
         setScheme(EMPTY_SCHEME);
+        setAccountMode("new");
+        setNewAccount(EMPTY_NEW_ACCOUNT);
+        setLookupNo("");
+        setExisting(null);
+        setLookupMiss(false);
+        setLabel("");
         setForm({
           surname: "",
           firstNames: "",
@@ -135,7 +217,147 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered }: Props
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4 text-xs pt-2">
-          {/* Patient Name & MRN */}
+          {/* Account: new, or add to an existing hospital number */}
+          <div className="rounded-lg border border-border p-3 space-y-3">
+            <div className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1" role="radiogroup" aria-label="Account">
+              {(["new", "existing"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={accountMode === m}
+                  onClick={() => setAccountMode(m)}
+                  className={cn(
+                    "h-9 rounded text-xs font-bold transition-colors",
+                    accountMode === m ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {m === "new" ? "New account" : "Add to an existing account"}
+                </button>
+              ))}
+            </div>
+
+            {accountMode === "new" ? (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <Label className="text-xs font-semibold">Account type</Label>
+                  <select
+                    value={newAccount.type}
+                    onChange={(e) => setNewAccount({ ...newAccount, type: e.target.value as AccountType })}
+                    className="mt-1 w-full h-9 rounded-md border border-input bg-background px-3 text-xs"
+                  >
+                    {ACCOUNT_TYPES.map((t) => (
+                      <option key={t} value={t}>{ACCOUNT_TYPE_LABELS[t]}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <Label className="text-xs font-semibold">Folder</Label>
+                  <select
+                    value={newAccount.folderServiceId}
+                    onChange={(e) => setNewAccount({ ...newAccount, folderServiceId: e.target.value })}
+                    className="mt-1 w-full h-9 rounded-md border border-input bg-background px-3 text-xs"
+                  >
+                    <option value="">Not recorded</option>
+                    {folders.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}{f.priceKobo > 0 ? ` · ${formatKobo(f.priceKobo)}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <Label className="text-xs font-semibold">Hospital File No (Optional)</Label>
+                  <Input
+                    value={form.hospitalNumber}
+                    onChange={(e) => setForm({ ...form, hospitalNumber: e.target.value })}
+                    placeholder="Auto-generated if blank"
+                    className="mt-1 h-9 text-xs font-mono"
+                  />
+                </div>
+                {newAccount.type === "corporate" ? (
+                  <>
+                    <div className="sm:col-span-2">
+                      <Label className="text-xs font-semibold">Company holding the account *</Label>
+                      <Input
+                        value={newAccount.holderName}
+                        onChange={(e) => setNewAccount({ ...newAccount, holderName: e.target.value })}
+                        placeholder="Prints at the top of the bill"
+                        className="mt-1 h-9 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-xs font-semibold">Company phone</Label>
+                      <Input
+                        value={newAccount.holderPhone}
+                        onChange={(e) => setNewAccount({ ...newAccount, holderPhone: e.target.value })}
+                        className="mt-1 h-9 text-xs"
+                      />
+                    </div>
+                  </>
+                ) : null}
+                <p className="sm:col-span-3 text-[11px] text-muted-foreground">
+                  {newAccount.type === "corporate"
+                    ? "The company holds the account; this patient is its first member."
+                    : "This patient holds the account. Add family members under its number later. The folder is paid once, for the account, at the cashier desk."}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex gap-2">
+                  <Input
+                    value={lookupNo}
+                    onChange={(e) => {
+                      setLookupNo(e.target.value);
+                      setExisting(null);
+                      setLookupMiss(false);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void lookUp();
+                      }
+                    }}
+                    placeholder="Hospital number, e.g. 15626"
+                    className="h-9 text-xs font-mono"
+                    aria-label="Hospital number of the account"
+                  />
+                  <Button type="button" variant="outline" size="sm" className="h-9 gap-1" onClick={lookUp} disabled={lookingUp || !lookupNo.trim()}>
+                    {lookingUp ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />} Find
+                  </Button>
+                </div>
+                {lookupMiss ? <p className="text-xs font-semibold text-rose-700">No account has that hospital number.</p> : null}
+                {existing ? (
+                  <div className="rounded-md border border-border bg-muted/30 p-2.5">
+                    <p className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-foreground">
+                      {existing.displayName}
+                      <span className="font-mono text-xs text-muted-foreground">{existing.hospitalNo}</span>
+                      {existing.scheme ? <SchemeChip scheme={existing.scheme} /> : null}
+                      {existing.status !== "open" ? <span className="text-xs text-rose-700">Closed</span> : null}
+                    </p>
+                    <p className="text-xs text-muted-foreground">Sponsor: {existing.holderName}</p>
+                    <ul className="mt-1.5 space-y-0.5 text-xs">
+                      {existing.members.map((m) => (
+                        <li key={m.id} className="flex gap-2">
+                          <span className="w-16 shrink-0 font-mono text-muted-foreground">{m.label ?? ""}</span>
+                          <span className="text-foreground">{m.name}</span>
+                          {m.isHolder ? <span className="font-bold text-brand-green">SPONSOR</span> : null}
+                          <span className="text-muted-foreground">{m.age ? `${m.age} yrs` : ""}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    {existing.scheme ? (
+                      <p className="mt-1.5 text-[11px] text-muted-foreground">
+                        The new member takes the account&apos;s scheme below; change it only if they are covered differently.
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </div>
+
+          {/* Patient Name & statement label */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <Label className="text-xs font-semibold">Surname *</Label>
@@ -158,12 +380,13 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered }: Props
               />
             </div>
             <div>
-              <Label className="text-xs font-semibold">Hospital File No (Optional)</Label>
+              <Label className="text-xs font-semibold">Statement label</Label>
               <Input
-                value={form.hospitalNumber}
-                onChange={(e) => setForm({ ...form, hospitalNumber: e.target.value })}
-                placeholder="Auto-generated if blank"
+                value={label}
+                onChange={(e) => setLabel(e.target.value.toUpperCase())}
+                placeholder="e.g. MRS ASD (initials if blank)"
                 className="mt-1 h-9 text-xs font-mono"
+                maxLength={20}
               />
             </div>
           </div>

@@ -15,6 +15,7 @@ import { draftPatientSchema, patientSchema, type PatientInput } from "@/lib/vali
 import { createDraftPatient } from "@/lib/actions/patients";
 import { buildSearchText } from "@/lib/search";
 import { getSavedSignatureUrl } from "@/lib/signature";
+import { autopostCompletedForm } from "@/lib/accounts";
 
 export type PrescriptionFormBundle = {
   recordId: string;
@@ -229,6 +230,12 @@ export async function completePrescriptionForm(
           .set({ dispenseCount: sql`${inventoryItems.dispenseCount} + 1` })
           .where(inArray(inventoryItems.id, drugIds));
       }
+      // Step 29: the drugs' charge on the patient's account, when the hospital has turned it on.
+      await autopostCompletedForm(
+        tx,
+        { id: session.user.id, name: session.user.name, role: (session.user as { role?: ActorRole }).role ?? "admin" },
+        { recordId: input.recordId, type: "prescription", patientId: input.patient.id, data: dataParsed },
+      );
       return row;
     });
 

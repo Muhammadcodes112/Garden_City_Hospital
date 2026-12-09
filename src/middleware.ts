@@ -21,6 +21,7 @@ const STAFF_PAGES = [
   "/metrics",
   "/settings",
   "/cashier",
+  "/accounts",
 ];
 const PATIENT_PAGES = ["/patient"];
 const PROTECTED_PAGES = [...STAFF_PAGES, ...PATIENT_PAGES];
@@ -104,7 +105,7 @@ export async function middleware(request: NextRequest) {
       response = NextResponse.redirect(new URL(home, request.url));
     } else if (isStaffPage && role === "patient") {
       response = NextResponse.redirect(new URL("/patient", request.url));
-    } else if (isStaffPage && role === "cashier" && !pathname.startsWith("/cashier")) {
+    } else if (isStaffPage && role === "cashier" && !pathname.startsWith("/cashier") && !pathname.startsWith("/accounts")) {
       response = NextResponse.redirect(new URL("/cashier", request.url));
     } else {
       response = NextResponse.next();

@@ -4,6 +4,8 @@ import { getPriceList } from "@/lib/actions/price-list";
 import { PriceListView } from "@/components/admin/price-list-view";
 import { getFormularyDrugs } from "@/lib/actions/formulary";
 import { FormularyManager } from "@/components/admin/formulary-manager";
+import { getAutopostSettings } from "@/lib/actions/accounts";
+import { AutopostSettingsCard } from "@/components/admin/autopost-settings";
 
 export const metadata: Metadata = {
   title: "Price List | Garden City Specialist Hospital",
@@ -14,12 +16,15 @@ export const dynamic = "force-dynamic";
 
 export default async function PriceListPage() {
   await requireSuperAdmin();
-  const [categories, drugs] = await Promise.all([getPriceList(), getFormularyDrugs()]);
+  const [categories, drugs, autopost] = await Promise.all([getPriceList(), getFormularyDrugs(), getAutopostSettings()]);
   return (
     <div className="space-y-6">
       <PriceListView categories={categories} />
       <div className="mx-auto max-w-5xl">
         <FormularyManager drugs={drugs} />
+      </div>
+      <div className="mx-auto max-w-5xl">
+        <AutopostSettingsCard initial={autopost} />
       </div>
     </div>
   );

@@ -174,6 +174,18 @@ export function ShiftReportDocument({ view, onSent }: { view: ShiftReportView; o
         </section>
       ) : null}
 
+      {r.postedToAccounts ? (
+        <section className="rounded-xl border border-dashed border-border bg-card p-4">
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 className="text-sm font-bold text-foreground">Posted to accounts (no cash)</h2>
+            <span className="font-mono text-sm font-semibold text-foreground">{formatKobo(r.postedToAccounts.totalKobo)}</span>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {r.postedToAccounts.count} charge(s) put on sponsor accounts this shift, to be settled later. No money was taken: not in the drawer and not part of expected cash.
+          </p>
+        </section>
+      ) : null}
+
       <section className="rounded-xl border border-border bg-card p-4">
         <h2 className="mb-2 text-sm font-bold text-foreground">Cash reconciliation</h2>
         <dl className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-sm sm:grid-cols-3">

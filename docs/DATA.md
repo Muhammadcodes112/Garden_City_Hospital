@@ -26,6 +26,8 @@ and contractual decision.
 | Data | Table(s) | Contains |
 |---|---|---|
 | Patient identity & demographics | `patients` | Name, DOB, sex, phone, address, hospital number, next-of-kin contact, blood group, genotype, allergies, tribe, religion, occupation |
+| Sponsor accounts | `accounts` | The hospital number (shared by every member), the sponsor's name and phone — a patient, or a company/absent sponsor by name only — folder and scheme. Every patient belongs to exactly one. |
+| Account ledger | `account_entries` | What each account owes: dated charges per member (description, category, amount), deposits/payments (linked to their desk receipt), opening balances. Append-only: corrected by voiding with a reason, never edited or deleted. |
 | Clinical form content | `form_records.data` (JSONB) | Full lab request / prescription / medical report content — diagnoses, drugs, test results, clinical notes. Keyed to a patient via `patient_id`. |
 | Admin accounts | `user`, `account`, `session`, `two_factor` | Name, email, password hash, 2FA secret/backup codes, session tokens |
 | Internal messages | `messages`, `message_attachments` | Free-text message bodies between admins (may reference or discuss patient cases), plus attached file uploads, record references, or share links |
@@ -92,7 +94,10 @@ which one is in play:
    from disk.
 2. **Immediate patient deletion** (`DELETE /api/patients/[id]`, Super Admin
    only): deletes the `patients` row and **all** of their `form_records`
-   rows immediately — no Trash, no grace period. Use with that in mind.
+   rows immediately — no Trash, no grace period. Use with that in mind. A patient who holds an
+   account others are on can't be deleted (transfer the holder flag first);
+   one alone on an account with no ledger entries takes the account with
+   them. Their ledger entries stay on the account, unlinked from the patient.
 
 Neither path currently cleans up `messages`/`message_attachments` rows that
 reference a deleted record — an attachment card for a deleted record

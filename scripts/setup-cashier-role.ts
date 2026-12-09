@@ -8,7 +8,8 @@
  * can't be enforced on that connection — only by remembering to leave
  * columns out of queries. This role owns nothing, so its grants are real:
  *
- *   patients        SELECT on (id, surname, first_names, hospital_number, age, sex, phone) ONLY
+ *   patients        SELECT on (id, surname, first_names, hospital_number, age, dob, sex, phone,
+ *                   the scheme columns, account_id, label, last_visit) ONLY
  *                   — any query touching another patients column fails in Postgres.
  *   user            SELECT on (id, name) — to show who issued a receipt.
  *   services, service_categories          SELECT (the price list).
@@ -17,6 +18,8 @@
  *   receipts        SELECT, INSERT; UPDATE (status, voided_by, voided_at, void_reason) only.
  *   receipt_lines, receipt_prints         SELECT, INSERT.
  *   receipt_no_seq  USAGE (nextval) — numbers come from the sequence only.
+ *   accounts        SELECT (Step 29: the sponsor account a sale is posted to).
+ *   account_entries SELECT, INSERT; UPDATE (voided_at, voided_by, void_reason) only (DB trigger: append-only).
  *   activity_events INSERT (logging), no read.
  *
  * No access at all to form_records, vitals, medication charts, messages,
@@ -42,7 +45,7 @@ const GRANTS = `
   GRANT USAGE ON SCHEMA public TO "${ROLE}";
 
   REVOKE ALL ON "patients" FROM "${ROLE}";
-  GRANT SELECT ("id", "surname", "first_names", "hospital_number", "age", "dob", "sex", "phone", "insurance_scheme", "scheme", "scheme_number", "scheme_valid_to", "company_name") ON "patients" TO "${ROLE}";
+  GRANT SELECT ("id", "surname", "first_names", "hospital_number", "age", "dob", "sex", "phone", "insurance_scheme", "scheme", "scheme_number", "scheme_valid_to", "company_name", "account_id", "label", "last_visit") ON "patients" TO "${ROLE}";
 
   REVOKE ALL ON "user" FROM "${ROLE}";
   GRANT SELECT ("id", "name") ON "user" TO "${ROLE}";
@@ -59,6 +62,10 @@ const GRANTS = `
   GRANT SELECT, INSERT ON "receipt_lines", "receipt_prints" TO "${ROLE}";
 
   GRANT USAGE ON SEQUENCE "receipt_no_seq" TO "${ROLE}";
+
+  GRANT SELECT ON "accounts" TO "${ROLE}";
+  GRANT SELECT, INSERT ON "account_entries" TO "${ROLE}";
+  GRANT UPDATE ("voided_at", "voided_by", "void_reason") ON "account_entries" TO "${ROLE}";
 
   GRANT INSERT ON "activity_events" TO "${ROLE}";
 `;

@@ -21,6 +21,7 @@ import { DiagnosisListModal } from "@/components/forms/diagnosis-list-modal";
 import { saveToClinicalHistory } from "@/lib/clinical-history-storage";
 import type { PatientScheme } from "@/lib/patient-scheme";
 import { SchemeChip } from "@/components/patients/scheme-chip";
+import { AccountLink } from "@/components/accounts/account-link";
 import { SchemeFields, schemeFormError, type SchemeFormValue } from "@/components/patients/scheme-fields";
 
 export type PatientRecord = {
@@ -343,6 +344,7 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
                   <span className="text-[11px] font-semibold text-pink-800">Scheme not confirmed</span>
                 ) : null}
               </p>
+              <AccountLink patientId={patient.id} className="mt-1.5 border-pink-300 bg-white/70" />
               <p className="text-xs text-pink-800 font-medium">
                 GARDEN CITY SPECIALIST HOSPITAL · KADUNA, NIGERIA
               </p>

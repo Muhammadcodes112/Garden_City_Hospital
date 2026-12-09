@@ -38,6 +38,7 @@ import {
 } from "@/components/ui/dialog";
 import { RegisterPatientModal } from "@/components/patients/register-patient-modal";
 import { PatientCaseFileModal, type PatientRecord } from "@/components/patients/patient-case-file-modal";
+import { AccountLink } from "@/components/accounts/account-link";
 import { ExportPatientsModal } from "@/components/patients/export-patients-modal";
 import { BulkSendPatientFilesPanel } from "@/components/patients/bulk-send-patient-files-panel";
 import { PatientReceipts, PatientVitals, RecentRecordsList } from "@/components/patients/patient-history";
@@ -169,6 +170,10 @@ export function PatientsView() {
     setBulkDeleting(true);
     try {
       const result = await bulkDeletePatients(Array.from(selectedIds));
+      if (result.error) {
+        toast.error(result.error);
+        return;
+      }
       toast.success(`${result.count} patient file${result.count === 1 ? "" : "s"} deleted`);
       if (selectedPatient && selectedIds.has(selectedPatient.id)) {
         setSelectedPatient(null);
@@ -580,6 +585,8 @@ export function PatientsView() {
                 </div>
               </div>
             </div>
+
+            <AccountLink patientId={selectedPatient.id} />
 
             {/* ACTIONS: everything clickable grouped at the top for quick access */}
             <div className="space-y-2.5">

@@ -13,6 +13,7 @@ import {
 } from "@/lib/validators/lab-request";
 import { draftPatientSchema, patientSchema, type PatientInput } from "@/lib/validators/patient";
 import { createDraftPatient } from "@/lib/actions/patients";
+import { autopostCompletedForm } from "@/lib/accounts";
 import { buildSearchText } from "@/lib/search";
 import { getSavedSignatureUrl } from "@/lib/signature";
 
@@ -204,18 +205,27 @@ export async function completeLabForm(
 
     const searchText = buildSearchText(patientParsed, dataParsed, "lab");
     const now = new Date();
-    const [updated] = await db
-      .update(formRecords)
-      .set({
-        patientId: input.patient.id,
-        data: dataParsed,
-        status: "completed",
-        searchText,
-        completedAt: now,
-        updatedAt: now,
-      })
-      .where(eq(formRecords.id, input.recordId))
-      .returning({ updatedAt: formRecords.updatedAt });
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(formRecords)
+        .set({
+          patientId: input.patient.id,
+          data: dataParsed,
+          status: "completed",
+          searchText,
+          completedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(formRecords.id, input.recordId))
+        .returning({ updatedAt: formRecords.updatedAt });
+      // Step 29: the tests' charge on the patient's account, when the hospital has turned it on.
+      await autopostCompletedForm(
+        tx,
+        { id: session.user.id, name: session.user.name, role: (session.user as { role?: ActorRole }).role ?? "admin" },
+        { recordId: input.recordId, type: "lab", patientId: input.patient.id, data: dataParsed },
+      );
+      return row;
+    });
 
     await logEvent({
       category: "records",

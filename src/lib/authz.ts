@@ -61,6 +61,17 @@ export async function requireCashierArea(): Promise<{ session: Session; role: "c
   return { session, role };
 }
 
+/**
+ * Sponsor accounts and their ledgers (Step 29): the cashier, and clinical
+ * staff (a doctor opening a child's record sees whose account it bills to).
+ */
+export async function requireBillingAccess(): Promise<{ session: Session; role: "cashier" | "admin" | "super_admin" }> {
+  const session = await requireUser();
+  const role = roleOf(session);
+  if (role !== "cashier" && role !== "admin" && role !== "super_admin") forbidden();
+  return { session, role };
+}
+
 /** Super Admin only. */
 export async function requireSuperAdmin(): Promise<Session> {
   const session = await requireUser();

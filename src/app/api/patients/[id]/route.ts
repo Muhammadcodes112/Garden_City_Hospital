@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { patients, formRecords, patientPayments, patientVitals, receipts, user, cashierShifts } from "@/db/schema";
 import { and, eq, desc, isNull, sql } from "drizzle-orm";
 import { NIGERIAN_PHONE_MESSAGE, isValidNigerianPhone } from "@/lib/validators/phone";
-import { deletePatientsCascade } from "@/lib/patient-deletion";
+import { PatientDeletionBlocked, deletePatientsCascade } from "@/lib/patient-deletion";
 import { schemeFieldsSchema } from "@/lib/patient-scheme";
 
 export async function GET(
@@ -101,6 +101,7 @@ export async function PUT(
     // The scheme is saved as a block: validated together, and stamped as set by the desk.
     const { scheme, schemeNumber, schemeValidTo, companyName, ...rest } = body;
     delete rest.schemeSetAt; // stamped here, never taken from the request
+    delete rest.accountId; // moving between accounts is a logged super-admin action (Step 29)
     let schemeUpdate = {};
     if (scheme !== undefined) {
       const parsed = schemeFieldsSchema.safeParse({ scheme, schemeNumber, schemeValidTo, companyName });
@@ -143,6 +144,7 @@ export async function DELETE(
     await db.transaction((tx) => deletePatientsCascade(tx, [id]));
     return NextResponse.json({ success: true, message: "Patient file deleted successfully" });
   } catch (err) {
+    if (err instanceof PatientDeletionBlocked) return NextResponse.json({ error: err.message }, { status: 409 });
     console.error("Failed to delete patient:", err);
     return NextResponse.json({ error: "Failed to delete patient" }, { status: 500 });
   }

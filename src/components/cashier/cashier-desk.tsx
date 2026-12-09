@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Banknote, Clock, CreditCard, History, Landmark, Loader2, Lock, Minus, Plus, Printer, Search, Smartphone, StickyNote, Trash2, X } from "lucide-react";
+import { AlertTriangle, Banknote, BookUser, Clock, CreditCard, History, Landmark, Loader2, Lock, Minus, Plus, Printer, Search, Smartphone, StickyNote, Trash2, Wallet, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,9 +16,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import {
   closeShift,
   getCloseSummary,
+  getDeskAccount,
   getMyOpenShift,
   getPatientReceiptHistory,
   listShiftReceipts,
+  postSaleToAccount,
+  recordAccountPayment,
   searchPatientsForCashier,
   startShift,
   type CashierDrugItem,
@@ -29,6 +32,7 @@ import {
   type ShiftSummary,
 } from "@/lib/actions/cashier";
 import type { ShiftReportSnapshot } from "@/lib/cashier-service";
+import type { AccountSummary } from "@/lib/accounts";
 import { STALE_SHIFT_HOURS, SHIFT_VOID_ALERT_THRESHOLD, describeVariance } from "@/lib/cashier-policy";
 import { formatKobo, koboToNairaInput, parseNairaToKobo } from "@/lib/money";
 import { FOLDER_SWATCH } from "@/lib/folder-colours";
@@ -190,16 +194,23 @@ function BarField({ label, children, className }: { label: string; children: Rea
   );
 }
 
+/** Money onto a sponsor account (Step 29): a receipt for the cash plus the account's credit. */
+type AccountPay = { account: AccountSummary; patientId: string | null };
+type PayForm = { kind: "deposit" | "payment"; amount: string; payer: string; mode: PaymentMode | null; ref: string; chequeNo: string };
+
 export function CashierDesk({
   initialShift,
   initialReceipts,
   catalogue,
   drugs = [],
+  depositAccountId = null,
 }: {
   initialShift: ShiftSummary | null;
   initialReceipts: ReceiptSummary[];
   catalogue: SaleCategory[];
   drugs?: CashierDrugItem[];
+  /** Opened from an account page's "Record a deposit". */
+  depositAccountId?: string | null;
 }) {
   const router = useRouter();
   const [shift, setShift] = useState(initialShift);
@@ -225,6 +236,11 @@ export function CashierDesk({
   const [showHistory, setShowHistory] = useState(false);
   const [notRegistered, setNotRegistered] = useState(false);
   const [payerName, setPayerName] = useState("");
+  // The picked patient's sponsor account (Step 29): who the sale bills to if posted.
+  const [deskAccount, setDeskAccount] = useState<AccountSummary | null>(null);
+  const [accountPay, setAccountPay] = useState<AccountPay | null>(null);
+  const [payForm, setPayForm] = useState<PayForm>({ kind: "deposit", amount: "", payer: "", mode: null, ref: "", chequeNo: "" });
+  const depositLinkHandled = useRef(false);
 
   // Sale
   const [lines, setLines] = useState<DeskLine[]>([]);
@@ -289,6 +305,10 @@ export function CashierDesk({
     setShowHistory(false);
     setSchemeOverride(null);
     dropPaymentIfCovered(p.scheme);
+    setDeskAccount(null);
+    getDeskAccount(p.accountId)
+      .then(setDeskAccount)
+      .catch((err) => console.error("Account failed:", err));
     getPatientReceiptHistory(p.id)
       .then(setHistory)
       .catch((err) => {
@@ -308,6 +328,7 @@ export function CashierDesk({
 
   function clearPatient() {
     setPatient(null);
+    setDeskAccount(null);
     setHistory(null);
     setShowHistory(false);
     setPayerName("");
@@ -576,6 +597,101 @@ export function CashierDesk({
     }
   }
 
+  // --- Sponsor accounts (Step 29) ----------------------------------------------
+  // A posted sale is owed, not paid: no receipt, no cash, no payment mode.
+  const canPostToAccount = Boolean(shift) && Boolean(patient) && !notRegistered && !onScheme && linesValid && valueTotal > 0;
+
+  async function handlePostToAccount() {
+    if (!canPostToAccount || busy || !patient) return;
+    setBusy(true);
+    try {
+      const res = await postSaleToAccount({
+        patientId: patient.id,
+        lines: lines.map((l) => {
+          const description = l.description.trim();
+          return {
+            serviceId: l.serviceId || null,
+            qty: l.qty,
+            amount: l.amount,
+            drugId: l.drugId,
+            description: l.serviceId === null && description ? `${l.name} (${description})` : description || (l.serviceId === null ? l.name : undefined),
+          };
+        }),
+      });
+      if (!res.success) {
+        toast.error(res.error);
+        return;
+      }
+      toast.success(`${formatKobo(res.totalKobo)} posted to account ${res.hospitalNo}. No cash taken.`);
+      resetReceipt();
+    } catch (err) {
+      console.error("Post to account failed:", err);
+      toast.error("Could not post to the account. Nothing was posted; try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openAccountPay(account: AccountSummary, patientId: string | null, payer: string) {
+    setPayForm({ kind: "deposit", amount: "", payer, mode: null, ref: "", chequeNo: "" });
+    setAccountPay({ account, patientId });
+  }
+
+  // "Record a deposit" on an account page opens the desk with the account.
+  useEffect(() => {
+    if (!shift || !depositAccountId || depositLinkHandled.current) return;
+    depositLinkHandled.current = true;
+    getDeskAccount(depositAccountId)
+      .then((a) => (a ? openAccountPay(a, null, a.holderName) : toast.error("That account no longer exists")))
+      .catch((err) => console.error("Account failed:", err));
+  }, [shift, depositAccountId]);
+
+  const payKobo = parseNairaToKobo(payForm.amount);
+  const canPay =
+    Boolean(accountPay) &&
+    payKobo !== null &&
+    payKobo > 0 &&
+    payForm.payer.trim().length > 0 &&
+    payForm.mode !== null &&
+    (payForm.mode !== "cheque" || payForm.chequeNo.trim().length > 0);
+
+  async function handleAccountPay() {
+    if (!accountPay || !canPay || busy || !payForm.mode) return;
+    setBusy(true);
+    try {
+      const res = await recordAccountPayment({
+        accountId: accountPay.account.id,
+        patientId: accountPay.patientId,
+        kind: payForm.kind,
+        amount: payForm.amount,
+        payerName: payForm.payer.trim(),
+        paymentMode: payForm.mode,
+        tellerOrTransferRef: payForm.ref.trim() || undefined,
+        chequeNo: payForm.chequeNo.trim() || undefined,
+      });
+      if (!res.success) {
+        toast.error(res.error);
+        return;
+      }
+      setAccountPay(null);
+      setIssued({ id: res.receiptId, receiptNo: res.receiptNo, payer: payForm.payer.trim(), totalKobo: payKobo ?? 0 });
+      setIssuedHtml(null);
+      fetch(`/api/cashier/receipts/${res.receiptId}/pdf?html=1`)
+        .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then(setIssuedHtml)
+        .catch((err) => console.error("Receipt preview failed:", err));
+      refresh().catch((err) => console.error("Refresh after payment failed:", err));
+      if (deskAccount?.id === accountPay.account.id) {
+        getDeskAccount(deskAccount.id).then(setDeskAccount).catch(() => {});
+      }
+    } catch (err) {
+      console.error("Account payment failed:", err);
+      toast.error("Could not record the payment. Nothing was taken; try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function closeIssued() {
     setIssued(null);
     setIssuedHtml(null);
@@ -588,7 +704,7 @@ export function CashierDesk({
     if (!shift) return;
     function onKey(e: KeyboardEvent) {
       // Open dialogs (receipt, close shift, shift receipts) own their keys; Radix closes them on Esc.
-      if (issued || closing || receiptsDialogOpen || overrideOpen) return;
+      if (issued || closing || receiptsDialogOpen || overrideOpen || accountPay) return;
       const el = document.activeElement;
       const typing = isTyping(el);
       if (e.key === "F9") {
@@ -788,8 +904,31 @@ export function CashierDesk({
                       <span className="font-mono">{patient.hospitalNumber}</span>
                       {patient.dob ? ` · DOB ${patient.dob}` : ""}
                       {patient.sex ? ` · ${patient.sex}` : ""}
+                      {deskAccount ? (
+                        <>
+                          {" · "}
+                          <Link href={`/accounts/${deskAccount.id}`} className="underline underline-offset-2 hover:no-underline">
+                            {deskAccount.holderPatientId === patient.id ? "own account" : `billed to ${deskAccount.holderName}`}
+                          </Link>
+                          {deskAccount.balanceKobo !== 0 ? (
+                            <span className={cn(MONEY, "font-bold")}>
+                              {" "}({formatKobo(Math.abs(deskAccount.balanceKobo))} {deskAccount.balanceKobo > 0 ? "owing" : "in credit"})
+                            </span>
+                          ) : null}
+                        </>
+                      ) : null}
                     </p>
                   </div>
+                  {deskAccount ? (
+                    <button
+                      type="button"
+                      onClick={() => openAccountPay(deskAccount, patient.id, deskAccount.holderName || `${patient.firstNames} ${patient.surname}`.trim())}
+                      className="flex h-[44px] shrink-0 items-center gap-1 px-2 text-xs font-semibold underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      title="Take a deposit or payment onto this patient's account"
+                    >
+                      <Wallet className="h-3.5 w-3.5" aria-hidden /> Pay in
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => setShowHistory((v) => !v)}
@@ -1412,6 +1551,18 @@ export function CashierDesk({
               </span>
             </Button>
             {lines.length > 0 && !canIssue && !busy ? <p className="text-center text-xs text-muted-foreground">{issueBlocker}</p> : null}
+            {patient && !notRegistered ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!canPostToAccount || busy}
+                onClick={handlePostToAccount}
+                className="h-[44px] w-full gap-2 text-sm font-bold"
+                title={onScheme ? "Scheme sales go through a receipt so the claim is recorded" : "Put this sale on the patient's account, to be settled later. No cash."}
+              >
+                <BookUser className="h-4 w-4" aria-hidden /> Post to account{deskAccount ? ` ${deskAccount.hospitalNo}` : ""} (no cash)
+              </Button>
+            ) : null}
             <p className="flex flex-wrap justify-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground max-[759px]:hidden">
               <span><Kbd>/</Kbd> search</span>
               <span><Kbd>P</Kbd> patient</span>
@@ -1462,6 +1613,92 @@ export function CashierDesk({
               <Printer className="h-4 w-4" /> Print
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(accountPay)} onOpenChange={(open) => !open && setAccountPay(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Pay into account {accountPay?.account.hospitalNo}</DialogTitle>
+            <DialogDescription>
+              {accountPay ? `${accountPay.account.displayName}. ` : ""}A receipt is issued for the money, and the account is credited with it.
+            </DialogDescription>
+          </DialogHeader>
+          {accountPay ? (
+            <form
+              className="space-y-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleAccountPay();
+              }}
+            >
+              <p className="text-sm">
+                Balance now:{" "}
+                <span className={cn(MONEY, "font-bold", accountPay.account.balanceKobo > 0 ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400")}>
+                  {formatKobo(Math.abs(accountPay.account.balanceKobo))} {accountPay.account.balanceKobo > 0 ? "owing" : accountPay.account.balanceKobo < 0 ? "in credit" : ""}
+                </span>
+              </p>
+              <div className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1" role="radiogroup" aria-label="Deposit or payment">
+                {(["deposit", "payment"] as const).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    role="radio"
+                    aria-checked={payForm.kind === k}
+                    onClick={() => setPayForm({ ...payForm, kind: k })}
+                    className={cn("h-10 rounded text-sm font-bold", payForm.kind === k ? "bg-background shadow-xs" : "text-muted-foreground")}
+                  >
+                    {k === "deposit" ? "Deposit (in advance)" : "Payment (settling)"}
+                  </button>
+                ))}
+              </div>
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-muted-foreground">Amount received</span>
+                <span className="relative block">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">₦</span>
+                  <Input className={cn(MONEY, "h-[48px] pl-7 text-lg font-bold")} inputMode="decimal" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} autoFocus />
+                </span>
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-muted-foreground">Received from</span>
+                <Input className="h-[44px]" value={payForm.payer} onChange={(e) => setPayForm({ ...payForm, payer: e.target.value })} />
+              </label>
+              <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Payment mode">
+                {PAYMENT_MODES.map((m) => {
+                  const Icon = MODE_ICONS[m];
+                  return (
+                    <Button
+                      key={m}
+                      type="button"
+                      variant={payForm.mode === m ? "default" : "outline"}
+                      className="h-[48px] flex-col gap-0 px-1 text-sm font-bold"
+                      onClick={() => setPayForm({ ...payForm, mode: m })}
+                      aria-pressed={payForm.mode === m}
+                    >
+                      <Icon className="h-4 w-4" aria-hidden />
+                      {PAYMENT_MODE_LABELS[m]}
+                    </Button>
+                  );
+                })}
+              </div>
+              {payForm.mode && payForm.mode !== "cash" ? (
+                <Input
+                  className="h-[44px]"
+                  placeholder={payForm.mode === "cheque" ? "Cheque number (required)" : "Reference (optional)"}
+                  value={payForm.mode === "cheque" ? payForm.chequeNo : payForm.ref}
+                  onChange={(e) => setPayForm(payForm.mode === "cheque" ? { ...payForm, chequeNo: e.target.value } : { ...payForm, ref: e.target.value })}
+                />
+              ) : null}
+              <DialogFooter className="gap-2">
+                <Button type="button" variant="outline" className="h-[44px]" onClick={() => setAccountPay(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" className="h-[44px] gap-1.5" disabled={!canPay || busy}>
+                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />} Issue receipt
+                </Button>
+              </DialogFooter>
+            </form>
+          ) : null}
         </DialogContent>
       </Dialog>
 

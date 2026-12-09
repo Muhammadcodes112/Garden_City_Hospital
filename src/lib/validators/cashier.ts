@@ -26,6 +26,8 @@ export const receiptLineInputSchema = z.object({
   description: z.string().trim().max(200).optional(),
   // Scheme sales only: what the patient pays for the whole line (naira text). Blank = ₦0, fully covered.
   paid: z.string().trim().max(20).optional(),
+  // Pharmacy drug lines (free items to the receipt): files the line under "drugs" when posted to an account.
+  drugId: z.string().uuid().nullish(),
 });
 
 export const issueReceiptSchema = z
@@ -50,3 +52,26 @@ export const issueReceiptSchema = z
 
 export type IssueReceiptInput = z.infer<typeof issueReceiptSchema>;
 export type ReceiptLineInput = z.infer<typeof receiptLineInputSchema>;
+
+/** Step 29: a sale posted to the patient's sponsor account instead of paid. No receipt, no cash. */
+export const postToAccountSchema = z.object({
+  patientId: z.string().uuid({ message: "Pick the patient whose account it goes on" }),
+  lines: z.array(receiptLineInputSchema).min(1, "Add at least one item").max(50),
+});
+
+/** Step 29: money taken at the desk onto an account: a real receipt AND a credit on the account. */
+export const accountPaymentSchema = z
+  .object({
+    accountId: z.string().uuid(),
+    patientId: z.string().uuid().nullish(),
+    kind: z.enum(["deposit", "payment"]),
+    amount: z.string().trim().min(1, "Enter the amount").max(20),
+    payerName: z.string().trim().min(1, "Enter who the money was received from").max(120),
+    paymentMode: z.enum(PAYMENT_MODES),
+    tellerOrTransferRef: z.string().trim().max(80).optional(),
+    chequeNo: z.string().trim().max(40).optional(),
+  })
+  .refine((v) => v.paymentMode !== "cheque" || Boolean(v.chequeNo), {
+    message: "Enter the cheque number",
+    path: ["chequeNo"],
+  });

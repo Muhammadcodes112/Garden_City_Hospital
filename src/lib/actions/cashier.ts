@@ -19,7 +19,15 @@ import { seedInventoryIfNeeded, DEFAULT_NIGERIAN_INVENTORY } from "@/lib/invento
 import { logEvent } from "@/lib/activity";
 import { formatKobo, parseNairaToKobo, MAX_PRICE_KOBO } from "@/lib/money";
 import { STALE_SHIFT_HOURS, describeVariance, isWithinCashierVoidWindow } from "@/lib/cashier-policy";
-import { buildShiftReport, closeShiftAs, openShiftOf, type ShiftReportSnapshot } from "@/lib/cashier-service";
+import {
+  buildShiftReport,
+  closeShiftAs,
+  openShiftOf,
+  postSaleToAccountAs,
+  recordAccountPaymentAs,
+  type ShiftReportSnapshot,
+} from "@/lib/cashier-service";
+import { getAccountSummary, type AccountSummary } from "@/lib/accounts";
 import { getOrCreateDmConversation, insertMessageWithAttachment } from "@/lib/messages";
 import { emailProvider } from "@/lib/notifications/email";
 import { formatReceiptNo, type PaymentMode } from "@/lib/validators/cashier";
@@ -67,6 +75,7 @@ export type ReceiptSummary = {
 
 export type CashierPatient = {
   id: string;
+  accountId: string;
   surname: string;
   firstNames: string;
   hospitalNumber: string;
@@ -459,6 +468,7 @@ export async function recordReceiptPrint(receiptId: string): Promise<{ success: 
 
 const CASHIER_PATIENT_COLUMNS = {
   id: patients.id,
+  accountId: patients.accountId,
   surname: patients.surname,
   firstNames: patients.firstNames,
   hospitalNumber: patients.hospitalNumber,
@@ -474,6 +484,7 @@ const CASHIER_PATIENT_COLUMNS = {
 
 function toCashierPatient(p: {
   id: string;
+  accountId: string;
   surname: string;
   firstNames: string;
   hospitalNumber: string;
@@ -626,4 +637,30 @@ export async function getCashierDrugs(): Promise<CashierDrugItem[]> {
       isAvailable: true,
     }));
   }
+}
+
+// ---------------------------------------------------------------------------
+// Sponsor accounts (Step 29)
+// ---------------------------------------------------------------------------
+
+/** The account a picked patient bills to: number, sponsor and balance, for the desk. */
+export async function getDeskAccount(accountId: string): Promise<AccountSummary | null> {
+  await requireCashierArea();
+  if (!/^[0-9a-f-]{36}$/i.test(accountId)) return null;
+  const summary = await getAccountSummary(getCashierDb(), accountId);
+  return summary?.account ?? null;
+}
+
+/** "Post to account": the sale goes on the patient's account as charges. No receipt, no cash. */
+export async function postSaleToAccount(input: unknown): Promise<{ success: true; hospitalNo: string; totalKobo: number } | Fail> {
+  const { session, role } = await requireCashierArea();
+  const res = await postSaleToAccountAs({ id: session.user.id, name: session.user.name, role }, input);
+  return res.status === 200 ? { success: true, hospitalNo: res.body.hospitalNo, totalKobo: res.body.totalKobo } : { success: false, error: res.body.error };
+}
+
+/** A deposit or payment onto an account: a receipt for the cash plus the account credit. */
+export async function recordAccountPayment(input: unknown): Promise<{ success: true; receiptId: string; receiptNo: string } | Fail> {
+  const { session, role } = await requireCashierArea();
+  const res = await recordAccountPaymentAs({ id: session.user.id, name: session.user.name, role }, input);
+  return res.status === 200 ? { success: true, ...res.body } : { success: false, error: res.body.error };
 }

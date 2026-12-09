@@ -1,5 +1,6 @@
 import "dotenv/config";
 import postgres from "postgres";
+import { step29Up } from "./step29-accounts";
 
 async function migrate() {
   if (!process.env.DATABASE_URL) {
@@ -1166,6 +1167,16 @@ async function migrate() {
       ALTER TABLE "inventory_items" ADD COLUMN IF NOT EXISTS "dispense_count" integer DEFAULT 0 NOT NULL;
       CREATE INDEX IF NOT EXISTS "inventory_items_formulary_idx" ON "inventory_items" ("in_formulary", "form");
     `);
+
+    // -------------------------------------------------------------------------
+    // Step 29: sponsor accounts and the account ledger. The DDL and backfill
+    // live in scripts/step29-accounts.ts (also runnable on its own, with a dry
+    // run, counts and a reversal: scripts/migrate-accounts.ts).
+    // -------------------------------------------------------------------------
+    await sql.begin(async (tx) => {
+      const { created } = await step29Up(tx);
+      console.log(`Step 29: ${created} individual account(s) created for existing patients.`);
+    });
 
     await sql.unsafe(`
       DO $$ BEGIN
