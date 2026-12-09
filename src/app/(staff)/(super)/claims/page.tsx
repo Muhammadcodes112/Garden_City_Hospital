@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 export const metadata: Metadata = {
-  title: "Claims | Garden City Specialist Hospital",
+  title: "Billing | Garden City Specialist Hospital",
   description: "Amounts NHIS, KACHMA and companies owe for covered items.",
 };
 
@@ -31,7 +31,7 @@ export default async function ClaimsPage(props: { searchParams: Promise<{ scheme
     <div className="mx-auto max-w-6xl space-y-4">
       <div>
         <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Billing</span>
-        <h1 className="text-2xl font-black tracking-tight text-foreground">Claims</h1>
+        <h1 className="text-2xl font-black tracking-tight text-foreground">Billing</h1>
         <p className="text-sm text-muted-foreground">
           Every covered line from issued receipts: what each scheme owes the hospital. Voided receipts are left out.
         </p>

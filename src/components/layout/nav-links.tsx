@@ -20,7 +20,7 @@ export function NavLinks({ onNavigate, className }: { onNavigate?: () => void; c
       ? [
           { href: "/settings", label: "Settings", icon: Settings },
           { href: "/price-list", label: "Price list", icon: Tags },
-          { href: "/claims", label: "Claims", icon: FileSpreadsheet },
+          { href: "/claims", label: "Billing", icon: FileSpreadsheet },
           { href: "/cashier", label: "Cashier desk", icon: Banknote },
         ]
       : []),
