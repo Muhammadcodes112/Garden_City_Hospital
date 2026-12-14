@@ -44,6 +44,8 @@ export const issueReceiptSchema = z
     schemeOverrideReason: z.string().trim().max(200).optional(),
     // Override to Company only: the company paying for this sale.
     schemeCompanyName: z.string().trim().max(120).optional(),
+    // Step 31, NHIS/KACHMA: what the patient owes goes on their account instead of being paid now.
+    patientPortionToAccount: z.boolean().optional(),
   })
   .refine((v) => v.paymentMode !== "cheque" || Boolean(v.chequeNo), {
     message: "Enter the cheque number",

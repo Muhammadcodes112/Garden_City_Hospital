@@ -58,6 +58,9 @@
   --scheme-self-tint: #f1f5f9;
   --scheme-self-line: #d5dce5;
   --scheme-self-text: #334155;
+  --scheme-billing-tint: #f1ecfb;
+  --scheme-billing-line: #d9cdf2;
+  --scheme-billing-text: #5b2f9e;
   --scheme-expired-tint: #fde8e8;
   --scheme-expired-line: #f2c0c0;
   --scheme-expired-text: #a11a1a;
@@ -110,6 +113,9 @@
   --scheme-self-tint: #1e293b;
   --scheme-self-line: #334155;
   --scheme-self-text: #cbd5e1;
+  --scheme-billing-tint: #241a3a;
+  --scheme-billing-line: #44336b;
+  --scheme-billing-text: #cdb8f5;
   --scheme-expired-tint: #3b1114;
   --scheme-expired-line: #6e2026;
   --scheme-expired-text: #f5a3a3;

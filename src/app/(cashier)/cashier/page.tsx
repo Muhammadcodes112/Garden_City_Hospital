@@ -18,7 +18,7 @@ function lagosToday(): string {
 
 export default async function CashierPage(props: { searchParams: Promise<{ account?: string; settleBill?: string }> }) {
   const { role } = await requireCashierArea();
-  // "Record a deposit" on an account page links here with the account (Step 29).
+  // "Take payment" on an account page links here with the account: the billing desk opens on it (Step 31).
   // "Settle at the desk" on the Admissions page links here with the bill (Step 30).
   const { account, settleBill } = await props.searchParams;
   if (!isCashierDbConfigured()) return null; // the layout shows the setup notice

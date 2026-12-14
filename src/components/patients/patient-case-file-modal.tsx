@@ -20,8 +20,10 @@ import { toast } from "sonner";
 import { DiagnosisListModal } from "@/components/forms/diagnosis-list-modal";
 import { saveToClinicalHistory } from "@/lib/clinical-history-storage";
 import type { PatientScheme } from "@/lib/patient-scheme";
+import type { PaymentArrangement } from "@/lib/payment-arrangement";
 import { SchemeChip } from "@/components/patients/scheme-chip";
 import { AccountLink } from "@/components/accounts/account-link";
+import { PatientPaymentsPanel } from "@/components/accounts/patient-payments";
 import { SchemeFields, schemeFormError, type SchemeFormValue } from "@/components/patients/scheme-fields";
 
 export type PatientRecord = {
@@ -66,6 +68,9 @@ export type PatientRecord = {
   companyName?: string | null;
   /** Null until the front desk confirms the scheme (records from before Step 25). */
   schemeSetAt?: string | null;
+  /** Step 31: this patient's own arrangement, when it differs from their account's. */
+  paymentArrangement?: PaymentArrangement | null;
+  accountArrangement?: PaymentArrangement;
   caseFileData?: any;
 };
 
@@ -84,7 +89,7 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [diagnosisModalOpen, setDiagnosisModalOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<"history" | "cover" | "inside" | "operations">("history");
+  const [activeTab, setActiveTab] = useState<"history" | "payments" | "cover" | "inside" | "operations">("history");
 
   const handleDelete = async () => {
     if (!isSuperAdmin) {
@@ -117,8 +122,10 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
     }
   };
 
+  const arrangement = patient.paymentArrangement ?? patient.accountArrangement ?? null;
   const [scheme, setScheme] = useState<SchemeFormValue>({
-    scheme: patient.schemeSetAt ? patient.scheme ?? "self_paying" : "",
+    arrangement: patient.schemeSetAt && arrangement ? arrangement : "",
+    allowBillingBalance: true,
     schemeNumber: patient.schemeNumber ?? "",
     schemeValidTo: patient.schemeValidTo ?? "",
     companyName: patient.companyName ?? "",
@@ -197,7 +204,9 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
           status: formData.status,
           doctor: formData.doctor,
           // Left on "Not set", the scheme stays in the front desk's backlog.
-          ...(scheme.scheme ? scheme : {}),
+          ...(scheme.arrangement
+            ? { arrangement: scheme.arrangement, schemeNumber: scheme.schemeNumber, schemeValidTo: scheme.schemeValidTo, companyName: scheme.companyName }
+            : {}),
           caseFileData: {
             ...patient.caseFileData,
             caseFolderPreparedBy: formData.caseFolderPreparedBy,
@@ -339,9 +348,11 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
               </DialogTitle>
               <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-pink-950">
                 <span>{patient.firstNames} {patient.surname}</span>
-                <SchemeChip scheme={patient.scheme} companyName={patient.companyName} schemeValidTo={patient.schemeValidTo} />
+                <SchemeChip scheme={patient.scheme} arrangement={arrangement} companyName={patient.companyName} schemeValidTo={patient.schemeValidTo} />
                 {!patient.schemeSetAt ? (
-                  <span className="text-[11px] font-semibold text-pink-800">Scheme not confirmed</span>
+                  <span className="text-[11px] font-semibold text-pink-800">Arrangement not confirmed</span>
+                ) : patient.paymentArrangement ? (
+                  <span className="text-[11px] font-semibold text-pink-800">Differs from the account</span>
                 ) : null}
               </p>
               <AccountLink patientId={patient.id} className="mt-1.5 border-pink-300 bg-white/70" />
@@ -413,6 +424,15 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab("payments")}
+              className={`px-3 py-1.5 rounded-md text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === "payments" ? "bg-pink-600 text-white shadow-xs" : "bg-pink-100 text-pink-900 hover:bg-pink-50"
+              }`}
+            >
+              Payments
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab("cover")}
               className={`px-3 py-1.5 rounded-md text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === "cover" ? "bg-pink-600 text-white shadow-xs" : "bg-pink-100 text-pink-900 hover:bg-pink-50"
@@ -458,6 +478,7 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
         <div className="p-6 space-y-6 bg-pink-50/60 min-h-[550px]">
           
           {activeTab === "history" && <CaseFileHistory patientId={patient.id} />}
+          {activeTab === "payments" && <PatientPaymentsPanel patientId={patient.id} />}
 
           {/* TAB 1: COVER PAGE (IMAGE 1) */}
           {activeTab === "cover" && (

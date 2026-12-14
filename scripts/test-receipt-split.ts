@@ -20,6 +20,7 @@ import { randomUUID } from "crypto";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
+import { step31Up } from "./step31-billing";
 import * as schema from "../src/db/schema";
 import { closeShiftAs, issueReceiptAs } from "../src/lib/cashier-service";
 import { registerPatient } from "../src/lib/accounts";
@@ -43,6 +44,7 @@ async function main() {
 
   try {
     await db.transaction(async (tx) => {
+      await step31Up((tx as unknown as { session: { client: postgres.TransactionSql } }).session.client);
       await tx.execute(sql`CREATE SEQUENCE test_split_receipt_no_seq START 9900001`);
       await tx.execute(sql`ALTER TABLE receipts ALTER COLUMN receipt_no SET DEFAULT nextval('test_split_receipt_no_seq')`);
 
@@ -55,7 +57,7 @@ async function main() {
         tx,
         actor,
         { surname: "Test", firstNames: "Nhis", scheme: "nhis", schemeNumber: "12345678" },
-        { mode: "new", account: { type: "individual", hospitalNo: `TEST-${randomUUID().slice(0, 8)}` } },
+        { mode: "new", account: { type: "individual", hospitalNo: `TEST-${randomUUID().slice(0, 8)}`, arrangement: "nhis" } },
       );
       if (!registered.ok) throw new Error(registered.error);
       const nhis = { id: registered.value.patientId };

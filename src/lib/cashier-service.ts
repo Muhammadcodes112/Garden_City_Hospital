@@ -1,10 +1,11 @@
 import "server-only";
-import { and, asc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getCashierDb } from "@/db/cashier";
 import {
   accountEntries,
   accounts,
+  admissions,
   cashierShifts,
   patients,
   receiptLines,
@@ -30,6 +31,7 @@ import {
 import { categoryForServiceCategory, type EntryCategory } from "@/lib/account-labels";
 import { postEntries, voidEntriesForReceipt } from "@/lib/accounts";
 import { SCHEME_LABELS, type PatientScheme } from "@/lib/patient-scheme";
+import { ARRANGEMENT_LABELS, chargesGoOnAccount, hasPatientPortion, schemeForArrangement, type PaymentArrangement } from "@/lib/payment-arrangement";
 
 /**
  * Receipt issue/void rules and shift-report building, shared by the cashier
@@ -57,6 +59,27 @@ export async function openShiftOf(cashierId: string, client: Db | Tx = getCashie
     .from(cashierShifts)
     .where(and(eq(cashierShifts.cashierId, cashierId), eq(cashierShifts.status, "open")));
   return shift ?? null;
+}
+
+/** The arrangement a patient pays under (Step 31): their own override, else their account's. */
+export const effectiveArrangement = sql<PaymentArrangement>`coalesce(${patients.paymentArrangement}, ${accounts.paymentArrangement})`;
+
+/** What the desk needs about a patient's account: how they pay, the scheme it implies, and their cover numbers. */
+async function patientBilling(db: Db | Tx, patientId: string) {
+  const [p] = await db
+    .select({
+      accountId: patients.accountId,
+      hospitalNo: accounts.hospitalNo,
+      arrangement: effectiveArrangement,
+      allowBillingBalance: accounts.allowBillingBalance,
+      accountStatus: accounts.status,
+      schemeNumber: patients.schemeNumber,
+      companyName: patients.companyName,
+    })
+    .from(patients)
+    .innerJoin(accounts, eq(patients.accountId, accounts.id))
+    .where(eq(patients.id, patientId));
+  return p ? { ...p, scheme: schemeForArrangement(p.arrangement) } : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -168,7 +191,7 @@ export async function issueReceiptAs(
   actor: Actor,
   input: unknown,
   client: Db | Tx = getCashierDb(),
-): Promise<ServiceResult<{ receiptId: string; receiptNo: string }>> {
+): Promise<ServiceResult<{ receiptId: string; receiptNo: string; onAccountKobo: number }>> {
   if (actor.role !== "cashier") return fail(403, "Only cashier accounts issue receipts");
   const parsed = issueReceiptSchema.safeParse(input);
   if (!parsed.success) return fail(400, parsed.error.issues[0]?.message ?? "Invalid receipt");
@@ -178,19 +201,16 @@ export async function issueReceiptAs(
   const shift = await openShiftOf(actor.id, db);
   if (!shift) return fail(409, "Start a shift before issuing receipts");
 
-  // The scheme on the patient's record; a walk-in with no record is self-paying.
+  // The scheme the patient's payment arrangement implies (Step 31); a walk-in with no record is self-paying.
   let recorded: { scheme: PatientScheme; schemeNumber: string | null; companyName: string | null } = {
     scheme: "self_paying",
     schemeNumber: null,
     companyName: null,
   };
+  const billing = v.patientId ? await patientBilling(db, v.patientId) : null;
   if (v.patientId) {
-    const [p] = await db
-      .select({ id: patients.id, scheme: patients.scheme, schemeNumber: patients.schemeNumber, companyName: patients.companyName })
-      .from(patients)
-      .where(eq(patients.id, v.patientId));
-    if (!p) return fail(404, "That patient no longer exists");
-    recorded = p;
+    if (!billing) return fail(404, "That patient no longer exists");
+    recorded = billing;
   }
   const recordedScheme = recorded.scheme;
   // A different scheme for this sale is a deliberate override: it needs a reason and
@@ -208,7 +228,7 @@ export async function issueReceiptAs(
   const priced = await priceLines(db, v.lines, onScheme);
   if (!priced.ok) return fail(400, priced.error);
   // The ledger category only matters when a sale is posted to an account; a receipt line has none.
-  const lines: PricedLine[] = priced.lines.map((l) => ({
+  let lines: PricedLine[] = priced.lines.map((l) => ({
     serviceId: l.serviceId,
     description: l.description,
     qty: l.qty,
@@ -217,6 +237,35 @@ export async function issueReceiptAs(
     coveredKobo: l.coveredKobo,
     paidKobo: l.paidKobo,
   }));
+
+  // Step 31: an NHIS/KACHMA patient's portion stays on their account instead of being paid now.
+  // The receipt then records only what the scheme covers (for the claim) and takes no money;
+  // the portion becomes charges on the account, in the same transaction.
+  const portion = v.patientPortionToAccount ? priced.lines.filter((l) => l.paidKobo > 0) : [];
+  if (v.patientPortionToAccount) {
+    if (!billing || overridden || !hasPatientPortion(billing.arrangement)) {
+      return fail(400, "Only an NHIS or KACHMA patient's own portion can go on their account");
+    }
+    if (!billing.allowBillingBalance) return fail(400, `Account ${billing.hospitalNo} doesn't take a billing balance: the patient pays their portion now`);
+    if (billing.accountStatus !== "open") return fail(409, `Account ${billing.hospitalNo} is closed`);
+    if (portion.length === 0) return fail(400, "The patient pays nothing on this sale: issue the receipt");
+    lines = priced.lines
+      .filter((l) => l.coveredKobo > 0)
+      .map((l) => {
+        const even = l.coveredKobo % l.qty === 0;
+        return {
+          serviceId: l.serviceId,
+          description: l.paidKobo > 0 ? `${l.description} (covered part)` : l.description,
+          qty: even ? l.qty : 1,
+          unitPriceKobo: even ? l.coveredKobo / l.qty : l.coveredKobo,
+          lineTotalKobo: l.coveredKobo,
+          coveredKobo: l.coveredKobo,
+          paidKobo: 0,
+        };
+      });
+    if (lines.length === 0) return fail(400, "Nothing on this sale is covered by the scheme: post it to the account instead");
+  }
+  const onAccountKobo = portion.reduce((sum, l) => sum + l.paidKobo, 0);
 
   // The receipt's total is what the patient handed over; covered amounts are owed by the scheme.
   const totalKobo = lines.reduce((sum, l) => sum + l.paidKobo, 0);
@@ -254,12 +303,29 @@ export async function issueReceiptAs(
       action: "receipt.issued",
       summary: `${actor.name} issued receipt ${formatReceiptNo(r!.receiptNo)} to ${v.payerName} for ${formatKobo(totalKobo)} (${v.paymentMode})${
         coveredKobo > 0 ? `, ${formatKobo(coveredKobo)} covered by ${SCHEME_LABELS[v.scheme]}` : ""
-      }`,
+      }${onAccountKobo > 0 ? `; the patient's ${formatKobo(onAccountKobo)} portion went on account ${billing!.hospitalNo}` : ""}`,
       ...actorFields(actor),
       targetType: "receipt",
       targetId: r!.id,
-      metadata: { receiptNo: r!.receiptNo, totalKobo, valueKobo, coveredKobo, paymentMode: v.paymentMode, patientId: v.patientId, shiftId: shift.id, scheme: v.scheme },
+      metadata: { receiptNo: r!.receiptNo, totalKobo, valueKobo, coveredKobo, onAccountKobo, paymentMode: v.paymentMode, patientId: v.patientId, shiftId: shift.id, scheme: v.scheme },
     });
+    if (portion.length > 0) {
+      const posted = await postEntries(
+        tx,
+        actor,
+        billing!.accountId,
+        portion.map((l) => ({
+          patientId: v.patientId,
+          kind: "charge" as const,
+          category: l.category,
+          description: `${l.qty > 1 ? `${l.description} ×${l.qty}` : l.description}: patient portion (${ARRANGEMENT_LABELS[billing!.arrangement]}, receipt ${formatReceiptNo(r!.receiptNo)})`,
+          amountKobo: l.paidKobo,
+        })),
+        "desk",
+      );
+      // Checked before the transaction (an open account, the patient on it): a refusal here is a bug, and rolls the receipt back.
+      if (!posted.ok) throw new Error(`Patient portion not posted: ${posted.error}`);
+    }
     if (overridden) {
       await logEvent({
         tx,
@@ -282,7 +348,7 @@ export async function issueReceiptAs(
     return r!;
   });
 
-  return { status: 200, body: { receiptId: created.id, receiptNo: formatReceiptNo(created.receiptNo) } };
+  return { status: 200, body: { receiptId: created.id, receiptNo: formatReceiptNo(created.receiptNo), onAccountKobo } };
 }
 
 // ---------------------------------------------------------------------------
@@ -292,8 +358,10 @@ export async function issueReceiptAs(
 /**
  * "Post to account": the sale becomes charges on the patient's sponsor
  * account. No receipt is issued and no cash is taken, so nothing here touches
- * the shift's cash. Self-paying sales only: a scheme sale goes through a
- * receipt, which is what records the scheme's claim.
+ * the shift's cash. Step 31: only where charges go on the account (Billing,
+ * Corporate) or the patient is admitted (a stay is billed at discharge). A
+ * Cash patient pays at the desk; an NHIS/KACHMA sale goes through a receipt,
+ * which records the scheme's claim, with the patient portion on the account.
  */
 export async function postSaleToAccountAs(
   actor: Actor,
@@ -306,14 +374,17 @@ export async function postSaleToAccountAs(
   const v = parsed.data;
   if (!(await openShiftOf(actor.id, client))) return fail(409, "Start a shift before posting sales");
 
-  const [p] = await client
-    .select({ accountId: patients.accountId, scheme: patients.scheme, hospitalNo: accounts.hospitalNo })
-    .from(patients)
-    .innerJoin(accounts, eq(patients.accountId, accounts.id))
-    .where(eq(patients.id, v.patientId));
+  const p = await patientBilling(client, v.patientId);
   if (!p) return fail(404, "That patient no longer exists");
-  if (p.scheme !== "self_paying") {
-    return fail(400, `This patient is ${SCHEME_LABELS[p.scheme]}: issue a receipt so the scheme's cover is recorded for the claim.`);
+  if (hasPatientPortion(p.arrangement)) {
+    return fail(400, `This patient is ${ARRANGEMENT_LABELS[p.arrangement]}: issue a receipt so the scheme's cover is recorded for the claim.`);
+  }
+  if (!chargesGoOnAccount(p.arrangement)) {
+    const [stay] = await client
+      .select({ id: admissions.id })
+      .from(admissions)
+      .where(and(eq(admissions.patientId, v.patientId), ne(admissions.status, "discharged")));
+    if (!stay) return fail(400, "This patient pays Cash at the desk. Their account must be on Billing for charges to go on it.");
   }
 
   const priced = await priceLines(client, v.lines, false);
@@ -364,6 +435,7 @@ export async function recordAccountPaymentAs(
   const v = parsed.data;
   const amountKobo = parseNairaToKobo(v.amount);
   if (amountKobo === null || amountKobo <= 0) return fail(400, "Enter the amount received");
+  if (amountKobo < 100) return fail(400, "The smallest payment is ₦1");
   const [a] = await client
     .select({ hospitalNo: accounts.hospitalNo, displayName: accounts.displayName })
     .from(accounts)
@@ -602,13 +674,26 @@ export async function buildShiftReport(
     byMode[r.paymentMode].totalKobo += r.totalKobo;
   }
 
+  // Money paid onto an account (deposits, billing payments, settled bills) is cash taken like any
+  // sale, but it buys nothing today: its charges were posted earlier, outside the drawer.
+  const onAccount = new Set(
+    rows.length
+      ? (
+          await client
+            .select({ receiptId: accountEntries.receiptId })
+            .from(accountEntries)
+            .where(and(isNotNull(accountEntries.receiptId), inArray(accountEntries.receiptId, rows.map((r) => r.id))))
+        ).map((e) => e.receiptId)
+      : [],
+  );
+
   const issuedIds = new Set(issued.map((r) => r.id));
   const catTotals = new Map<string, number>();
   const coveredByReceipt = new Map<string, number>();
   for (const l of lineRows) {
     coveredByReceipt.set(l.receiptId, (coveredByReceipt.get(l.receiptId) ?? 0) + l.coveredKobo);
     if (!issuedIds.has(l.receiptId) || l.paidKobo <= 0) continue;
-    const cat = l.category ?? "Free items";
+    const cat = onAccount.has(l.receiptId) ? "Payments on account" : l.category ?? "Free items";
     catTotals.set(cat, (catTotals.get(cat) ?? 0) + l.paidKobo);
   }
 

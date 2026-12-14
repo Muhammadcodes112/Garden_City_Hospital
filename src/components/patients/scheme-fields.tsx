@@ -2,55 +2,74 @@
 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { PATIENT_SCHEMES, SCHEME_LABELS, SCHEME_NUMBER_LABEL, type PatientScheme } from "@/lib/patient-scheme";
+import { SCHEME_NUMBER_LABEL } from "@/lib/patient-scheme";
+import {
+  ARRANGEMENT_HINTS,
+  ARRANGEMENT_LABELS,
+  PAYMENT_ARRANGEMENTS,
+  hasPatientPortion,
+  schemeForArrangement,
+  type PaymentArrangement,
+} from "@/lib/payment-arrangement";
 
 /** "" = not set yet: a record from before Step 25 that the desk hasn't confirmed. */
 export type SchemeFormValue = {
-  scheme: PatientScheme | "";
+  arrangement: PaymentArrangement | "";
   schemeNumber: string;
   schemeValidTo: string;
   companyName: string;
+  /** NHIS/KACHMA accounts: the patient portion may stay on the account (Step 31). */
+  allowBillingBalance: boolean;
 };
 
-export const EMPTY_SCHEME: SchemeFormValue = { scheme: "self_paying", schemeNumber: "", schemeValidTo: "", companyName: "" };
+export const EMPTY_SCHEME: SchemeFormValue = { arrangement: "cash", schemeNumber: "", schemeValidTo: "", companyName: "", allowBillingBalance: true };
 
 /** The client-side twin of schemeFieldsSchema's rule, for an instant message. */
 export function schemeFormError(v: SchemeFormValue): string | null {
-  if (v.scheme === "" || v.scheme === "self_paying") return null;
-  if (!v.schemeNumber.trim()) return `Enter the ${SCHEME_NUMBER_LABEL[v.scheme]}`;
-  if (v.scheme === "company" && !v.companyName.trim()) return "Enter the company name";
+  if (v.arrangement === "") return null;
+  const s = schemeForArrangement(v.arrangement);
+  if (s === "self_paying") return null;
+  if (!v.schemeNumber.trim()) return `Enter the ${SCHEME_NUMBER_LABEL[s]}`;
+  if (s === "company" && !v.companyName.trim()) return "Enter the company name";
   return null;
 }
 
 /**
- * Payment scheme dropdown. NHIS, KACHMA and Company reveal the enrollee/HMO
- * number (required) and valid-to date; Company also the company name.
+ * Payment arrangement dropdown (Step 31: one choice replaces the scheme).
+ * NHIS, KACHMA and Corporate reveal the enrollee/HMO number (required) and
+ * valid-to date; Corporate also the company name. `withBillingBalance` shows
+ * the account-level "patient portion stays on the account" switch.
  */
 export function SchemeFields({
   value,
   onChange,
   controlClassName = "",
+  withBillingBalance = false,
 }: {
   value: SchemeFormValue;
   onChange: (next: SchemeFormValue) => void;
   controlClassName?: string;
+  withBillingBalance?: boolean;
 }) {
-  const s = value.scheme;
+  const a = value.arrangement;
+  const s = a === "" ? null : schemeForArrangement(a);
   const field = "mt-1 h-9 text-xs " + controlClassName;
   return (
     <>
       <div>
-        <Label className="text-xs font-semibold">Payment scheme</Label>
+        <Label className="text-xs font-semibold">Payment arrangement</Label>
         <select
-          value={s}
-          onChange={(e) => onChange({ ...value, scheme: e.target.value as SchemeFormValue["scheme"] })}
+          value={a}
+          onChange={(e) => onChange({ ...value, arrangement: e.target.value as SchemeFormValue["arrangement"] })}
           className={"w-full rounded-md border border-input bg-background px-3 " + field}
+          title={a ? ARRANGEMENT_HINTS[a] : undefined}
         >
-          {s === "" ? <option value="">Not set: choose…</option> : null}
-          {PATIENT_SCHEMES.map((sc) => (
-            <option key={sc} value={sc}>{SCHEME_LABELS[sc]}</option>
+          {a === "" ? <option value="">Not set: choose…</option> : null}
+          {PAYMENT_ARRANGEMENTS.map((x) => (
+            <option key={x} value={x}>{ARRANGEMENT_LABELS[x]}</option>
           ))}
         </select>
+        {a ? <p className="mt-0.5 text-[10px] leading-tight text-muted-foreground">{ARRANGEMENT_HINTS[a]}</p> : null}
       </div>
       {s === "company" ? (
         <div>
@@ -63,7 +82,7 @@ export function SchemeFields({
           />
         </div>
       ) : null}
-      {s !== "" && s !== "self_paying" ? (
+      {s && s !== "self_paying" ? (
         <>
           <div>
             <Label className="text-xs font-semibold">{SCHEME_NUMBER_LABEL[s]} *</Label>
@@ -83,6 +102,16 @@ export function SchemeFields({
             />
           </div>
         </>
+      ) : null}
+      {withBillingBalance && a && hasPatientPortion(a) ? (
+        <label className="col-span-full flex items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            checked={value.allowBillingBalance}
+            onChange={(e) => onChange({ ...value, allowBillingBalance: e.target.checked })}
+          />
+          What the scheme doesn&apos;t cover may stay on the account (billing balance), instead of being paid at the desk
+        </label>
       ) : null}
     </>
   );

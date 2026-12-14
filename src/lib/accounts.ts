@@ -1,7 +1,7 @@
 import "server-only";
-import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { accountEntries, accounts, admissions, formAutopostSettings, inventoryItems, patients, services, user } from "@/db/schema";
+import { accountEntries, accounts, admissions, billingSettings, cashierShifts, formAutopostSettings, inventoryItems, patients, receipts, services, user } from "@/db/schema";
 import { logEvent, type ActorRole } from "@/lib/activity";
 import { CASHIER_VOID_WINDOW_HOURS, isWithinCashierVoidWindow } from "@/lib/cashier-policy";
 import { formatKobo, MAX_PRICE_KOBO } from "@/lib/money";
@@ -13,6 +13,8 @@ import {
   type EntryKind,
 } from "@/lib/account-labels";
 import type { PatientScheme } from "@/lib/patient-scheme";
+import { ARRANGEMENT_LABELS, accountSchemeFor, type PaymentArrangement } from "@/lib/payment-arrangement";
+import { formatReceiptNo, type PaymentMode } from "@/lib/validators/cashier";
 
 /**
  * Sponsor accounts and the account ledger (Step 29).
@@ -179,10 +181,18 @@ export async function postEntries(
 
   const today = lagosToday();
   const entryIds = await inTx(client, async (tx) => {
+    // One writer per account at a time, so a payment's Previous Balance can't miss a concurrent entry.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${accountId}))`);
+    let running = entries.some((e) => e.receiptId) ? await accountBalanceKobo(tx, accountId) : 0;
+    const before = entries.map((e) => {
+      const b = running;
+      running += e.amountKobo;
+      return e.receiptId ? b : null;
+    });
     const rows = await tx
       .insert(accountEntries)
       .values(
-        entries.map((e) => ({
+        entries.map((e, i) => ({
           accountId,
           patientId: e.patientId ?? null,
           entryDate: e.entryDate || today,
@@ -193,6 +203,7 @@ export async function postEntries(
           receiptId: e.receiptId ?? null,
           formRecordId: e.formRecordId ?? null,
           admissionId: stayFor(e),
+          balanceBeforeKobo: before[i],
           postedBy: actor.id,
         })),
       )
@@ -314,7 +325,9 @@ export type NewAccountInput = {
   hospitalNo: string;
   displayName?: string | null;
   folderServiceId?: string | null;
-  scheme?: PatientScheme | null;
+  /** Step 31. Left out: Cash. accounts.scheme follows from it. */
+  arrangement?: PaymentArrangement;
+  allowBillingBalance?: boolean;
   /** Corporate or absent sponsor only: the name the bill prints. Otherwise the registered patient holds it. */
   holderName?: string | null;
   holderPhone?: string | null;
@@ -366,7 +379,9 @@ export async function registerPatient(
         holderName: sponsorOnly ? n.holderName!.trim() : null,
         holderPhone: n.holderPhone?.trim() || (sponsorOnly ? null : values.phone || null),
         folderServiceId: n.folderServiceId || null,
-        scheme: n.scheme && n.scheme !== "self_paying" ? n.scheme : null,
+        scheme: accountSchemeFor(n.arrangement ?? "cash"),
+        paymentArrangement: n.arrangement ?? "cash",
+        allowBillingBalance: n.allowBillingBalance ?? true,
       })
       .returning({ id: accounts.id, hospitalNo: accounts.hospitalNo, displayName: accounts.displayName });
     account = a!;
@@ -378,7 +393,7 @@ export async function registerPatient(
       ...actorFields(actor),
       targetType: "account",
       targetId: account.id,
-      metadata: { hospitalNo, type: n.type, holderPatientId: sponsorOnly ? null : patientId, holderName: n.holderName ?? null },
+      metadata: { hospitalNo, type: n.type, holderPatientId: sponsorOnly ? null : patientId, holderName: n.holderName ?? null, arrangement: n.arrangement ?? "cash" },
     });
   }
 
@@ -553,6 +568,8 @@ export type AccountSummary = {
   holderName: string;
   holderPhone: string | null;
   scheme: PatientScheme | null;
+  arrangement: PaymentArrangement;
+  allowBillingBalance: boolean;
   folderName: string | null;
   folderColour: string | null;
   balanceKobo: number;
@@ -571,6 +588,8 @@ export async function getAccountSummary(client: Client, accountId: string): Prom
       holderName: accounts.holderName,
       holderPhone: accounts.holderPhone,
       scheme: accounts.scheme,
+      arrangement: accounts.paymentArrangement,
+      allowBillingBalance: accounts.allowBillingBalance,
       folderName: services.name,
       folderColour: services.folderColour,
     })
@@ -763,4 +782,249 @@ export async function autopostCompletedForm(
     });
   }
   return { posted: lines.length, unpriced };
+}
+
+// ---------------------------------------------------------------------------
+// Step 31: what is unpaid, payments on an account, finding an account, its arrangement
+// ---------------------------------------------------------------------------
+
+export type UnpaidCharge = LedgerRow & { outstandingKobo: number };
+
+/**
+ * The charges behind a balance. Credits (deposits, payments, credit
+ * adjustments) settle the oldest debits first; what is left of each debit is
+ * outstanding. The outstanding amounts add up to the balance whenever it is
+ * owing. `rows` are the whole ledger, oldest first (getLedger's order).
+ */
+export function unpaidCharges(rows: LedgerRow[]): UnpaidCharge[] {
+  const live = rows.filter((r) => !r.voidedAt);
+  let credit = -live.reduce((s, r) => s + Math.min(0, r.amountKobo), 0);
+  const out: UnpaidCharge[] = [];
+  for (const r of live) {
+    if (r.amountKobo <= 0) continue;
+    const settled = Math.min(credit, r.amountKobo);
+    credit -= settled;
+    if (r.amountKobo > settled) out.push({ ...r, outstandingKobo: r.amountKobo - settled });
+  }
+  return out;
+}
+
+/** The debits a deposit/payment settled, oldest first, on the same first-in-first-out rule. */
+export function chargesSettledBy(
+  rows: LedgerRow[],
+  entryId: string,
+): { description: string; entryDate: string; memberLabel: string | null; settledKobo: number }[] {
+  const at = rows.findIndex((r) => r.id === entryId);
+  if (at < 0) return [];
+  const pay = rows[at]!;
+  const earlier = rows.slice(0, at).filter((r) => !r.voidedAt);
+  let skip = -earlier.reduce((s, r) => s + Math.min(0, r.amountKobo), 0);
+  let left = -pay.amountKobo;
+  const out = [];
+  for (const r of earlier) {
+    if (r.amountKobo <= 0 || left <= 0) continue;
+    const skipped = Math.min(skip, r.amountKobo);
+    skip -= skipped;
+    const settled = Math.min(left, r.amountKobo - skipped);
+    if (settled <= 0) continue;
+    left -= settled;
+    out.push({ description: r.description, entryDate: r.entryDate, memberLabel: r.memberLabel, settledKobo: settled });
+  }
+  return out;
+}
+
+export type AccountPayment = {
+  entryId: string;
+  receiptId: string;
+  receiptNo: string;
+  issuedAt: string;
+  kind: "deposit" | "payment";
+  patientId: string | null;
+  memberLabel: string | null;
+  /** Money received, as a positive amount. */
+  amountKobo: number;
+  paymentMode: PaymentMode;
+  cashierName: string;
+  /** The account's balance after this payment; null once voided (a void never moved it). */
+  runningKobo: number | null;
+  voided: boolean;
+  voidReason: string | null;
+};
+
+/** Every receipt taken against an account, most recent first, voided ones included. */
+export async function getAccountPayments(client: Client, accountId: string, opts: { patientId?: string } = {}): Promise<AccountPayment[]> {
+  const rows = await client
+    .select({
+      entryId: accountEntries.id,
+      receiptId: receipts.id,
+      receiptNo: receipts.receiptNo,
+      issuedAt: receipts.issuedAt,
+      kind: accountEntries.kind,
+      patientId: accountEntries.patientId,
+      memberLabel: sql<string | null>`coalesce(${patients.label}, ${patients.firstNames} || ' ' || ${patients.surname})`,
+      amountKobo: accountEntries.amountKobo,
+      paymentMode: receipts.paymentMode,
+      cashierName: sql<string>`coalesce(${cashierShifts.cashierName}, ${user.name})`,
+      status: receipts.status,
+      voidReason: receipts.voidReason,
+    })
+    .from(accountEntries)
+    .innerJoin(receipts, eq(accountEntries.receiptId, receipts.id))
+    .innerJoin(cashierShifts, eq(receipts.shiftId, cashierShifts.id))
+    .innerJoin(user, eq(receipts.issuedBy, user.id))
+    .leftJoin(patients, eq(accountEntries.patientId, patients.id))
+    .where(
+      and(
+        eq(accountEntries.accountId, accountId),
+        isNotNull(accountEntries.receiptId),
+        opts.patientId ? eq(accountEntries.patientId, opts.patientId) : undefined,
+      ),
+    )
+    .orderBy(desc(receipts.issuedAt));
+  if (rows.length === 0) return [];
+  const running = new Map((await getLedger(client, accountId)).map((r) => [r.id, r.voidedAt ? null : r.runningKobo]));
+  return rows.map((r) => ({
+    entryId: r.entryId,
+    receiptId: r.receiptId,
+    receiptNo: formatReceiptNo(r.receiptNo),
+    issuedAt: r.issuedAt.toISOString(),
+    kind: r.kind === "deposit" ? "deposit" : "payment",
+    patientId: r.patientId,
+    memberLabel: r.memberLabel,
+    amountKobo: -r.amountKobo,
+    paymentMode: r.paymentMode,
+    cashierName: r.cashierName,
+    runningKobo: running.get(r.entryId) ?? null,
+    voided: r.status === "voided",
+    voidReason: r.voidReason,
+  }));
+}
+
+export type AccountSearchResult = {
+  id: string;
+  hospitalNo: string;
+  displayName: string;
+  arrangement: PaymentArrangement;
+  status: "open" | "closed";
+  members: { id: string; name: string; isHolder: boolean }[];
+  balanceKobo: number;
+};
+
+/**
+ * The billing desk's lookup: a name or a hospital number. A dependant's name
+ * finds the account they are on, so the cashier never needs the sponsor's name.
+ */
+export async function searchAccounts(client: Client, query: string): Promise<AccountSearchResult[]> {
+  const words = query.trim().split(/\s+/).filter(Boolean).slice(0, 4);
+  if (words.length === 0) return [];
+  const [byMember, byAccount] = await Promise.all([
+    client
+      .selectDistinct({ id: patients.accountId })
+      .from(patients)
+      .where(and(...words.map((w) => or(ilike(patients.surname, `%${w}%`), ilike(patients.firstNames, `%${w}%`), ilike(patients.hospitalNumber, `%${w}%`)))))
+      .limit(20),
+    client
+      .select({ id: accounts.id })
+      .from(accounts)
+      .where(and(...words.map((w) => or(ilike(accounts.displayName, `%${w}%`), ilike(accounts.hospitalNo, `%${w}%`), ilike(accounts.holderName, `%${w}%`)))))
+      .limit(20),
+  ]);
+  const ids = [...new Set([...byMember, ...byAccount].map((r) => r.id))].slice(0, 12);
+  if (ids.length === 0) return [];
+  const [rows, memberRows, balances] = await Promise.all([
+    client
+      .select({
+        id: accounts.id,
+        hospitalNo: accounts.hospitalNo,
+        displayName: accounts.displayName,
+        arrangement: accounts.paymentArrangement,
+        status: accounts.status,
+        holderPatientId: accounts.holderPatientId,
+      })
+      .from(accounts)
+      .where(inArray(accounts.id, ids)),
+    client
+      .select({ id: patients.id, accountId: patients.accountId, firstNames: patients.firstNames, surname: patients.surname })
+      .from(patients)
+      .where(inArray(patients.accountId, ids))
+      .orderBy(asc(patients.surname), asc(patients.firstNames)),
+    accountBalancesKobo(client, ids),
+  ]);
+  return rows
+    .map((a) => ({
+      id: a.id,
+      hospitalNo: a.hospitalNo,
+      displayName: a.displayName,
+      arrangement: a.arrangement,
+      status: a.status,
+      members: memberRows
+        .filter((m) => m.accountId === a.id)
+        .map((m) => ({ id: m.id, name: `${m.firstNames} ${m.surname}`.trim(), isHolder: m.id === a.holderPatientId }))
+        .sort((x, y) => Number(y.isHolder) - Number(x.isHolder)),
+      balanceKobo: balances.get(a.id) ?? 0,
+    }))
+    .sort((x, y) => y.balanceKobo - x.balanceKobo || x.displayName.localeCompare(y.displayName));
+}
+
+export type BillingSettings = { billingRequiresApproval: boolean; itemisePaymentReceipt: boolean };
+
+export async function getBillingSettings(client: Client): Promise<BillingSettings> {
+  const [row] = await client
+    .select({ billingRequiresApproval: billingSettings.billingRequiresApproval, itemisePaymentReceipt: billingSettings.itemisePaymentReceipt })
+    .from(billingSettings)
+    .where(eq(billingSettings.id, "default"));
+  return row ?? { billingRequiresApproval: false, itemisePaymentReceipt: false };
+}
+
+/** With "Billing requires approval" on, only a super admin puts an account or a patient on Billing. */
+export async function billingApprovalError(client: Client, actor: { role: string }, arrangement: PaymentArrangement | null | undefined): Promise<string | null> {
+  if (arrangement !== "billing" || actor.role === "super_admin") return null;
+  return (await getBillingSettings(client)).billingRequiresApproval ? "Only a super admin can put a patient on Billing (Billing requires approval is on)" : null;
+}
+
+/**
+ * Admin action: an account's arrangement changes, with a logged reason.
+ * Leaving Billing with a balance outstanding is allowed (the balance stays on
+ * the ledger either way); the warning goes in the log and back to the caller.
+ */
+export async function changeAccountArrangement(
+  client: Client,
+  actor: LedgerActor,
+  accountId: string,
+  input: { arrangement: PaymentArrangement; allowBillingBalance: boolean; reason: string },
+): Promise<LedgerResult<{ warning: string | null }>> {
+  if (actor.role !== "admin" && actor.role !== "super_admin") return fail(403, "Changing an account's payment arrangement is an admin action");
+  const why = input.reason.trim();
+  if (why.length < 3) return fail(400, "Give a reason for the change");
+  const blocked = await billingApprovalError(client, actor, input.arrangement);
+  if (blocked) return fail(403, blocked);
+  const [a] = await client
+    .select({ hospitalNo: accounts.hospitalNo, displayName: accounts.displayName, arrangement: accounts.paymentArrangement, allow: accounts.allowBillingBalance })
+    .from(accounts)
+    .where(eq(accounts.id, accountId));
+  if (!a) return fail(404, "Account not found");
+  if (a.arrangement === input.arrangement && a.allow === input.allowBillingBalance) return fail(400, "Nothing changed");
+  const balance = await accountBalanceKobo(client, accountId);
+  const warning =
+    a.arrangement === "billing" && input.arrangement !== "billing" && balance > 0
+      ? `${formatKobo(balance)} is still outstanding from Billing. It stays on the account until it is paid.`
+      : null;
+
+  await inTx(client, async (tx) => {
+    await tx
+      .update(accounts)
+      .set({ paymentArrangement: input.arrangement, scheme: accountSchemeFor(input.arrangement), allowBillingBalance: input.allowBillingBalance })
+      .where(eq(accounts.id, accountId));
+    await logEvent({
+      tx,
+      category: "billing",
+      action: "account.arrangement_changed",
+      summary: `${actor.name} changed account ${a.hospitalNo} (${a.displayName}) from ${ARRANGEMENT_LABELS[a.arrangement]} to ${ARRANGEMENT_LABELS[input.arrangement]}: ${why}${warning ? ` (${warning})` : ""}`,
+      ...actorFields(actor),
+      targetType: "account",
+      targetId: accountId,
+      metadata: { from: a.arrangement, to: input.arrangement, allowBillingBalance: input.allowBillingBalance, reason: why, balanceKobo: balance, warning },
+    });
+  });
+  return { ok: true, value: { warning } };
 }

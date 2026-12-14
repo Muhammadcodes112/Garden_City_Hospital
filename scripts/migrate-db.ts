@@ -2,6 +2,7 @@ import "dotenv/config";
 import postgres from "postgres";
 import { step29Up } from "./step29-accounts";
 import { step30Up } from "./step30-admissions";
+import { step31Up } from "./step31-billing";
 
 async function migrate() {
   if (!process.env.DATABASE_URL) {
@@ -1182,6 +1183,12 @@ async function migrate() {
     // Step 30: admissions, discharge bills, billing settings, statement columns.
     await sql.begin((tx) => step30Up(tx));
     console.log("Step 30: admissions and discharge bills ready.");
+
+    // Step 31: payment arrangements on accounts, the billing settings, payment balance snapshots.
+    await sql.begin(async (tx) => {
+      const counts = await step31Up(tx);
+      console.log(`Step 31: accounts by arrangement ${JSON.stringify(counts)}.`);
+    });
 
     await sql.unsafe(`
       DO $$ BEGIN

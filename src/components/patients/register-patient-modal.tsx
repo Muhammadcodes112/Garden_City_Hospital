@@ -64,9 +64,15 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered }: Props
       const a = await findAccountForRegistration(no);
       setExisting(a);
       setLookupMiss(!a);
-      // Members inherit the account's scheme: reception doesn't re-select it (it can still be changed).
-      if (a?.scheme) {
-        setScheme({ scheme: a.scheme, schemeNumber: a.schemeNumber ?? "", schemeValidTo: a.schemeValidTo ?? "", companyName: a.companyName ?? "" });
+      // Members inherit the account's arrangement: reception doesn't re-select it (it can still be changed).
+      if (a) {
+        setScheme({
+          arrangement: a.arrangement,
+          schemeNumber: a.schemeNumber ?? "",
+          schemeValidTo: a.schemeValidTo ?? "",
+          companyName: a.companyName ?? "",
+          allowBillingBalance: a.allowBillingBalance,
+        });
       }
     } catch (err) {
       console.error(err);
@@ -332,7 +338,7 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered }: Props
                     <p className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-foreground">
                       {existing.displayName}
                       <span className="font-mono text-xs text-muted-foreground">{existing.hospitalNo}</span>
-                      {existing.scheme ? <SchemeChip scheme={existing.scheme} /> : null}
+                      <SchemeChip arrangement={existing.arrangement} />
                       {existing.status !== "open" ? <span className="text-xs text-rose-700">Closed</span> : null}
                     </p>
                     <p className="text-xs text-muted-foreground">Sponsor: {existing.holderName}</p>
@@ -346,11 +352,9 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered }: Props
                         </li>
                       ))}
                     </ul>
-                    {existing.scheme ? (
-                      <p className="mt-1.5 text-[11px] text-muted-foreground">
-                        The new member takes the account&apos;s scheme below; change it only if they are covered differently.
-                      </p>
-                    ) : null}
+                    <p className="mt-1.5 text-[11px] text-muted-foreground">
+                      The new member takes the account&apos;s payment arrangement below; change it only if they pay differently.
+                    </p>
                   </div>
                 ) : null}
               </div>
@@ -548,7 +552,7 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered }: Props
                 className="mt-1 h-9 text-xs"
               />
             </div>
-            <SchemeFields value={scheme} onChange={setScheme} />
+            <SchemeFields value={scheme} onChange={setScheme} withBillingBalance={accountMode === "new"} />
           </div>
 
           {/* Allergies Box */}

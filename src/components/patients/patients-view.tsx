@@ -450,7 +450,7 @@ export function PatientsView() {
                               <div className="min-w-0">
                                 <div className="font-bold text-foreground text-xs break-words flex flex-wrap items-center gap-1.5">
                                   <span>{p.firstNames} {p.surname}</span>
-                                  <SchemeChip scheme={p.scheme} companyName={p.companyName} schemeValidTo={p.schemeValidTo} />
+                                  <SchemeChip scheme={p.scheme} arrangement={p.paymentArrangement ?? p.accountArrangement} companyName={p.companyName} schemeValidTo={p.schemeValidTo} />
                                 </div>
                                 <div className="text-[11px] text-muted-foreground font-mono">
                                   {p.hospitalNumber || "MRN-PENDING"}
@@ -514,7 +514,7 @@ export function PatientsView() {
                             <div className="font-bold text-foreground text-xs truncate">
                               {p.firstNames} {p.surname}
                             </div>
-                            <SchemeChip scheme={p.scheme} companyName={p.companyName} schemeValidTo={p.schemeValidTo} />
+                            <SchemeChip scheme={p.scheme} arrangement={p.paymentArrangement ?? p.accountArrangement} companyName={p.companyName} schemeValidTo={p.schemeValidTo} />
                             <div className="text-[11px] text-muted-foreground font-mono">
                               {p.hospitalNumber || "MRN-PENDING"}
                             </div>
@@ -571,6 +571,7 @@ export function PatientsView() {
                 <div className="flex flex-wrap gap-1.5 mt-2.5">
                   <SchemeChip
                     scheme={selectedPatient.scheme}
+                    arrangement={selectedPatient.paymentArrangement ?? selectedPatient.accountArrangement}
                     companyName={selectedPatient.companyName}
                     schemeValidTo={selectedPatient.schemeValidTo}
                     className="text-[11px] px-2 py-0.5"

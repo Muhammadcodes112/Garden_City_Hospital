@@ -16,6 +16,7 @@ import { formatDate } from "@/lib/date";
 import { FOLDER_SWATCH } from "@/lib/folder-colours";
 import { ACCOUNT_TYPE_LABELS, ENTRY_CATEGORIES, ENTRY_CATEGORY_LABELS, ENTRY_KIND_LABELS, type EntryCategory } from "@/lib/account-labels";
 import {
+  changeArrangement,
   makeAccountHolder,
   moveMemberToAccount,
   postAccountEntry,
@@ -24,6 +25,14 @@ import {
   type AccountPageData,
 } from "@/lib/actions/accounts";
 import type { LedgerRow } from "@/lib/accounts";
+import { AccountPaymentsTable } from "@/components/accounts/account-payments";
+import {
+  ARRANGEMENT_HINTS,
+  ARRANGEMENT_LABELS,
+  PAYMENT_ARRANGEMENTS,
+  hasPatientPortion,
+  type PaymentArrangement,
+} from "@/lib/payment-arrangement";
 
 const MONEY = "font-sans tabular-nums [font-feature-settings:'tnum']";
 const field = "mt-1 h-10 text-sm";
@@ -50,12 +59,14 @@ type Dialogs =
   | { kind: "void"; row: LedgerRow }
   | { kind: "move"; patientId: string; name: string }
   | { kind: "holder"; patientId: string; name: string }
+  | { kind: "arrangement" }
   | null;
 
 export function AccountView({ data, filter }: { data: AccountPageData; filter: { member: string; from: string; to: string } }) {
   const router = useRouter();
-  const { account, members, ledger, viewer } = data;
+  const { account, members, ledger, payments, viewer } = data;
   const [dialog, setDialog] = useState<Dialogs>(null);
+  const [tab, setTab] = useState<"ledger" | "payments">("ledger");
   const [pending, start] = useTransition();
   const isSuper = viewer.role === "super_admin";
   const isStaff = viewer.role !== "cashier";
@@ -106,7 +117,12 @@ export function AccountView({ data, filter }: { data: AccountPageData; filter: {
                   {account.folderName}
                 </span>
               ) : null}
-              {account.scheme ? <SchemeChip scheme={account.scheme} /> : null}
+              <SchemeChip arrangement={account.arrangement} />
+              {hasPatientPortion(account.arrangement) ? (
+                <span className="text-muted-foreground">
+                  {account.allowBillingBalance ? "Patient portion may stay on the account" : "Patient portion paid at the desk"}
+                </span>
+              ) : null}
               {account.status === "closed" ? <span className="rounded bg-muted px-1.5 py-px font-bold uppercase">Closed</span> : null}
             </div>
             <p className="text-sm text-muted-foreground">
@@ -126,14 +142,19 @@ export function AccountView({ data, filter }: { data: AccountPageData; filter: {
           {viewer.role === "cashier" ? (
             <Button asChild variant="outline" className="gap-1.5">
               <Link href={`/cashier?account=${account.id}`}>
-                <Banknote className="h-4 w-4" /> Record a deposit
+                <Banknote className="h-4 w-4" /> Take payment
               </Link>
             </Button>
           ) : (
-            <Button type="button" variant="outline" className="gap-1.5" disabled title="Deposits are taken at the cashier desk, which issues the receipt">
-              <Banknote className="h-4 w-4" /> Record a deposit (at the cashier desk)
+            <Button type="button" variant="outline" className="gap-1.5" disabled title="Payments are taken at the cashier's billing desk, which issues the receipt">
+              <Banknote className="h-4 w-4" /> Take payment (at the cashier desk)
             </Button>
           )}
+          {isStaff ? (
+            <Button type="button" variant="outline" onClick={() => setDialog({ kind: "arrangement" })}>
+              Payment arrangement…
+            </Button>
+          ) : null}
           {isSuper && !hasOpening ? (
             <Button type="button" variant="outline" onClick={() => setDialog({ kind: "bf" })}>
               Opening balance
@@ -202,8 +223,34 @@ export function AccountView({ data, filter }: { data: AccountPageData; filter: {
           </ul>
         </section>
 
-        {/* Ledger */}
+        {/* Ledger and payments */}
         <section className="min-w-0 rounded-xl border border-border bg-card p-3">
+          <div className="mb-3 inline-grid grid-cols-2 gap-1 rounded-md bg-muted p-1 print:hidden" role="tablist" aria-label="Account view">
+            {(["ledger", "payments"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                aria-selected={tab === t}
+                onClick={() => setTab(t)}
+                className={cn("h-8 rounded px-4 text-sm font-bold", tab === t ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground")}
+              >
+                {t === "ledger" ? "Ledger" : `Payments (${payments.length})`}
+              </button>
+            ))}
+          </div>
+          {tab === "payments" ? (
+            <>
+              <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3">
+                <h2 className="text-sm font-bold text-foreground">Every receipt taken against this account</h2>
+                <p className="text-sm text-muted-foreground">
+                  Now: <BalanceFigure kobo={account.balanceKobo} className="text-lg" />
+                </p>
+              </div>
+              <AccountPaymentsTable accountId={account.id} payments={payments} />
+            </>
+          ) : (
+          <>
           <div className="flex flex-wrap items-end gap-2 pb-3 print:hidden">
             <h2 className="mr-auto text-sm font-bold text-foreground">
               Ledger{memberName ? <span className="font-normal text-muted-foreground"> · {memberName}&apos;s charges</span> : null}
@@ -280,8 +327,32 @@ export function AccountView({ data, filter }: { data: AccountPageData; filter: {
               </tbody>
             </table>
           </div>
+          </>
+          )}
         </section>
       </div>
+
+      <ArrangementDialog
+        open={dialog?.kind === "arrangement"}
+        onClose={() => setDialog(null)}
+        pending={pending}
+        current={{ arrangement: account.arrangement, allowBillingBalance: account.allowBillingBalance }}
+        balanceKobo={account.balanceKobo}
+        billingLocked={data.billingRequiresApproval && !isSuper}
+        onSubmit={(input) =>
+          start(async () => {
+            const res = await changeArrangement(account.id, input);
+            if (!res.success) {
+              toast.error(res.error);
+              return;
+            }
+            toast.success(`Now ${ARRANGEMENT_LABELS[input.arrangement]}`);
+            if (res.warning) toast.warning(res.warning);
+            setDialog(null);
+            router.refresh();
+          })
+        }
+      />
 
       <PostEntryDialog
         open={dialog?.kind === "post"}
@@ -552,6 +623,83 @@ function ReasonDialog({
             </Button>
             <Button type="submit" disabled={pending || reason.trim().length < 3 || (withHospitalNo && !hospitalNo.trim())}>
               {confirm}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ArrangementDialog({
+  open,
+  onClose,
+  pending,
+  current,
+  balanceKobo,
+  billingLocked,
+  onSubmit,
+}: {
+  open: boolean;
+  onClose: () => void;
+  pending: boolean;
+  current: { arrangement: PaymentArrangement; allowBillingBalance: boolean };
+  balanceKobo: number;
+  /** "Billing requires approval" is on and the viewer isn't a super admin. */
+  billingLocked: boolean;
+  onSubmit: (input: { arrangement: PaymentArrangement; allowBillingBalance: boolean; reason: string }) => void;
+}) {
+  const [f, setF] = useState({ ...current, reason: "" });
+  const leavingBilling = current.arrangement === "billing" && f.arrangement !== "billing" && balanceKobo > 0;
+  const unchanged = f.arrangement === current.arrangement && f.allowBillingBalance === current.allowBillingBalance;
+  const lockBilling = billingLocked && current.arrangement !== "billing";
+  return (
+    <Dialog open={open} onOpenChange={(o) => (o ? setF({ ...current, reason: "" }) : onClose())}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Payment arrangement</DialogTitle>
+          <DialogDescription>Every member of the account pays this way unless their own record says otherwise. The change is logged with your reason.</DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSubmit(f);
+          }}
+        >
+          <div>
+            <Label htmlFor="ar-arr">Arrangement</Label>
+            <select id="ar-arr" className={select} value={f.arrangement} onChange={(e) => setF({ ...f, arrangement: e.target.value as PaymentArrangement })}>
+              {PAYMENT_ARRANGEMENTS.map((a) => (
+                <option key={a} value={a} disabled={a === "billing" && lockBilling}>
+                  {ARRANGEMENT_LABELS[a]}
+                  {a === "billing" && lockBilling ? " (super admin only)" : ""}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1 text-xs text-muted-foreground">{ARRANGEMENT_HINTS[f.arrangement]}</p>
+          </div>
+          {hasPatientPortion(f.arrangement) ? (
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={f.allowBillingBalance} onChange={(e) => setF({ ...f, allowBillingBalance: e.target.checked })} />
+              What the scheme doesn&apos;t cover may stay on the account
+            </label>
+          ) : null}
+          {leavingBilling ? (
+            <p role="status" className="rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
+              {formatKobo(balanceKobo)} is still outstanding. Changing the arrangement doesn&apos;t clear it: it stays on the account until it is paid.
+            </p>
+          ) : null}
+          <div>
+            <Label htmlFor="ar-reason">Reason (required)</Label>
+            <Input id="ar-reason" className={field} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} placeholder="e.g. Employer has agreed to settle monthly" />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={pending || unchanged || f.reason.trim().length < 3}>
+              {leavingBilling ? "Change anyway" : "Change arrangement"}
             </Button>
           </DialogFooter>
         </form>

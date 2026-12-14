@@ -210,6 +210,8 @@ export const patientScheme = pgEnum("patient_scheme", ["self_paying", "nhis", "k
 // ---------------------------------------------------------------------------
 
 export const accountType = pgEnum("account_type", ["individual", "family", "corporate"]);
+// Step 31: "when does money arrive?" (the scheme answers "who pays?"). See src/lib/payment-arrangement.ts.
+export const paymentArrangement = pgEnum("payment_arrangement", ["cash", "billing", "nhis", "kachma", "corporate"]);
 export const accountStatus = pgEnum("account_status", ["open", "closed"]);
 
 export const accounts = pgTable(
@@ -226,11 +228,18 @@ export const accounts = pgTable(
     folderServiceId: uuid("folder_service_id").references(() => services.id),
     // Members inherit it at registration unless their own record says otherwise.
     scheme: patientScheme("scheme"),
+    // Step 31: set on the account so every member inherits it. New accounts pay cash.
+    paymentArrangement: paymentArrangement("payment_arrangement").notNull().default("cash"),
+    // NHIS/KACHMA: the uncovered portion stays on the account rather than being refused at the desk.
+    allowBillingBalance: boolean("allow_billing_balance").notNull().default(true),
     status: accountStatus("status").notNull().default("open"),
     openedAt: timestamp("opened_at", { withTimezone: true }).notNull().defaultNow(),
     closedAt: timestamp("closed_at", { withTimezone: true }),
   },
-  (table) => [index("accounts_holder_patient_idx").on(table.holderPatientId)],
+  (table) => [
+    index("accounts_holder_patient_idx").on(table.holderPatientId),
+    index("accounts_payment_arrangement_idx").on(table.paymentArrangement),
+  ],
 );
 
 export const patients = pgTable("patients", {
@@ -285,6 +294,8 @@ export const patients = pgTable("patients", {
   // When the front desk last saved the scheme. Null = never confirmed (the
   // Step 25 backfill), which is what the Patients list's "Scheme not set" filter finds.
   schemeSetAt: timestamp("scheme_set_at"),
+  // Step 31: this patient pays differently from the rest of their account. Null = the account's arrangement.
+  paymentArrangement: paymentArrangement("payment_arrangement"),
   caseFileData: jsonb("case_file_data").default({}),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
@@ -933,6 +944,8 @@ export const accountEntries = pgTable(
     // The stay it belongs to (Step 30): set automatically while the member has an open admission.
     // FK to admissions is created in scripts/step30-admissions.ts (declared later in this file).
     admissionId: uuid("admission_id"),
+    // Step 31, deposits/payments: what the account owed just before, printed as the receipt's Previous Balance.
+    balanceBeforeKobo: bigint("balance_before_kobo", { mode: "number" }),
     // The completed lab request / prescription that posted it, so completing it again never charges twice.
     formRecordId: uuid("form_record_id").references(() => formRecords.id, { onDelete: "set null" }),
     postedBy: text("posted_by")
@@ -1035,6 +1048,10 @@ export const billingSettings = pgTable("billing_settings", {
   id: text("id").primaryKey().default("default"),
   // Discharge waits for management to approve the bill (the paper's MGT signature). Default on.
   billApprovalRequired: boolean("bill_approval_required").notNull().default(true),
+  // Step 31: only a super admin may put an account (or a patient) on Billing. Default off.
+  billingRequiresApproval: boolean("billing_requires_approval").notNull().default(false),
+  // Step 31: list the charges a payment settles on its receipt. Default off: a long stay runs to pages.
+  itemisePaymentReceipt: boolean("itemise_payment_receipt").notNull().default(false),
   updatedBy: text("updated_by").references(() => user.id),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

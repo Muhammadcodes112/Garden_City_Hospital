@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireStaff, requireSuperAdmin } from "@/lib/authz";
+import { getRole, requireStaff, requireSuperAdmin } from "@/lib/authz";
 import { db } from "@/db";
-import { patients, formRecords, patientPayments, patientVitals, receipts, user, cashierShifts } from "@/db/schema";
+import { accounts, patients, formRecords, patientPayments, patientVitals, receipts, user, cashierShifts } from "@/db/schema";
 import { and, eq, desc, isNull, sql } from "drizzle-orm";
 import { NIGERIAN_PHONE_MESSAGE, isValidNigerianPhone } from "@/lib/validators/phone";
 import { PatientDeletionBlocked, deletePatientsCascade } from "@/lib/patient-deletion";
 import { schemeFieldsSchema } from "@/lib/patient-scheme";
+import { logEvent } from "@/lib/activity";
+import { billingApprovalError } from "@/lib/accounts";
+import { ARRANGEMENT_LABELS, PAYMENT_ARRANGEMENTS, schemeForArrangement, type PaymentArrangement } from "@/lib/payment-arrangement";
 
 export async function GET(
   req: NextRequest,
@@ -84,7 +87,7 @@ export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  await requireStaff();
+  const session = await requireStaff();
 
   const { id } = await params;
 
@@ -99,27 +102,73 @@ export async function PUT(
     }
 
     // The scheme is saved as a block: validated together, and stamped as set by the desk.
-    const { scheme, schemeNumber, schemeValidTo, companyName, ...rest } = body;
+    // Step 31: the desk picks a payment arrangement and the scheme follows from it; older clients send a scheme.
+    const { scheme, schemeNumber, schemeValidTo, companyName, arrangement, ...rest } = body;
     delete rest.schemeSetAt; // stamped here, never taken from the request
     delete rest.accountId; // moving between accounts is a logged super-admin action (Step 29)
+    delete rest.paymentArrangement; // set from `arrangement` below, against the account's
     let schemeUpdate = {};
-    if (scheme !== undefined) {
-      const parsed = schemeFieldsSchema.safeParse({ scheme, schemeNumber, schemeValidTo, companyName });
+    let arrangementChange: { from: PaymentArrangement; to: PaymentArrangement; hospitalNo: string } | null = null;
+    if (arrangement !== undefined && !PAYMENT_ARRANGEMENTS.includes(arrangement)) {
+      return NextResponse.json({ error: "Choose a payment arrangement" }, { status: 400 });
+    }
+    if (scheme !== undefined || arrangement !== undefined) {
+      const parsed = schemeFieldsSchema.safeParse({
+        scheme: arrangement !== undefined ? schemeForArrangement(arrangement) : scheme,
+        schemeNumber,
+        schemeValidTo,
+        companyName,
+      });
       if (!parsed.success) {
         return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid payment scheme" }, { status: 400 });
       }
       schemeUpdate = { ...parsed.data, schemeSetAt: new Date() };
     }
+    if (arrangement !== undefined) {
+      // The account's arrangement applies unless this patient is the exception.
+      const [current] = await db
+        .select({ own: patients.paymentArrangement, account: accounts.paymentArrangement, hospitalNo: accounts.hospitalNo })
+        .from(patients)
+        .innerJoin(accounts, eq(patients.accountId, accounts.id))
+        .where(eq(patients.id, id));
+      if (!current) return NextResponse.json({ error: "Patient not found" }, { status: 404 });
+      const override = arrangement === current.account ? null : (arrangement as PaymentArrangement);
+      const from = current.own ?? current.account;
+      if (override !== current.own) {
+        const actor = { id: session.user.id, name: session.user.name, role: getRole(session) };
+        const blocked = await billingApprovalError(db, actor, override);
+        if (blocked) return NextResponse.json({ error: blocked }, { status: 403 });
+        schemeUpdate = { ...schemeUpdate, paymentArrangement: override };
+        if (from !== arrangement) arrangementChange = { from, to: arrangement, hospitalNo: current.hospitalNo };
+      }
+    }
 
-    const [updated] = await db
-      .update(patients)
-      .set({
-        ...rest,
-        ...schemeUpdate,
-        updatedAt: new Date(),
-      })
-      .where(eq(patients.id, id))
-      .returning();
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(patients)
+        .set({
+          ...rest,
+          ...schemeUpdate,
+          updatedAt: new Date(),
+        })
+        .where(eq(patients.id, id))
+        .returning();
+      if (row && arrangementChange) {
+        await logEvent({
+          tx,
+          category: "billing",
+          action: "patient.arrangement_changed",
+          summary: `${session.user.name} changed ${row.firstNames} ${row.surname} (account ${arrangementChange.hospitalNo}) from ${ARRANGEMENT_LABELS[arrangementChange.from]} to ${ARRANGEMENT_LABELS[arrangementChange.to]}${row.paymentArrangement ? ", an exception to the account" : ", back to the account's arrangement"}`,
+          actorId: session.user.id,
+          actorLabel: session.user.name,
+          actorRoleAtTime: getRole(session),
+          targetType: "patient",
+          targetId: id,
+          metadata: { ...arrangementChange, override: row.paymentArrangement },
+        });
+      }
+      return row;
+    });
 
     if (!updated) {
       return NextResponse.json({ error: "Patient not found" }, { status: 404 });

@@ -41,7 +41,10 @@ export function AccountLink({ patientId, className }: { patientId: string; class
           {a.isHolder ? `Sponsor · ${a.displayName}` : `Billed to ${a.sponsorName}`}
         </span>
       </span>
-      <BalanceFigure kobo={a.balanceKobo} className="shrink-0 text-sm" />
+      <span className="shrink-0 text-right leading-tight">
+        <span className="block text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{a.isHolder ? "Account balance" : `${a.sponsorName}'s account`}</span>
+        <BalanceFigure kobo={a.balanceKobo} className="text-sm" />
+      </span>
     </Link>
   );
 }

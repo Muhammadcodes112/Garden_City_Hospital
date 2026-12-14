@@ -4,11 +4,14 @@ import { and, asc, eq, ilike, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { getCashierDb } from "@/db/cashier";
-import { accounts, formAutopostSettings, patients, serviceCategories, services } from "@/db/schema";
+import { accountEntries, accounts, billingSettings, formAutopostSettings, patients, receiptPrints, receipts, serviceCategories, services } from "@/db/schema";
 import { getRole, requireBillingAccess, requireStaff, requireSuperAdmin } from "@/lib/authz";
 import { logEvent } from "@/lib/activity";
 import {
+  changeAccountArrangement,
+  getAccountPayments,
   getAccountSummary,
+  getBillingSettings,
   getLedger,
   lagosToday,
   moveMember,
@@ -16,13 +19,16 @@ import {
   transferHolder,
   voidEntry,
   type AccountMember,
+  type AccountPayment,
   type AccountSummary,
   type LedgerActor,
   type LedgerRow,
 } from "@/lib/accounts";
 import { ENTRY_CATEGORIES, type EntryCategory } from "@/lib/account-labels";
 import { parseNairaToKobo } from "@/lib/money";
+import { formatReceiptNo } from "@/lib/validators/cashier";
 import type { PatientScheme } from "@/lib/patient-scheme";
+import { PAYMENT_ARRANGEMENTS, type PaymentArrangement } from "@/lib/payment-arrangement";
 
 // Reads and ledger writes run on the restricted cashier_app connection, so the
 // account page shows no clinical data whoever opens it (a cashier or a doctor).
@@ -44,7 +50,11 @@ export type AccountPageData = {
   account: AccountSummary;
   members: AccountMember[];
   ledger: LedgerRow[];
+  /** Step 31: every receipt taken against the account, most recent first. */
+  payments: AccountPayment[];
   viewer: { id: string; role: "cashier" | "admin" | "super_admin" };
+  /** "Billing requires approval": only a super admin may choose Billing. */
+  billingRequiresApproval: boolean;
 };
 
 export async function getAccountPageData(
@@ -56,7 +66,12 @@ export async function getAccountPageData(
   const client = getCashierDb();
   const summary = await getAccountSummary(client, accountId);
   if (!summary) return null;
-  return { ...summary, ledger: await getLedger(client, accountId, filter), viewer: { id: session.user.id, role } };
+  const [ledger, payments, settings] = await Promise.all([
+    getLedger(client, accountId, filter),
+    getAccountPayments(client, accountId),
+    getBillingSettings(client),
+  ]);
+  return { ...summary, ledger, payments, viewer: { id: session.user.id, role }, billingRequiresApproval: settings.billingRequiresApproval };
 }
 
 /** A charge or an adjustment typed on the account page by a cashier or admin. */
@@ -175,6 +190,8 @@ export type RegistrationAccount = {
   status: "open" | "closed";
   holderName: string;
   scheme: PatientScheme | null;
+  arrangement: PaymentArrangement;
+  allowBillingBalance: boolean;
   /** The holder's enrollee/HMO details, to prefill a new member on the account's scheme. */
   schemeNumber: string | null;
   schemeValidTo: string | null;
@@ -206,6 +223,8 @@ export async function findAccountForRegistration(hospitalNo: string): Promise<Re
     status: account.status,
     holderName: account.holderName,
     scheme: account.scheme,
+    arrangement: account.arrangement,
+    allowBillingBalance: account.allowBillingBalance,
     schemeNumber: account.scheme ? holder?.schemeNumber ?? null : null,
     schemeValidTo: account.scheme ? holder?.schemeValidTo ?? null : null,
     companyName: account.scheme === "company" ? holder?.companyName ?? null : null,
@@ -258,6 +277,110 @@ export async function setAutopost(formType: "lab" | "prescription", enabled: boo
       targetType: "form_autopost_setting",
       targetId: formType,
       metadata: { formType, enabled },
+    });
+  });
+  return done("/price-list");
+}
+
+// ---------------------------------------------------------------------------
+// Step 31: the payment arrangement, payments on the patient record, reprints
+// ---------------------------------------------------------------------------
+
+/** Admin action: an account's arrangement changes, with a logged reason. Leaving Billing with a balance warns, never blocks. */
+export async function changeArrangement(
+  accountId: string,
+  input: { arrangement: PaymentArrangement; allowBillingBalance: boolean; reason: string },
+): Promise<{ success: true; warning: string | null } | { success: false; error: string }> {
+  const session = await requireStaff();
+  if (!PAYMENT_ARRANGEMENTS.includes(input.arrangement)) return { success: false, error: "Choose a payment arrangement" };
+  const actor = { id: session.user.id, name: session.user.name, role: getRole(session) as LedgerActor["role"] };
+  const res = await changeAccountArrangement(db, actor, accountId, {
+    arrangement: input.arrangement,
+    allowBillingBalance: input.allowBillingBalance !== false,
+    reason: input.reason ?? "",
+  });
+  if (!res.ok) return { success: false, error: res.error };
+  revalidatePath(`/accounts/${accountId}`);
+  return { success: true, warning: res.value.warning };
+}
+
+export type PatientPayments = {
+  account: { id: string; hospitalNo: string; displayName: string; sponsorName: string; isHolder: boolean; balanceKobo: number };
+  /** Payments the cashier attributed to this member. The balance is the account's, never theirs. */
+  payments: AccountPayment[];
+};
+
+export async function getPatientPayments(patientId: string): Promise<PatientPayments | null> {
+  await requireBillingAccess();
+  if (!/^[0-9a-f-]{36}$/i.test(patientId)) return null;
+  const client = getCashierDb();
+  const [p] = await client.select({ accountId: patients.accountId }).from(patients).where(eq(patients.id, patientId));
+  if (!p) return null;
+  const summary = await getAccountSummary(client, p.accountId);
+  if (!summary) return null;
+  const a = summary.account;
+  return {
+    account: { id: a.id, hospitalNo: a.hospitalNo, displayName: a.displayName, sponsorName: a.holderName, isHolder: a.holderPatientId === patientId, balanceKobo: a.balanceKobo },
+    payments: await getAccountPayments(client, a.id, { patientId }),
+  };
+}
+
+/**
+ * Records a reprint of a receipt taken against an account, before it is
+ * opened. A reprint keeps the receipt's number and prints "REPRINT" with the
+ * time; it never issues a new number.
+ */
+export async function recordAccountReceiptPrint(accountId: string, receiptId: string): Promise<{ success: true; printId: string; copy: number } | { success: false; error: string }> {
+  const { session, role } = await requireBillingAccess();
+  if (!/^[0-9a-f-]{36}$/i.test(accountId) || !/^[0-9a-f-]{36}$/i.test(receiptId)) return { success: false, error: "Receipt not found" };
+  const client = getCashierDb();
+  const [r] = await client
+    .select({ receiptNo: receipts.receiptNo, hospitalNo: accounts.hospitalNo })
+    .from(accountEntries)
+    .innerJoin(receipts, eq(accountEntries.receiptId, receipts.id))
+    .innerJoin(accounts, eq(accountEntries.accountId, accounts.id))
+    .where(and(eq(accountEntries.accountId, accountId), eq(accountEntries.receiptId, receiptId)));
+  if (!r) return { success: false, error: "Receipt not found" };
+  return client.transaction(async (tx) => {
+    const [print] = await tx.insert(receiptPrints).values({ receiptId, printedBy: session.user.id }).returning({ id: receiptPrints.id });
+    const [{ copy }] = await tx.select({ copy: sql<number>`count(*)::int` }).from(receiptPrints).where(eq(receiptPrints.receiptId, receiptId));
+    await logEvent({
+      tx,
+      category: "billing",
+      action: copy > 1 ? "receipt.reprinted" : "receipt.printed",
+      summary: `${session.user.name} ${copy > 1 ? `re-printed (copy ${copy})` : "printed"} receipt ${formatReceiptNo(r.receiptNo)}, a payment on account ${r.hospitalNo}`,
+      actorId: session.user.id,
+      actorLabel: session.user.name,
+      actorRoleAtTime: role,
+      targetType: "receipt",
+      targetId: receiptId,
+      metadata: { copy, accountId },
+    });
+    return { success: true as const, printId: print!.id, copy: copy! };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Settings (Step 31): who may grant Billing, itemised payment receipts
+// ---------------------------------------------------------------------------
+
+export async function setBillingSetting(key: "billingRequiresApproval" | "itemisePaymentReceipt", on: boolean): Promise<Result> {
+  const session = await requireSuperAdmin();
+  if (key !== "billingRequiresApproval" && key !== "itemisePaymentReceipt") return { success: false, error: "Unknown setting" };
+  const label = key === "billingRequiresApproval" ? "\"Billing requires approval\" (only a super admin puts a patient on Billing)" : "itemised charges on payment receipts";
+  await db.transaction(async (tx) => {
+    await tx.update(billingSettings).set({ [key]: on, updatedBy: session.user.id, updatedAt: new Date() }).where(eq(billingSettings.id, "default"));
+    await logEvent({
+      tx,
+      category: "billing",
+      action: key === "billingRequiresApproval" ? "billing_setting.billing_approval" : "billing_setting.itemise_payment_receipt",
+      summary: `${session.user.name} turned ${on ? "ON" : "OFF"} ${label}`,
+      actorId: session.user.id,
+      actorLabel: session.user.name,
+      actorRoleAtTime: "super_admin",
+      targetType: "billing_settings",
+      targetId: "default",
+      metadata: { [key]: on },
     });
   });
   return done("/price-list");

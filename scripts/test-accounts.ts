@@ -20,6 +20,7 @@ import postgres from "postgres";
 import * as schema from "../src/db/schema";
 import { step29Counts, step29Up } from "./step29-accounts";
 import { step30Up } from "./step30-admissions";
+import { step31Up } from "./step31-billing";
 import {
   accountBalanceKobo,
   accountBalancesKobo,
@@ -70,6 +71,7 @@ async function main() {
       const countsBefore = await step29Counts(pgTx);
       await step29Up(pgTx);
       await step30Up(pgTx); // postEntries tags entries with an open admission (Step 30)
+      await step31Up(pgTx); // payment arrangements (Step 31)
       const countsAfter = await step29Counts(pgTx);
       console.log("Migration counts before/after:", countsBefore, countsAfter);
       check(countsAfter.patientsWithoutAccount === 0, "every migrated patient has an account", countsAfter);
@@ -110,7 +112,7 @@ async function main() {
 
       // --- A family account: the father holds it and is a member ----------------------
       const no = `T29-${randomUUID().slice(0, 6)}`;
-      const father = await registerPatient(tx, admin, { surname: "Dauda", firstNames: "Sani", label: "ALH ASD" }, { mode: "new", account: { type: "family", hospitalNo: no } });
+      const father = await registerPatient(tx, admin, { surname: "Dauda", firstNames: "Sani", label: "ALH ASD" }, { mode: "new", account: { type: "family", hospitalNo: no, arrangement: "billing" } });
       if (!father.ok) throw new Error(father.error);
       const accountId = father.value.accountId;
       const child = await registerPatient(tx, admin, { surname: "Dauda", firstNames: "Amina" }, { mode: "existing", accountId });
@@ -218,7 +220,7 @@ async function main() {
       const posted = await postSaleToAccountAs(cashier, { patientId: child.value.patientId, lines: [{ serviceId: null, qty: 1, amount: "5000", description: "Scan" }] }, tx);
       check(cashSale.status === 200 && posted.status === 200, "a cash sale and an account sale both go through", { cashSale: cashSale.body, posted: posted.body });
       check((await accountBalanceKobo(tx, accountId)) === naira(255_900), "the account sale adds ₦5,000 to the account balance");
-      const nhisKid = await registerPatient(tx, admin, { surname: "Dauda", firstNames: "Nhis", scheme: "nhis", schemeNumber: "N-1" }, { mode: "existing", accountId });
+      const nhisKid = await registerPatient(tx, admin, { surname: "Dauda", firstNames: "Nhis", scheme: "nhis", schemeNumber: "N-1", paymentArrangement: "nhis" }, { mode: "existing", accountId });
       if (!nhisKid.ok) throw new Error(nhisKid.error);
       const schemePost = await postSaleToAccountAs(cashier, { patientId: nhisKid.value.patientId, lines: [{ serviceId: null, qty: 1, amount: "100" }] }, tx);
       check(schemePost.status === 400, "a scheme patient's sale can't be posted to an account (it needs a receipt for the claim)", schemePost.body);

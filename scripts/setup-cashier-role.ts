@@ -9,7 +9,7 @@
  * columns out of queries. This role owns nothing, so its grants are real:
  *
  *   patients        SELECT on (id, surname, first_names, hospital_number, age, dob, sex, phone,
- *                   the scheme columns, account_id, label, last_visit) ONLY
+ *                   the scheme columns, account_id, label, last_visit, payment_arrangement) ONLY
  *                   — any query touching another patients column fails in Postgres.
  *   user            SELECT on (id, name) — to show who issued a receipt.
  *   services, service_categories          SELECT (the price list).
@@ -48,7 +48,7 @@ const GRANTS = `
   GRANT USAGE ON SCHEMA public TO "${ROLE}";
 
   REVOKE ALL ON "patients" FROM "${ROLE}";
-  GRANT SELECT ("id", "surname", "first_names", "hospital_number", "age", "dob", "sex", "phone", "insurance_scheme", "scheme", "scheme_number", "scheme_valid_to", "company_name", "account_id", "label", "last_visit", "status") ON "patients" TO "${ROLE}";
+  GRANT SELECT ("id", "surname", "first_names", "hospital_number", "age", "dob", "sex", "phone", "insurance_scheme", "scheme", "scheme_number", "scheme_valid_to", "company_name", "account_id", "label", "last_visit", "status", "payment_arrangement") ON "patients" TO "${ROLE}";
 
   REVOKE ALL ON "user" FROM "${ROLE}";
   GRANT SELECT ("id", "name") ON "user" TO "${ROLE}";

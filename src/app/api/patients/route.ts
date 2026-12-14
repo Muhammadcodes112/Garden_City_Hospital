@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getRole, requireStaff } from "@/lib/authz";
 import { db } from "@/db";
-import { patients, formRecords } from "@/db/schema";
-import { eq, ilike, isNull, or, desc, sql } from "drizzle-orm";
+import { accounts, patients, formRecords } from "@/db/schema";
+import { eq, getTableColumns, ilike, isNull, or, desc, sql } from "drizzle-orm";
 import { NIGERIAN_PHONE_MESSAGE, isValidNigerianPhone } from "@/lib/validators/phone";
 import { schemeFieldsSchema } from "@/lib/patient-scheme";
-import { registerPatient } from "@/lib/accounts";
+import { billingApprovalError, registerPatient } from "@/lib/accounts";
+import { PAYMENT_ARRANGEMENTS, arrangementForScheme, schemeForArrangement, type PaymentArrangement } from "@/lib/payment-arrangement";
 import { ACCOUNT_TYPES } from "@/lib/account-labels";
 import { z } from "zod";
 
@@ -67,9 +68,11 @@ export async function GET(req: NextRequest) {
       conditions.push(isNull(patients.schemeSetAt));
     }
 
+    // Step 31: each row carries its account's payment arrangement (a patient's own one overrides it).
     const patientList = await db
-      .select()
+      .select({ ...getTableColumns(patients), accountArrangement: accounts.paymentArrangement })
       .from(patients)
+      .innerJoin(accounts, eq(patients.accountId, accounts.id))
       .where(conditions.length > 0 ? sql.join(conditions, sql` AND `) : undefined)
       .orderBy(desc(patients.updatedAt))
       .limit(limit)
@@ -145,8 +148,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: `Next of Kin Phone: ${NIGERIAN_PHONE_MESSAGE}` }, { status: 400 });
     }
 
+    // Step 31: the desk picks one payment arrangement; the scheme follows from it. Older clients send a scheme.
+    const arrangement: PaymentArrangement = PAYMENT_ARRANGEMENTS.includes(body.arrangement)
+      ? body.arrangement
+      : arrangementForScheme(body.scheme);
+    const allowBillingBalance = body.allowBillingBalance !== false;
     const scheme = schemeFieldsSchema.safeParse({
-      scheme: body.scheme ?? "self_paying",
+      scheme: schemeForArrangement(arrangement),
       schemeNumber: body.schemeNumber,
       schemeValidTo: body.schemeValidTo,
       companyName: body.companyName,
@@ -195,7 +203,7 @@ export async function POST(req: NextRequest) {
       doctor: doctor || "",
       ...scheme.data,
       // Registered without a scheme in the request (older clients): leave it in the "not set" backlog.
-      schemeSetAt: body.scheme ? new Date() : null,
+      schemeSetAt: body.scheme || body.arrangement ? new Date() : null,
       lastVisit: new Date().toISOString().split("T")[0],
       caseFileData: caseFileData || {
         hospitalHistory: [],
@@ -209,14 +217,22 @@ export async function POST(req: NextRequest) {
 
     const actor = { id: session.user.id, name: session.user.name, role: getRole(session) };
     const c = choice.data;
+    // A member inherits the account's arrangement; choosing another one is their own override.
+    const [joining] = c.mode === "existing"
+      ? await db.select({ arrangement: accounts.paymentArrangement }).from(accounts).where(eq(accounts.id, c.accountId))
+      : [];
+    const override = joining && joining.arrangement !== arrangement ? arrangement : null;
+    const blocked = await billingApprovalError(db, actor, c.mode === "new" ? arrangement : override);
+    if (blocked) return NextResponse.json({ error: blocked }, { status: 403 });
+
     const result = await db.transaction(async (tx) => {
       const res = await registerPatient(
         tx,
         actor,
-        values,
+        { ...values, paymentArrangement: override },
         c.mode === "existing"
           ? c
-          : { mode: "new", account: { ...c, hospitalNo: mrn, scheme: scheme.data.scheme } },
+          : { mode: "new", account: { ...c, hospitalNo: mrn, arrangement, allowBillingBalance } },
       );
       if (!res.ok) return res;
       const [row] = await tx.select().from(patients).where(eq(patients.id, res.value.patientId));

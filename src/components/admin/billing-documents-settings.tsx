@@ -7,13 +7,23 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { setBillApprovalRequired, saveStatementColumns, type StatementColumnSetting } from "@/lib/actions/admissions";
 import { ENTRY_CATEGORY_LABELS } from "@/lib/account-labels";
+import { setBillingSetting } from "@/lib/actions/accounts";
+
+type Initial = {
+  approvalRequired: boolean;
+  columns: StatementColumnSetting[];
+  billingRequiresApproval: boolean;
+  itemisePaymentReceipt: boolean;
+};
 
 /**
  * Step 30 settings: whether discharge waits for management to approve the
  * bill, and which ledger categories get a column on the statement of account.
+ * Step 31: who may put a patient on Billing, and itemised payment receipts.
  */
-export function BillingDocumentsSettings({ initial }: { initial: { approvalRequired: boolean; columns: StatementColumnSetting[] } }) {
+export function BillingDocumentsSettings({ initial }: { initial: Initial }) {
   const [approval, setApproval] = useState(initial.approvalRequired);
+  const [flags, setFlags] = useState({ billingRequiresApproval: initial.billingRequiresApproval, itemisePaymentReceipt: initial.itemisePaymentReceipt });
   const [columns, setColumns] = useState(initial.columns);
   const [pending, start] = useTransition();
 
@@ -50,6 +60,45 @@ export function BillingDocumentsSettings({ initial }: { initial: { approvalRequi
             <span className="block text-xs text-muted-foreground">On by default. Off: a bill is approved as it is prepared and the MGT line prints blank for a hand signature.</span>
           </span>
         </label>
+      </div>
+      <div>
+        <h2 className="text-sm font-bold text-foreground">Billing</h2>
+        {(
+          [
+            {
+              key: "billingRequiresApproval",
+              title: "Billing requires approval",
+              hint: "Off by default: any attendant can put a patient on Billing. On: only a super admin can, at registration or by changing an account.",
+            },
+            {
+              key: "itemisePaymentReceipt",
+              title: "Itemise charges on payment receipt",
+              hint: "Off by default. On: a payment on account lists the charges it settled, which can run to several pages after a long admission.",
+            },
+          ] as const
+        ).map((f) => (
+          <label key={f.key} className="mt-2 flex items-start gap-3">
+            <input
+              type="checkbox"
+              className="mt-1 h-4 w-4"
+              checked={flags[f.key]}
+              disabled={pending}
+              onChange={(e) => {
+                const next = e.target.checked;
+                start(async () => {
+                  const res = await setBillingSetting(f.key, next);
+                  if (!res.success) return void toast.error(res.error);
+                  setFlags((v) => ({ ...v, [f.key]: next }));
+                  toast.success(`${f.title}: ${next ? "on" : "off"}`);
+                });
+              }}
+            />
+            <span>
+              <span className="block text-sm font-semibold text-foreground">{f.title}</span>
+              <span className="block text-xs text-muted-foreground">{f.hint}</span>
+            </span>
+          </label>
+        ))}
       </div>
       <div>
         <h2 className="text-sm font-bold text-foreground">Statement of account columns</h2>

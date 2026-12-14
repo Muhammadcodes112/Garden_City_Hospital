@@ -19,6 +19,7 @@ import {
   type AdmissionRow,
 } from "@/lib/admissions";
 import { ENTRY_CATEGORIES, type EntryCategory } from "@/lib/account-labels";
+import { getBillingSettings, type BillingSettings } from "@/lib/accounts";
 import type { PaymentMode } from "@/lib/validators/cashier";
 
 // Admissions and bills run on the restricted cashier_app connection: the
@@ -141,13 +142,14 @@ export async function settleBill(input: {
 
 export type StatementColumnSetting = { category: EntryCategory; label: string; sortOrder: number; enabled: boolean };
 
-export async function getBillingDocumentSettings(): Promise<{ approvalRequired: boolean; columns: StatementColumnSetting[] }> {
+export async function getBillingDocumentSettings(): Promise<{ approvalRequired: boolean; columns: StatementColumnSetting[] } & BillingSettings> {
   await requireSuperAdmin();
-  const [approvalRequired, columns] = await Promise.all([
+  const [approvalRequired, columns, billing] = await Promise.all([
     isBillApprovalRequired(db),
     db.select().from(statementColumns).orderBy(asc(statementColumns.sortOrder)),
+    getBillingSettings(db),
   ]);
-  return { approvalRequired, columns };
+  return { approvalRequired, columns, ...billing };
 }
 
 export async function setBillApprovalRequired(required: boolean): Promise<Result> {

@@ -4,6 +4,7 @@ import { and, asc, desc, eq, ilike, inArray, isNull, lt, or, sql } from "drizzle
 import { db as mainDb } from "@/db";
 import { getCashierDb } from "@/db/cashier";
 import {
+  accounts,
   cashierShifts,
   inventoryItems,
   patients,
@@ -22,16 +23,29 @@ import { STALE_SHIFT_HOURS, describeVariance, isWithinCashierVoidWindow } from "
 import {
   buildShiftReport,
   closeShiftAs,
+  effectiveArrangement,
   openShiftOf,
   postSaleToAccountAs,
   recordAccountPaymentAs,
   type ShiftReportSnapshot,
 } from "@/lib/cashier-service";
-import { getAccountSummary, type AccountSummary } from "@/lib/accounts";
+import {
+  getAccountPayments,
+  getAccountSummary,
+  getLedger,
+  searchAccounts,
+  unpaidCharges,
+  type AccountMember,
+  type AccountPayment,
+  type AccountSearchResult,
+  type AccountSummary,
+  type UnpaidCharge,
+} from "@/lib/accounts";
 import { getOrCreateDmConversation, insertMessageWithAttachment } from "@/lib/messages";
 import { emailProvider } from "@/lib/notifications/email";
 import { formatReceiptNo, type PaymentMode } from "@/lib/validators/cashier";
 import type { PatientScheme } from "@/lib/patient-scheme";
+import { schemeForArrangement, type PaymentArrangement } from "@/lib/payment-arrangement";
 
 // Everything here runs through getCashierDb() — the restricted cashier_app
 // Postgres role — so patients/user can only ever be read via the explicit
@@ -83,10 +97,15 @@ export type CashierPatient = {
   dob: string;
   sex: string;
   phone: string;
+  /** Step 31: how they pay (their own override, else their account's). */
+  arrangement: PaymentArrangement;
+  /** The scheme the arrangement implies: what the sale's cover follows. */
   scheme: PatientScheme;
   schemeNumber: string | null;
   schemeValidTo: string | null;
   companyName: string | null;
+  /** Currently admitted: a stay's charges go on the account whatever the arrangement. */
+  admitted: boolean;
 };
 
 export type CashierDrugItem = {
@@ -476,10 +495,11 @@ const CASHIER_PATIENT_COLUMNS = {
   dob: patients.dob,
   sex: patients.sex,
   phone: patients.phone,
-  scheme: patients.scheme,
+  arrangement: effectiveArrangement,
   schemeNumber: patients.schemeNumber,
   schemeValidTo: patients.schemeValidTo,
   companyName: patients.companyName,
+  status: patients.status,
 };
 
 function toCashierPatient(p: {
@@ -492,13 +512,17 @@ function toCashierPatient(p: {
   dob: string | null;
   sex: string | null;
   phone: string | null;
-  scheme: PatientScheme;
+  arrangement: PaymentArrangement;
   schemeNumber: string | null;
   schemeValidTo: string | null;
   companyName: string | null;
+  status: string | null;
 }): CashierPatient {
+  const { status, ...rest } = p;
   return {
-    ...p,
+    ...rest,
+    scheme: schemeForArrangement(p.arrangement),
+    admitted: (status ?? "").startsWith("Admitted"),
     age: p.age ?? "",
     dob: p.dob ?? "",
     sex: p.sex ?? "",
@@ -513,6 +537,7 @@ export async function searchPatientsForCashier(query: string): Promise<CashierPa
   const rows = await getCashierDb()
     .select(CASHIER_PATIENT_COLUMNS)
     .from(patients)
+    .innerJoin(accounts, eq(patients.accountId, accounts.id))
     .where(
       and(
         ...words.map((w) =>
@@ -663,4 +688,32 @@ export async function recordAccountPayment(input: unknown): Promise<{ success: t
   const { session, role } = await requireCashierArea();
   const res = await recordAccountPaymentAs({ id: session.user.id, name: session.user.name, role }, input);
   return res.status === 200 ? { success: true, ...res.body } : { success: false, error: res.body.error };
+}
+
+// ---------------------------------------------------------------------------
+// The billing desk (Step 31): find an account, see what it owes, take a payment
+// ---------------------------------------------------------------------------
+
+export async function searchBillingAccounts(query: string): Promise<AccountSearchResult[]> {
+  await requireCashierArea();
+  if (query.trim().length < 2) return [];
+  return searchAccounts(getCashierDb(), query);
+}
+
+export type BillingAccountView = {
+  account: AccountSummary;
+  members: AccountMember[];
+  /** What makes up the balance, oldest first. */
+  unpaid: UnpaidCharge[];
+  payments: AccountPayment[];
+};
+
+export async function getBillingAccount(accountId: string): Promise<BillingAccountView | null> {
+  await requireCashierArea();
+  if (!/^[0-9a-f-]{36}$/i.test(accountId)) return null;
+  const db = getCashierDb();
+  const summary = await getAccountSummary(db, accountId);
+  if (!summary) return null;
+  const [ledger, payments] = await Promise.all([getLedger(db, accountId), getAccountPayments(db, accountId)]);
+  return { ...summary, unpaid: unpaidCharges(ledger), payments };
 }

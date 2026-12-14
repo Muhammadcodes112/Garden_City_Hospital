@@ -8,6 +8,7 @@ import {
 } from "@/lib/actions/activity-actions";
 import { ActivityLogView } from "@/components/admin/activity-log-view";
 import { CashMetricsView } from "@/components/admin/cash-metrics-view";
+import { BillingMetricsView } from "@/components/admin/billing-metrics-view";
 import { UsersRolesView } from "@/components/admin/users-roles-view";
 import { cn } from "@/lib/utils";
 
@@ -64,7 +65,12 @@ export default async function SettingsPage(props: { searchParams: Promise<{ tab?
         ))}
       </div>
 
-      {tab === "users" ? <UsersRolesView /> : tab === "activity" ? <ActivityTab /> : <CashMetricsView />}
+      {tab === "users" ? <UsersRolesView /> : tab === "activity" ? <ActivityTab /> : (
+        <div className="space-y-8">
+          <CashMetricsView />
+          <BillingMetricsView />
+        </div>
+      )}
     </div>
   );
 }
