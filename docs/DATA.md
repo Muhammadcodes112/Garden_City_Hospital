@@ -76,7 +76,7 @@ and contractual decision.
 | Messages & attachments | Indefinite. A sender can soft-delete their own message (hides content, row persists) — there is no bulk/automatic message purge |
 | Share links | Indefinite as database rows, even after they expire or are revoked — only the *token's ability to fetch a document* ends, not the row |
 | Activity log | 90 days live in `activity_events`. Weekly cron archives rows older than 90 days to compressed monthly JSONL files in Vercel Blob (`activity-archives/activity-events-YYYY-MM.jsonl.gz`), verifies line counts match, and only then purges archived rows. |
-| Database backups | 30 days daily, plus the first backup of each month for 12 months — see `scripts/backup-retention.mjs` |
+| Database backups | Encrypted (age) in Cloudflare R2: 7 daily, 4 weekly (Sundays), 12 monthly (the 1st) — see `.github/workflows/backup.yml` and `docs/RESTORE.md`. The older unencrypted Vercel Blob backups (`backup-db.yml`, `scripts/backup-retention.mjs`) are kept until the new workflow has run green, then retired |
 | Admin sessions | Per Better Auth's session expiry config (framework default) |
 
 ## How a record is permanently deleted
