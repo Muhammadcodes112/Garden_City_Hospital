@@ -43,8 +43,9 @@ export function AppShell({
       {/* Desktop sidebar — fixed from lg up */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-border bg-brand-black px-4 py-6 lg:flex">
         <SidebarBrand />
-        <NavLinks className="mt-8 flex-1" />
-        <div className="mt-auto border-t border-white/10 pt-4">
+        {/* The links scroll on their own; the brand and Sign out stay pinned however many links there are. */}
+        <NavLinks className="mt-8 min-h-0 flex-1 overflow-y-auto" />
+        <div className="mt-auto shrink-0 border-t border-white/10 pt-4">
           <p className="truncate text-xs font-medium text-white/90">{userName}</p>
           <Button
             variant="ghost"
@@ -87,8 +88,8 @@ export function AppShell({
                   <div className="px-2 pt-2">
                     <SidebarBrand compact />
                   </div>
-                  <NavLinks onNavigate={() => setOpen(false)} className="mt-6 flex-1 px-2" />
-                  <div className="mt-auto border-t border-white/10 px-2 pb-2 pt-4">
+                  <NavLinks onNavigate={() => setOpen(false)} className="mt-6 min-h-0 flex-1 overflow-y-auto px-2" />
+                  <div className="mt-auto shrink-0 border-t border-white/10 px-2 pb-2 pt-4">
                     <p className="truncate text-xs text-white/70">{userName}</p>
                     <Button
                       variant="ghost"
