@@ -24,6 +24,8 @@ import postgres from "postgres";
 import * as schema from "../src/db/schema";
 import { step30Up } from "./step30-admissions";
 import { step31Up } from "./step31-billing";
+import { step33Up } from "./step33-stock";
+import { step34Up } from "./step34-finance";
 import { accountBalanceKobo, postEntries, registerPatient } from "../src/lib/accounts";
 import { issueReceiptAs, recordAccountPaymentAs } from "../src/lib/cashier-service";
 import { admitPatient, approveBill, dischargeAdmission, getMedicalBillDoc, getStatementDoc, prepareBill, settleBillAs } from "../src/lib/admissions";
@@ -64,6 +66,8 @@ async function main() {
       const pgTx = (tx as unknown as { session: { client: postgres.TransactionSql } }).session.client;
       await step30Up(pgTx);
       await step31Up(pgTx);
+      await step33Up(pgTx);
+      await step34Up(pgTx);
       await tx.execute(sql`CREATE SEQUENCE test30_receipt_no_seq START 9700001`);
       await tx.execute(sql`ALTER TABLE receipts ALTER COLUMN receipt_no SET DEFAULT nextval('test30_receipt_no_seq')`);
       await tx.execute(sql`CREATE SEQUENCE test30_bill_no_seq START 9700001`);

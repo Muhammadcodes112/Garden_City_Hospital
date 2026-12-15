@@ -575,17 +575,21 @@ export function CashierDesk({
               // The value: the server splits it into covered and paid.
               amount: l.amount,
               paid: onScheme ? l.patientPays.trim() || "0" : undefined,
+              // Step 33: a drug sold leaves pharmacy stock. (A drug from the offline fallback list has no real id.)
+              drugId: l.drugId && !l.drugId.startsWith("fallback-") ? l.drugId : undefined,
               description: l.serviceId === null && description ? `${l.name} (${description})` : description || (l.serviceId === null ? l.name : undefined),
             };
           }),
         }),
       });
-      const res = (await response.json().catch(() => ({}))) as { receiptId?: string; receiptNo?: string; onAccountKobo?: number; error?: string };
+      const res = (await response.json().catch(() => ({}))) as { receiptId?: string; receiptNo?: string; onAccountKobo?: number; stockWarnings?: string[]; error?: string };
       if (!response.ok || !res.receiptId || !res.receiptNo) {
         toast.error(res.error ?? "Could not issue the receipt");
         return;
       }
       const receiptId = res.receiptId;
+      // Negative stock never blocks a sale (the drug was handed over), but it is said loudly.
+      for (const w of res.stockWarnings ?? []) toast.warning(w, { duration: 12_000 });
       if (res.onAccountKobo) toast.success(`${formatKobo(res.onAccountKobo)} put on account ${deskAccount?.hospitalNo ?? ""}. No cash taken.`);
       setIssued({ id: receiptId, receiptNo: res.receiptNo, payer: payerName.trim(), totalKobo: portionToAccount ? 0 : total });
       setIssuedHtml(null);
@@ -643,6 +647,7 @@ export function CashierDesk({
         return;
       }
       toast.success(`${formatKobo(res.totalKobo)} posted to account ${res.hospitalNo}. No cash taken.`);
+      for (const w of res.stockWarnings) toast.warning(w, { duration: 12_000 });
       resetReceipt();
     } catch (err) {
       console.error("Post to account failed:", err);

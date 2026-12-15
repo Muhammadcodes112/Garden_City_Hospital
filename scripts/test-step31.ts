@@ -18,6 +18,8 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import * as schema from "../src/db/schema";
 import { step31Up } from "./step31-billing";
+import { step33Up } from "./step33-stock";
+import { step34Up } from "./step34-finance";
 import {
   accountBalanceKobo,
   billingApprovalError,
@@ -54,6 +56,8 @@ async function main() {
     await db.transaction(async (tx) => {
       const pgTx = (tx as unknown as { session: { client: postgres.TransactionSql } }).session.client;
       await step31Up(pgTx);
+      await step33Up(pgTx); // a receipt void also reverses its stock (Step 33)
+      await step34Up(pgTx);
       await tx.execute(sql`CREATE SEQUENCE test31_receipt_no_seq START 9800001`);
       await tx.execute(sql`ALTER TABLE receipts ALTER COLUMN receipt_no SET DEFAULT nextval('test31_receipt_no_seq')`);
       await tx.execute(sql`UPDATE billing_settings SET billing_requires_approval = false, itemise_payment_receipt = false`);

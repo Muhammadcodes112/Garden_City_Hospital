@@ -2,7 +2,7 @@ import "server-only";
 import { forbidden, unauthorized } from "next/navigation";
 import { getSession } from "@/lib/session";
 
-export type Role = "patient" | "cashier" | "admin" | "super_admin";
+export type Role = "patient" | "cashier" | "admin" | "super_admin" | "pharmacist";
 
 /** Clinical staff. A cashier is deliberately NOT in this list. */
 export const STAFF_ROLES = ["admin", "super_admin"] as const;
@@ -69,6 +69,18 @@ export async function requireBillingAccess(): Promise<{ session: Session; role: 
   const session = await requireUser();
   const role = roleOf(session);
   if (role !== "cashier" && role !== "admin" && role !== "super_admin") forbidden();
+  return { session, role };
+}
+
+/**
+ * The pharmacy (Step 33): a pharmacist, or a Super Admin. A pharmacist is
+ * not clinical staff here: requireStaff() still refuses them, so their only
+ * area is /pharmacy (stock, receiving, stock takes, dispensing prescriptions).
+ */
+export async function requirePharmacy(): Promise<{ session: Session; role: "pharmacist" | "super_admin" }> {
+  const session = await requireUser();
+  const role = roleOf(session);
+  if (role !== "pharmacist" && role !== "super_admin") forbidden();
   return { session, role };
 }
 

@@ -677,10 +677,12 @@ export async function getDeskAccount(accountId: string): Promise<AccountSummary 
 }
 
 /** "Post to account": the sale goes on the patient's account as charges. No receipt, no cash. */
-export async function postSaleToAccount(input: unknown): Promise<{ success: true; hospitalNo: string; totalKobo: number } | Fail> {
+export async function postSaleToAccount(input: unknown): Promise<{ success: true; hospitalNo: string; totalKobo: number; stockWarnings: string[] } | Fail> {
   const { session, role } = await requireCashierArea();
   const res = await postSaleToAccountAs({ id: session.user.id, name: session.user.name, role }, input);
-  return res.status === 200 ? { success: true, hospitalNo: res.body.hospitalNo, totalKobo: res.body.totalKobo } : { success: false, error: res.body.error };
+  return res.status === 200
+    ? { success: true, hospitalNo: res.body.hospitalNo, totalKobo: res.body.totalKobo, stockWarnings: res.body.stockWarnings }
+    : { success: false, error: res.body.error };
 }
 
 /** A deposit or payment onto an account: a receipt for the cash plus the account credit. */

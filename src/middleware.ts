@@ -23,6 +23,8 @@ const STAFF_PAGES = [
   "/cashier",
   "/accounts",
   "/admissions",
+  "/pharmacy",
+  "/finance",
 ];
 const PATIENT_PAGES = ["/patient"];
 const PROTECTED_PAGES = [...STAFF_PAGES, ...PATIENT_PAGES];
@@ -100,7 +102,7 @@ export async function middleware(request: NextRequest) {
     // instead of hitting the 403 boundary.
     const cache = await getCookieCache(request);
     const role = (cache?.user as { role?: string } | undefined)?.role;
-    const home = role === "patient" ? "/patient" : role === "cashier" ? "/cashier" : "/dashboard";
+    const home = role === "patient" ? "/patient" : role === "cashier" ? "/cashier" : role === "pharmacist" ? "/pharmacy" : "/dashboard";
 
     if (isAuthPage && role) {
       response = NextResponse.redirect(new URL(home, request.url));
@@ -108,6 +110,8 @@ export async function middleware(request: NextRequest) {
       response = NextResponse.redirect(new URL("/patient", request.url));
     } else if (isStaffPage && role === "cashier" && !pathname.startsWith("/cashier") && !pathname.startsWith("/accounts") && !pathname.startsWith("/admissions")) {
       response = NextResponse.redirect(new URL("/cashier", request.url));
+    } else if (isStaffPage && role === "pharmacist" && !pathname.startsWith("/pharmacy")) {
+      response = NextResponse.redirect(new URL("/pharmacy", request.url));
     } else {
       response = NextResponse.next();
     }

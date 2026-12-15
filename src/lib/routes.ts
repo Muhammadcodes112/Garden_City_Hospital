@@ -37,6 +37,8 @@ export const PAGE_TITLES: Record<string, string> = {
   "/settings": "Settings",
   "/accounts": "Account",
   "/admissions": "Admissions",
+  "/pharmacy": "Pharmacy",
+  "/finance": "Money",
 };
 
 export function pageTitleForPath(pathname: string): string {

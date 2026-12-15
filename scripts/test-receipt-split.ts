@@ -21,6 +21,8 @@ import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { step31Up } from "./step31-billing";
+import { step33Up } from "./step33-stock";
+import { step34Up } from "./step34-finance";
 import * as schema from "../src/db/schema";
 import { closeShiftAs, issueReceiptAs } from "../src/lib/cashier-service";
 import { registerPatient } from "../src/lib/accounts";
@@ -44,7 +46,10 @@ async function main() {
 
   try {
     await db.transaction(async (tx) => {
-      await step31Up((tx as unknown as { session: { client: postgres.TransactionSql } }).session.client);
+      const pgTx = (tx as unknown as { session: { client: postgres.TransactionSql } }).session.client;
+      await step31Up(pgTx);
+      await step33Up(pgTx);
+      await step34Up(pgTx);
       await tx.execute(sql`CREATE SEQUENCE test_split_receipt_no_seq START 9900001`);
       await tx.execute(sql`ALTER TABLE receipts ALTER COLUMN receipt_no SET DEFAULT nextval('test_split_receipt_no_seq')`);
 

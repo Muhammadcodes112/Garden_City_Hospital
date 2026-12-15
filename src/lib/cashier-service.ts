@@ -30,6 +30,7 @@ import {
 } from "@/lib/validators/cashier";
 import { categoryForServiceCategory, type EntryCategory } from "@/lib/account-labels";
 import { postEntries, voidEntriesForReceipt } from "@/lib/accounts";
+import { dispenseStock, voidStockForReceipt } from "@/lib/stock";
 import { SCHEME_LABELS, type PatientScheme } from "@/lib/patient-scheme";
 import { ARRANGEMENT_LABELS, chargesGoOnAccount, hasPatientPortion, schemeForArrangement, type PaymentArrangement } from "@/lib/payment-arrangement";
 
@@ -82,6 +83,11 @@ async function patientBilling(db: Db | Tx, patientId: string) {
   return p ? { ...p, scheme: schemeForArrangement(p.arrangement) } : null;
 }
 
+/** The pharmacy drugs on a sale, in dispense units (Step 33): handing them over takes them out of stock. */
+function drugLines(lines: ReceiptLineInput[]) {
+  return lines.filter((l) => l.drugId).map((l) => ({ drugId: l.drugId!, quantity: l.qty }));
+}
+
 // ---------------------------------------------------------------------------
 // Issue
 // ---------------------------------------------------------------------------
@@ -94,6 +100,8 @@ type PricedLine = {
   lineTotalKobo: number;
   coveredKobo: number;
   paidKobo: number;
+  /** Step 34: the pharmacy drug sold, so drug revenue can meet drug cost. */
+  drugId: string | null;
 };
 
 /**
@@ -178,6 +186,7 @@ async function priceLines(
       lineTotalKobo,
       coveredKobo: lineTotalKobo - paidKobo,
       paidKobo,
+      drugId: svc ? null : l.drugId ?? null,
       category: svc ? categoryForServiceCategory(svc.category) : l.drugId ? "drugs" : "other",
     });
   }
@@ -191,7 +200,7 @@ export async function issueReceiptAs(
   actor: Actor,
   input: unknown,
   client: Db | Tx = getCashierDb(),
-): Promise<ServiceResult<{ receiptId: string; receiptNo: string; onAccountKobo: number }>> {
+): Promise<ServiceResult<{ receiptId: string; receiptNo: string; onAccountKobo: number; stockWarnings: string[] }>> {
   if (actor.role !== "cashier") return fail(403, "Only cashier accounts issue receipts");
   const parsed = issueReceiptSchema.safeParse(input);
   if (!parsed.success) return fail(400, parsed.error.issues[0]?.message ?? "Invalid receipt");
@@ -236,6 +245,7 @@ export async function issueReceiptAs(
     lineTotalKobo: l.lineTotalKobo,
     coveredKobo: l.coveredKobo,
     paidKobo: l.paidKobo,
+    drugId: l.drugId,
   }));
 
   // Step 31: an NHIS/KACHMA patient's portion stays on their account instead of being paid now.
@@ -261,6 +271,7 @@ export async function issueReceiptAs(
           lineTotalKobo: l.coveredKobo,
           coveredKobo: l.coveredKobo,
           paidKobo: 0,
+          drugId: l.drugId,
         };
       });
     if (lines.length === 0) return fail(400, "Nothing on this sale is covered by the scheme: post it to the account instead");
@@ -318,6 +329,7 @@ export async function issueReceiptAs(
           patientId: v.patientId,
           kind: "charge" as const,
           category: l.category,
+          drugId: l.drugId,
           description: `${l.qty > 1 ? `${l.description} ×${l.qty}` : l.description}: patient portion (${ARRANGEMENT_LABELS[billing!.arrangement]}, receipt ${formatReceiptNo(r!.receiptNo)})`,
           amountKobo: l.paidKobo,
         })),
@@ -345,10 +357,15 @@ export async function issueReceiptAs(
         },
       });
     }
-    return r!;
+    // The drugs leave the pharmacy with this receipt (FEFO); a void puts them back.
+    const stock = await dispenseStock(tx, actor, { lines: drugLines(v.lines), receiptId: r!.id, patientId: v.patientId });
+    return { ...r!, stockWarnings: stock.warnings };
   });
 
-  return { status: 200, body: { receiptId: created.id, receiptNo: formatReceiptNo(created.receiptNo), onAccountKobo } };
+  return {
+    status: 200,
+    body: { receiptId: created.id, receiptNo: formatReceiptNo(created.receiptNo), onAccountKobo, stockWarnings: created.stockWarnings },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -367,7 +384,7 @@ export async function postSaleToAccountAs(
   actor: Actor,
   input: unknown,
   client: Db | Tx = getCashierDb(),
-): Promise<ServiceResult<{ accountId: string; hospitalNo: string; totalKobo: number }>> {
+): Promise<ServiceResult<{ accountId: string; hospitalNo: string; totalKobo: number; stockWarnings: string[] }>> {
   if (actor.role !== "cashier") return fail(403, "Only cashier accounts post sales to accounts");
   const parsed = postToAccountSchema.safeParse(input);
   if (!parsed.success) return fail(400, parsed.error.issues[0]?.message ?? "Invalid sale");
@@ -392,21 +409,31 @@ export async function postSaleToAccountAs(
   const charges = priced.lines.filter((l) => l.lineTotalKobo > 0);
   if (charges.length === 0) return fail(400, "Nothing on this sale has a value to post");
 
-  const res = await postEntries(
-    client,
-    actor,
-    p.accountId,
-    charges.map((l) => ({
-      patientId: v.patientId,
-      kind: "charge",
-      category: l.category,
-      description: l.qty > 1 ? `${l.description} ×${l.qty}` : l.description,
-      amountKobo: l.lineTotalKobo,
-    })),
-    "desk",
-  );
+  const res = await client.transaction(async (tx) => {
+    const posted = await postEntries(
+      tx,
+      actor,
+      p.accountId,
+      charges.map((l) => ({
+        patientId: v.patientId,
+        kind: "charge",
+        category: l.category,
+        drugId: l.drugId,
+        description: l.qty > 1 ? `${l.description} ×${l.qty}` : l.description,
+        amountKobo: l.lineTotalKobo,
+      })),
+      "desk",
+    );
+    if (!posted.ok) return posted;
+    // No receipt, but the drugs are handed over: they leave stock against the patient.
+    const stock = await dispenseStock(tx, actor, { lines: drugLines(v.lines), patientId: v.patientId });
+    return { ok: true as const, stockWarnings: stock.warnings };
+  });
   if (!res.ok) return fail(res.status, res.error);
-  return { status: 200, body: { accountId: p.accountId, hospitalNo: p.hospitalNo, totalKobo: charges.reduce((sum, l) => sum + l.lineTotalKobo, 0) } };
+  return {
+    status: 200,
+    body: { accountId: p.accountId, hospitalNo: p.hospitalNo, totalKobo: charges.reduce((sum, l) => sum + l.lineTotalKobo, 0), stockWarnings: res.stockWarnings },
+  };
 }
 
 class AccountPaymentFailed extends Error {
@@ -547,6 +574,8 @@ export async function voidReceiptAs(
     });
     // A deposit/payment receipt takes its account credit with it.
     await voidEntriesForReceipt(tx, actor, receiptId, formatReceiptNo(r.receiptNo), trimmed);
+    // Drugs sold on it go back to the batches they came from.
+    await voidStockForReceipt(tx, actor, receiptId, formatReceiptNo(r.receiptNo), trimmed);
   });
   return { status: 200, body: { voided: true } };
 }

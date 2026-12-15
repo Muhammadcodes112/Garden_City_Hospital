@@ -276,7 +276,7 @@ export function InventoryView() {
                       </td>
                       <td className="p-3">
                         <span className="font-semibold text-foreground text-xs tabular-nums">
-                          {item.stockQuantity ?? 100} units
+                          {item.isStocked ? "Counted in Pharmacy" : "Not stocked"}
                         </span>
                       </td>
                       <td className="p-3 text-right">
@@ -330,7 +330,7 @@ export function InventoryView() {
                       {item.unitPrice > 0 ? `₦${item.unitPrice.toLocaleString("en-NG")}` : <span className="text-amber-700 dark:text-amber-400">Set price</span>}
                     </span>
                     <span className="font-semibold text-foreground text-xs tabular-nums shrink-0">
-                      {item.stockQuantity ?? 100} units
+                      {item.isStocked ? "Counted in Pharmacy" : "Not stocked"}
                     </span>
                   </div>
 

@@ -21,6 +21,8 @@ import * as schema from "../src/db/schema";
 import { step29Counts, step29Up } from "./step29-accounts";
 import { step30Up } from "./step30-admissions";
 import { step31Up } from "./step31-billing";
+import { step33Up } from "./step33-stock";
+import { step34Up } from "./step34-finance";
 import {
   accountBalanceKobo,
   accountBalancesKobo,
@@ -72,6 +74,8 @@ async function main() {
       await step29Up(pgTx);
       await step30Up(pgTx); // postEntries tags entries with an open admission (Step 30)
       await step31Up(pgTx); // payment arrangements (Step 31)
+      await step33Up(pgTx); // a receipt void also reverses its stock (Step 33)
+      await step34Up(pgTx);
       const countsAfter = await step29Counts(pgTx);
       console.log("Migration counts before/after:", countsBefore, countsAfter);
       check(countsAfter.patientsWithoutAccount === 0, "every migrated patient has an account", countsAfter);

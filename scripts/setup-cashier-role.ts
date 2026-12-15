@@ -23,6 +23,8 @@
  *   admissions      SELECT, INSERT; UPDATE (status, discharged_at, discharge_bill_id) (Step 30).
  *   discharge_bills SELECT, INSERT; UPDATE (status, approved_by, approved_at) only (DB trigger freezes the rest).
  *   patients        also UPDATE (status, updated_at): admitting/discharging mirrors the stay on the record.
+ *   stock_batches   SELECT on every column EXCEPT unit_cost_kobo (Step 33: cost is never the cashier's to see).
+ *   stock_movements SELECT, INSERT; UPDATE (voided_at, voided_by, void_reason) only (a sale dispenses; a void reverses).
  *   activity_events INSERT (logging), no read.
  *
  * No access at all to form_records, vitals, medication charts, messages,
@@ -77,6 +79,12 @@ const GRANTS = `
   GRANT USAGE ON SEQUENCE "discharge_bill_no_seq" TO "${ROLE}";
   GRANT SELECT ON "billing_settings", "statement_columns" TO "${ROLE}";
   GRANT UPDATE ("status", "updated_at") ON "patients" TO "${ROLE}";
+
+  -- Step 33: a sale dispenses stock (FEFO by expiry) but never reads what the hospital paid.
+  REVOKE ALL ON "stock_batches" FROM "${ROLE}";
+  GRANT SELECT ("id", "drug_id", "batch_no", "expiry_date", "quantity_received", "received_at") ON "stock_batches" TO "${ROLE}";
+  GRANT SELECT, INSERT ON "stock_movements" TO "${ROLE}";
+  GRANT UPDATE ("voided_at", "voided_by", "void_reason") ON "stock_movements" TO "${ROLE}";
 
   GRANT INSERT ON "activity_events" TO "${ROLE}";
 `;

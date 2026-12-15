@@ -3,6 +3,8 @@ import postgres from "postgres";
 import { step29Up } from "./step29-accounts";
 import { step30Up } from "./step30-admissions";
 import { step31Up } from "./step31-billing";
+import { step33Up } from "./step33-stock";
+import { step34Up } from "./step34-finance";
 
 async function migrate() {
   if (!process.env.DATABASE_URL) {
@@ -1189,6 +1191,16 @@ async function migrate() {
       const counts = await step31Up(tx);
       console.log(`Step 31: accounts by arrangement ${JSON.stringify(counts)}.`);
     });
+
+    // Step 33: pharmacy stock: units, batches, the movement ledger, stock takes, the pharmacist role.
+    await sql.begin(async (tx) => {
+      const counts = await step33Up(tx);
+      console.log(`Step 33: ${JSON.stringify(counts)}.`);
+    });
+
+    // Step 34: expenses, and drug references on receipt lines and ledger charges.
+    await sql.begin((tx) => step34Up(tx));
+    console.log("Step 34: expenses ready.");
 
     await sql.unsafe(`
       DO $$ BEGIN

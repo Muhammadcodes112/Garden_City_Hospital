@@ -101,6 +101,8 @@ export type EntryInput = {
   amountKobo: number;
   receiptId?: string | null;
   formRecordId?: string | null;
+  /** Step 34: the pharmacy drug charged for. */
+  drugId?: string | null;
   /** Normally left out: an entry for a member with an open stay is tagged with it automatically. */
   admissionId?: string | null;
 };
@@ -202,6 +204,7 @@ export async function postEntries(
           amountKobo: e.amountKobo,
           receiptId: e.receiptId ?? null,
           formRecordId: e.formRecordId ?? null,
+          drugId: e.drugId ?? null,
           admissionId: stayFor(e),
           balanceBeforeKobo: before[i],
           postedBy: actor.id,
@@ -739,7 +742,7 @@ export async function autopostCompletedForm(
       const drug = item.inventoryItemId ? byId.get(item.inventoryItemId) : undefined;
       const qty = Math.max(1, parseInt(item.quantity ?? "", 10) || 1);
       if (drug && drug.unitPrice > 0) {
-        lines.push({ kind: "charge", category: "drugs", description: qty > 1 ? `${drug.name} ×${qty}` : drug.name, amountKobo: drug.unitPrice * 100 * qty });
+        lines.push({ kind: "charge", category: "drugs", drugId: drug.id, description: qty > 1 ? `${drug.name} ×${qty}` : drug.name, amountKobo: drug.unitPrice * 100 * qty });
       } else if (item.drugName?.trim()) {
         unpriced.push(item.drugName.trim());
       }

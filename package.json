@@ -16,6 +16,8 @@
     "test:accounts": "npx tsx --conditions=react-server scripts/test-accounts.ts",
     "test:step30": "npx tsx --conditions=react-server scripts/test-step30.ts",
     "test:step31": "npx tsx --conditions=react-server scripts/test-step31.ts",
+    "test:step33": "npx tsx --conditions=react-server scripts/test-step33.ts",
+    "test:step34": "npx tsx --conditions=react-server scripts/test-step34.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "npx tsx scripts/migrate-db.ts",
     "create-admin": "tsx scripts/create-admin.ts",

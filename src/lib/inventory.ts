@@ -13,6 +13,8 @@ export type InventoryItem = {
   defaultFrequency?: string | null;
   defaultDuration?: string | null;
   stockQuantity?: number | null;
+  /** Step 33: under the pharmacy's stock control (the count itself is on the Pharmacy page). */
+  isStocked?: boolean;
   isAvailable: boolean;
   createdAt: Date;
   updatedAt: Date;

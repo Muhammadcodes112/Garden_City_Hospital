@@ -19,7 +19,7 @@ import { sql } from "drizzle-orm";
 // Better Auth tables (email/password only + admin plugin & 2FA plugin).
 // ---------------------------------------------------------------------------
 
-export const userRole = pgEnum("user_role", ["patient", "cashier", "admin", "super_admin"]);
+export const userRole = pgEnum("user_role", ["patient", "cashier", "admin", "super_admin", "pharmacist"]);
 
 export const user = pgTable(
   "user",
@@ -369,6 +369,8 @@ export const activityLogs = pgTable("activity_logs", {
 
 // Step 28: the formulary's dosage forms, in picker order.
 export const drugForm = pgEnum("drug_form", ["tablet", "capsule", "syrup", "suspension", "injection", "iv_antibiotic", "iv_fluid"]);
+// Step 33: the unit a drug is counted and dispensed in. Packs are converted to it when received.
+export const dispenseUnit = pgEnum("dispense_unit", ["tablet", "capsule", "bottle", "vial", "ampoule", "sachet", "tube", "bag", "suppository"]);
 
 export const inventoryItems = pgTable(
   "inventory_items",
@@ -391,6 +393,12 @@ export const inventoryItems = pgTable(
     inFormulary: boolean("in_formulary").notNull().default(false),
     // Prescriptions completed with this drug on them.
     dispenseCount: integer("dispense_count").notNull().default(0),
+    // Step 33: stock control. Quantities are in dispense units; stock on hand is never stored
+    // (it is SUM(stock_movements.quantity)). Off until the pharmacy takes the drug into stock.
+    dispenseUnit: dispenseUnit("dispense_unit"),
+    packSize: integer("pack_size").notNull().default(1),
+    reorderLevel: integer("reorder_level").notNull().default(0),
+    isStocked: boolean("is_stocked").notNull().default(false),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
@@ -881,6 +889,8 @@ export const receiptLines = pgTable(
     lineTotalKobo: bigint("line_total_kobo", { mode: "number" }).notNull(),
     coveredKobo: bigint("covered_kobo", { mode: "number" }).notNull().default(0),
     paidKobo: bigint("paid_kobo", { mode: "number" }).notNull(),
+    // Step 34: the pharmacy drug sold on this line (FK in scripts/step34-finance.ts). Null on older lines.
+    drugId: uuid("drug_id"),
   },
   (table) => [index("receipt_lines_receipt_idx").on(table.receiptId)],
 );
@@ -944,6 +954,8 @@ export const accountEntries = pgTable(
     // The stay it belongs to (Step 30): set automatically while the member has an open admission.
     // FK to admissions is created in scripts/step30-admissions.ts (declared later in this file).
     admissionId: uuid("admission_id"),
+    // Step 34: the drug a charge was for (desk sales, completed prescriptions). FK in scripts/step34-finance.ts.
+    drugId: uuid("drug_id"),
     // Step 31, deposits/payments: what the account owed just before, printed as the receipt's Previous Balance.
     balanceBeforeKobo: bigint("balance_before_kobo", { mode: "number" }),
     // The completed lab request / prescription that posted it, so completing it again never charges twice.
@@ -1063,3 +1075,136 @@ export const statementColumns = pgTable("statement_columns", {
   sortOrder: integer("sort_order").notNull().default(0),
   enabled: boolean("enabled").notNull().default(true),
 });
+
+// ---------------------------------------------------------------------------
+// Step 33: pharmacy stock. A batch is a delivery; stock_movements is the
+// append-only ledger and the ONLY source of quantity: stock on hand =
+// SUM(quantity) over non-voided movements, per batch and per drug. DB checks
+// the sign per kind; a trigger allows only a void. unit_cost_kobo is what the
+// hospital PAID (the price list is what it charges) and is not granted to
+// the cashier role. DDL: scripts/step33-stock.ts.
+// ---------------------------------------------------------------------------
+
+export const stockMovementKind = pgEnum("stock_movement_kind", ["receipt", "dispense", "return", "adjustment", "expiry_writeoff", "damage"]);
+
+export const stockBatches = pgTable(
+  "stock_batches",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    drugId: uuid("drug_id")
+      .notNull()
+      .references(() => inventoryItems.id),
+    batchNo: text("batch_no").notNull(),
+    expiryDate: date("expiry_date").notNull(),
+    quantityReceived: integer("quantity_received").notNull(),
+    unitCostKobo: bigint("unit_cost_kobo", { mode: "number" }).notNull(),
+    supplier: text("supplier"),
+    invoiceNo: text("invoice_no"),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    receivedBy: text("received_by")
+      .notNull()
+      .references(() => user.id),
+  },
+  (table) => [index("stock_batches_drug_expiry_idx").on(table.drugId, table.expiryDate)],
+);
+
+export const stockTakes = pgTable("stock_takes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  takenBy: text("taken_by")
+    .notNull()
+    .references(() => user.id),
+  takenAt: timestamp("taken_at", { withTimezone: true }).notNull().defaultNow(),
+  note: text("note"),
+});
+
+export const stockTakeLines = pgTable(
+  "stock_take_lines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    stockTakeId: uuid("stock_take_id")
+      .notNull()
+      .references(() => stockTakes.id),
+    drugId: uuid("drug_id")
+      .notNull()
+      .references(() => inventoryItems.id),
+    expected: integer("expected").notNull(),
+    counted: integer("counted").notNull(),
+    variance: integer("variance").notNull(),
+    reason: text("reason"),
+  },
+  (table) => [index("stock_take_lines_take_idx").on(table.stockTakeId)],
+);
+
+export const stockMovements = pgTable(
+  "stock_movements",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    drugId: uuid("drug_id")
+      .notNull()
+      .references(() => inventoryItems.id),
+    // Null: stock that left with no batch to come from (a negative balance), or a surplus found at a count.
+    batchId: uuid("batch_id").references(() => stockBatches.id),
+    kind: stockMovementKind("kind").notNull(),
+    // Dispense units. Positive adds, negative removes.
+    quantity: integer("quantity").notNull(),
+    reason: text("reason"),
+    prescriptionId: uuid("prescription_id").references(() => formRecords.id, { onDelete: "set null" }),
+    receiptId: uuid("receipt_id").references(() => receipts.id),
+    patientId: uuid("patient_id").references(() => patients.id, { onDelete: "set null" }),
+    stockTakeId: uuid("stock_take_id").references(() => stockTakes.id),
+    movedBy: text("moved_by")
+      .notNull()
+      .references(() => user.id),
+    movedAt: timestamp("moved_at", { withTimezone: true }).notNull().defaultNow(),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    voidedBy: text("voided_by").references(() => user.id),
+    voidReason: text("void_reason"),
+  },
+  (table) => [
+    index("stock_movements_drug_idx").on(table.drugId, table.movedAt),
+    index("stock_movements_batch_idx").on(table.batchId),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Step 34: expenses, the money going out. Append-only (DB trigger allows only
+// a void). A received stock batch posts its drug purchase automatically.
+// ---------------------------------------------------------------------------
+
+export const expenseCategory = pgEnum("expense_category", [
+  "drug_purchase",
+  "consumables",
+  "salaries",
+  "utilities",
+  "diesel",
+  "rent",
+  "maintenance",
+  "equipment",
+  "transport",
+  "other",
+]);
+
+export const expenses = pgTable(
+  "expenses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    expenseDate: date("expense_date").notNull(),
+    category: expenseCategory("category").notNull(),
+    description: text("description").notNull(),
+    amountKobo: bigint("amount_kobo", { mode: "number" }).notNull(),
+    payee: text("payee"),
+    paymentMethod: paymentMode("payment_method"),
+    reference: text("reference"),
+    stockBatchId: uuid("stock_batch_id")
+      .unique()
+      .references(() => stockBatches.id),
+    recordedBy: text("recorded_by")
+      .notNull()
+      .references(() => user.id),
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    voidedBy: text("voided_by").references(() => user.id),
+    voidReason: text("void_reason"),
+  },
+  (table) => [index("expenses_date_idx").on(table.expenseDate)],
+);
