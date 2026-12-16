@@ -13,17 +13,22 @@ import { authClient } from "@/lib/auth-client";
 import { pageTitleForPath } from "@/lib/routes";
 import { useRouter } from "next/navigation";
 import { HOSPITAL_NAME } from "@/lib/brand";
+import { cn } from "@/lib/utils";
 import { useMessagesPoll } from "@/hooks/use-messages-poll";
+import { ROLE_LABELS } from "./nav-items";
+import type { SidebarData } from "@/lib/sidebar";
 
 export function AppShell({
   userName,
   userEmail,
   initialSignatureUrl = null,
+  sidebar,
   children,
 }: {
   userName: string;
   userEmail: string;
   initialSignatureUrl?: string | null;
+  sidebar: SidebarData;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -40,26 +45,16 @@ export function AppShell({
 
   return (
     <div className="min-h-screen bg-background lg:flex">
-      {/* Desktop sidebar — fixed from lg up */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-border bg-brand-black px-4 py-6 lg:flex">
-        <SidebarBrand />
-        {/* The links scroll on their own; the brand and Sign out stay pinned however many links there are. */}
-        <NavLinks className="mt-8 min-h-0 flex-1 overflow-y-auto" />
-        <div className="mt-auto shrink-0 border-t border-white/10 pt-4">
-          <p className="truncate text-xs font-medium text-white/90">{userName}</p>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleSignOut}
-            className="mt-2 w-full justify-start gap-2 text-white/80 hover:bg-white/10 hover:text-white"
-          >
-            <LogOut className="h-4 w-4" />
-            Sign out
-          </Button>
+      {/* Desktop sidebar, from lg up: a sticky column. The brand and the user block never scroll; the links scroll only if they must. */}
+      <aside className="sticky top-0 z-30 hidden h-screen w-[234px] flex-none flex-col border-r border-border bg-brand-black lg:flex">
+        <div className="flex-none px-4 pb-3 pt-4">
+          <SidebarBrand />
         </div>
+        <NavLinks sidebar={sidebar} className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2" />
+        <UserBlock name={userName} role={ROLE_LABELS[sidebar.role]} onSignOut={handleSignOut} className="flex-none border-t border-white/10 px-3 py-2.5" />
       </aside>
 
-      <div className="flex min-h-screen flex-1 flex-col min-w-0 lg:pl-64">
+      <div className="flex min-h-screen flex-1 flex-col min-w-0">
         <header className="sticky top-0 z-20 border-b border-border bg-card">
           <div
             className="h-1 w-full bg-gradient-to-r from-brand-black via-brand-red to-brand-orange"
@@ -88,19 +83,8 @@ export function AppShell({
                   <div className="px-2 pt-2">
                     <SidebarBrand compact />
                   </div>
-                  <NavLinks onNavigate={() => setOpen(false)} className="mt-6 min-h-0 flex-1 overflow-y-auto px-2" />
-                  <div className="mt-auto shrink-0 border-t border-white/10 px-2 pb-2 pt-4">
-                    <p className="truncate text-xs text-white/70">{userName}</p>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={handleSignOut}
-                      className="mt-2 w-full justify-start gap-2 text-white/80 hover:bg-white/10 hover:text-white"
-                    >
-                      <LogOut className="h-4 w-4" />
-                      Sign out
-                    </Button>
-                  </div>
+                  <NavLinks sidebar={sidebar} onNavigate={() => setOpen(false)} className="mt-6 min-h-0 flex-1 overflow-y-auto px-2" />
+                  <UserBlock name={userName} role={ROLE_LABELS[sidebar.role]} onSignOut={handleSignOut} className="mt-auto flex-none border-t border-white/10 px-2 pb-2 pt-3" />
                 </SheetContent>
               </Sheet>
               <h1 className="truncate text-sm sm:text-base md:text-lg font-semibold text-foreground">{pageTitle}</h1>
@@ -115,6 +99,31 @@ export function AppShell({
         {/* overflow-x-clip, not -hidden: hidden turns <main> into a scroll container, which breaks every position: sticky inside it. */}
         <main className="flex-1 p-3 sm:p-4 lg:p-8 min-w-0 overflow-x-clip">{children}</main>
       </div>
+    </div>
+  );
+}
+
+/** Who is signed in, and a sign-out icon: deliberately not shaped like another nav destination. */
+function UserBlock({ name, role, onSignOut, className }: { name: string; role: string; onSignOut: () => void; className?: string }) {
+  const initials =
+    name
+      .split(/[\s@.]+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]!.toUpperCase())
+      .join("") || "?";
+  return (
+    <div className={cn("flex items-center gap-2.5", className)}>
+      <span className="flex h-8 w-8 flex-none items-center justify-center rounded-full bg-[#086639] text-xs font-semibold text-white" aria-hidden>
+        {initials}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[13px] font-medium leading-tight text-white/90">{name}</p>
+        <p className="truncate text-[11px] leading-tight text-[#6E7B74]">{role}</p>
+      </div>
+      <Button variant="ghost" size="icon" onClick={onSignOut} className="h-8 w-8 flex-none text-white/70 hover:bg-white/10 hover:text-white" aria-label="Sign out" title="Sign out">
+        <LogOut className="h-4 w-4" strokeWidth={1.7} />
+      </Button>
     </div>
   );
 }

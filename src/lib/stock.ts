@@ -51,6 +51,15 @@ export async function onHandByDrug(client: Client, drugIds?: string[]): Promise<
   return new Map(rows.map((r) => [r.drugId, Number(r.qty)]));
 }
 
+/** Stocked drugs at or below their reorder level (negative stock included): the sidebar's badge (Step 36). */
+export async function lowStockCount(client: Client): Promise<number> {
+  const [drugs, onHand] = await Promise.all([
+    client.select({ id: inventoryItems.id, reorderLevel: inventoryItems.reorderLevel }).from(inventoryItems).where(eq(inventoryItems.isStocked, true)),
+    onHandByDrug(client),
+  ]);
+  return drugs.filter((d) => (onHand.get(d.id) ?? 0) <= d.reorderLevel).length;
+}
+
 /** Batches still holding stock and not expired, soonest expiry first: the FEFO order. No cost column. */
 async function fefoBatches(tx: Tx, drugId: string) {
   const rows = await tx

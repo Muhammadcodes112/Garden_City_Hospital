@@ -56,7 +56,7 @@ export function FormularyManager({ drugs }: { drugs: FormularyDrug[] }) {
         </CardTitle>
         <p className="text-xs text-muted-foreground">
           Drugs the pharmacy stocks lead the prescription picker, grouped by form. {inCount} in the formulary
-          {unpriced ? `, ${unpriced} still without a price (they can't be sold until priced on Pharmacy & Prices)` : ""}.
+          {unpriced ? `, ${unpriced} still without a price (they can't be sold until priced on the Drug catalogue)` : ""}.
         </p>
       </CardHeader>
       <CardContent className="space-y-2">

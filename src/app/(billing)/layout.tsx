@@ -5,6 +5,7 @@ import { AppShell } from "@/components/layout/app-shell";
 import { UserMenu } from "@/components/layout/user-menu";
 import { MessagesPollProvider } from "@/hooks/use-messages-poll";
 import { getSavedSignatureUrl } from "@/lib/signature";
+import { getSidebarData } from "@/lib/sidebar";
 import { HOSPITAL_NAME } from "@/lib/brand";
 
 /**
@@ -34,10 +35,10 @@ export default async function BillingLayout({ children }: { children: React.Reac
     );
   }
 
-  const signatureUrl = await getSavedSignatureUrl(session.user.id);
+  const [signatureUrl, sidebar] = await Promise.all([getSavedSignatureUrl(session.user.id), getSidebarData(session.user)]);
   return (
     <MessagesPollProvider>
-      <AppShell userName={session.user.name ?? session.user.email} userEmail={session.user.email} initialSignatureUrl={signatureUrl}>
+      <AppShell userName={session.user.name ?? session.user.email} userEmail={session.user.email} initialSignatureUrl={signatureUrl} sidebar={sidebar}>
         {children}
       </AppShell>
     </MessagesPollProvider>

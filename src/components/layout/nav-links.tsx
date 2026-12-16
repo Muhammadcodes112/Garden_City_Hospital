@@ -3,60 +3,69 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { NAV_ITEMS } from "./nav-items";
-import { useSession } from "@/lib/auth-client";
+import { NAV_GROUPS } from "./nav-items";
 import { useMessagesPoll } from "@/hooks/use-messages-poll";
-import { Settings, Tags, Banknote, FileSpreadsheet, Pill, Landmark } from "lucide-react";
+import type { SidebarData } from "@/lib/sidebar";
 
-export function NavLinks({ onNavigate, className }: { onNavigate?: () => void; className?: string }) {
+/** Step 36: grouped, dense, and only the links the server said this role may open. */
+export function NavLinks({ sidebar, onNavigate, className }: { sidebar: SidebarData; onNavigate?: () => void; className?: string }) {
   const pathname = usePathname();
-  const { data: session } = useSession();
   const { unreadTotal } = useMessagesPoll();
-  const isSuperAdmin = (session?.user as { role?: string } | undefined)?.role === "super_admin";
-
-  const items = [
-    ...NAV_ITEMS,
-    ...(isSuperAdmin
-      ? [
-          { href: "/finance", label: "Money", icon: Landmark },
-          { href: "/settings", label: "Settings", icon: Settings },
-          { href: "/price-list", label: "Price list", icon: Tags },
-          { href: "/claims", label: "Billing", icon: FileSpreadsheet },
-          { href: "/cashier", label: "Cashier desk", icon: Banknote },
-          { href: "/pharmacy", label: "Pharmacy stock", icon: Pill },
-        ]
-      : []),
-  ];
+  const counts: Record<string, number> = { "/messages": unreadTotal };
+  for (const g of NAV_GROUPS) for (const i of g.items) if (i.badge) counts[i.href] = sidebar.badges[i.badge] ?? 0;
 
   return (
-    <nav className={cn("flex flex-col gap-1", className)}>
-      {items.map((item) => {
-        const active =
-          pathname === item.href ||
-          pathname.startsWith(`${item.href}/`) ||
-          (item.href === "/doctors-workstation" &&
-            ["/lab", "/prescription", "/medical-report"].some(
-              (formPath) => pathname === formPath || pathname.startsWith(`${formPath}/`),
-            ));
-        const Icon = item.icon;
+    <nav className={cn("sidebar-nav flex flex-col", className)}>
+      {NAV_GROUPS.map((group, gi) => {
+        const items = group.items.filter((i) => sidebar.hrefs.includes(i.href));
+        // A group with nothing this role may open renders nothing, not an empty label.
+        if (items.length === 0) return null;
         return (
-          <Link
-            key={item.href}
-            href={item.href}
-            onClick={onNavigate}
-            className={cn(
-              "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-              active ? "bg-brand-green text-white" : "text-white/80 hover:bg-white/10 hover:text-white",
-            )}
-          >
-            <Icon className="h-4 w-4" />
-            <span className="flex-1">{item.label}</span>
-            {item.href === "/messages" && unreadTotal > 0 && (
-              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-red px-1.5 text-[10px] font-bold text-white">
-                {unreadTotal > 99 ? "99+" : unreadTotal}
-              </span>
-            )}
-          </Link>
+          <div key={group.label ?? gi} className={cn(gi > 0 && "pt-3")}>
+            {group.label ? (
+              <p className="px-[10px] pb-1 text-[9.5px] font-semibold uppercase tracking-[.11em] text-[#6E7B74]">
+                {group.label}
+                {group.superAdminOnly ? <span className="text-[#086639]"> · Super admin</span> : null}
+              </p>
+            ) : null}
+            <ul className="flex flex-col gap-px">
+              {items.map((item) => {
+                const active =
+                  pathname === item.href ||
+                  pathname.startsWith(`${item.href}/`) ||
+                  (item.href === "/doctors-workstation" &&
+                    ["/lab", "/prescription", "/medical-report"].some((formPath) => pathname === formPath || pathname.startsWith(`${formPath}/`)));
+                const Icon = item.icon;
+                const count = counts[item.href] ?? 0;
+                return (
+                  <li key={item.href}>
+                    <Link
+                      href={item.href}
+                      onClick={onNavigate}
+                      aria-current={active ? "page" : undefined}
+                      className={cn(
+                        "group flex h-[34px] items-center gap-2.5 rounded-[7px] px-[10px] text-[13.2px] transition-colors",
+                        active ? "bg-[#086639] font-semibold text-white" : "text-white/80 hover:bg-white/[.065] hover:text-white",
+                      )}
+                    >
+                      <Icon className={cn("h-4 w-4 shrink-0", active ? "opacity-100" : "opacity-[.72] group-hover:opacity-100")} strokeWidth={1.7} />
+                      <span className="flex-1 truncate">{item.label}</span>
+                      {count > 0 ? (
+                        <span
+                          className={cn(
+                            "inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-[10px] font-bold tabular-nums",
+                            item.href === "/messages" ? "bg-brand-red text-white" : active ? "bg-white/20 text-white" : "bg-white/10 text-white/90",
+                          )}
+                        >
+                          {count > 99 ? "99+" : count}
+                        </span>
+                      ) : null}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         );
       })}
     </nav>

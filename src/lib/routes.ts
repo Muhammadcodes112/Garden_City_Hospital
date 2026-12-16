@@ -31,6 +31,7 @@ export const PAGE_TITLES: Record<string, string> = {
   "/prescription": "Prescription Form",
   "/medical-report": "Medical Report",
   "/admins": "Admin Management",
+  "/inventory": "Drug catalogue",
   "/price-list": "Price List",
   "/claims": "Billing",
   "/metrics": "Metrics",

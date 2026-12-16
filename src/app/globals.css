@@ -176,3 +176,29 @@ body {
     font-size: 90%;
   }
 }
+
+/*
+ * The sidebar's links (Step 36). Grouping and role filtering keep the list
+ * short enough not to scroll; on a short window it still can (never
+ * overflow: hidden), and the bar stays invisible until the pointer is over it.
+ */
+.sidebar-nav {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.sidebar-nav:hover {
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+.sidebar-nav::-webkit-scrollbar {
+  width: 6px;
+}
+.sidebar-nav::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sidebar-nav::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 3px;
+}
+.sidebar-nav:hover::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+}
