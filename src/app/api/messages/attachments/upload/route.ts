@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { put } from "@vercel/blob";
-import { requireStaff } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { detectFileSignature, MAX_ATTACHMENT_BYTES } from "@/lib/file-signature";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +12,7 @@ function sanitizeFileName(name: string): string {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await requireStaff();
+  const session = await requireCan("messages");
 
   if (!process.env.BLOB_READ_WRITE_TOKEN) {
     return NextResponse.json({ error: "File uploads aren't configured on this server yet." }, { status: 503 });

@@ -9,10 +9,12 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { PasswordInput } from "@/components/ui/password-input";
 import { AuthLayout } from "@/components/layout/auth-layout";
+import { publicRoute } from "@/lib/route-declaration";
 
 type FieldErrors = Partial<Record<"name" | "phone" | "email" | "password" | "confirmPassword" | "adminCode", string>>;
 
 export default function SignUpPage() {
+  publicRoute("the sign-up form");
   const router = useRouter();
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");

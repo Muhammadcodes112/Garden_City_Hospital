@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireStaff } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { staffUpdateAppointmentStatus } from "@/lib/appointments/booking";
 
 export const dynamic = "force-dynamic";
@@ -8,8 +8,8 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  await requireCan("appointments.manage");
   try {
-    await requireStaff();
     const { id } = await params;
     const body = await req.json();
     const { status, cancelledReason } = body;

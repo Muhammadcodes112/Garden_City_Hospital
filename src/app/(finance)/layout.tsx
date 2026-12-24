@@ -1,4 +1,4 @@
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { AppShell } from "@/components/layout/app-shell";
 import { MessagesPollProvider } from "@/hooks/use-messages-poll";
 import { getSavedSignatureUrl } from "@/lib/signature";
@@ -11,7 +11,7 @@ import { getSidebarData } from "@/lib/sidebar";
  * sent, so anyone else gets a real 403.
  */
 export default async function FinanceLayout({ children }: { children: React.ReactNode }) {
-  const session = await requireSuperAdmin();
+  const session = await requireCan("finance");
   const [signatureUrl, sidebar] = await Promise.all([getSavedSignatureUrl(session.user.id), getSidebarData(session.user)]);
   return (
     <MessagesPollProvider>

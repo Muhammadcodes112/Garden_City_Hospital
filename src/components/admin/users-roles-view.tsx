@@ -23,7 +23,7 @@ import { formatDate } from "@/lib/date";
 import { toast } from "sonner";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 
-type Role = "patient" | "cashier" | "pharmacist" | "admin" | "super_admin";
+import { ROLE_LABELS, ROLES, type Role } from "@/lib/permissions";
 
 type AdminUser = {
   id: string;
@@ -39,28 +39,26 @@ type AdminUser = {
   lastSignInAt: string | null;
 };
 
-const ROLE_LABEL: Record<Role, string> = {
-  patient: "Patient",
-  cashier: "Cashier",
-  pharmacist: "Pharmacist",
-  admin: "Admin",
-  super_admin: "Super Admin",
-};
+const ROLE_LABEL = ROLE_LABELS;
 
 const ROLE_BADGE: Record<Role, string> = {
   patient: "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20",
   cashier: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20",
   pharmacist: "bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/20",
-  admin: "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-transparent",
+  doctor: "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-transparent",
+  nurse: "bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/20",
+  reception: "bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/20",
   super_admin: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
 };
 
 const TIER_CARDS: { role: Role; description: string }[] = [
   { role: "patient", description: "Signs up freely, no code needed. No access to staff tools, patient records, or forms — only their own account." },
-  { role: "cashier", description: "Cash desk only. Issues, prints and voids receipts in their own shift and sees their own shift report. Sees a patient's name, hospital number, age, sex, phone and payment history — nothing clinical. One shared account for the desk: each cashier types their name when starting a shift." },
-  { role: "pharmacist", description: "Pharmacy only. Receives stock, dispenses prescriptions, runs stock takes, and sees the stock, batches and their cost. No patient records or forms beyond the prescriptions waiting to be dispensed." },
-  { role: "admin", description: "Hospital staff. Full access to patient records, forms, messages, and the records search — but no access to user management, metrics, or deletion." },
-  { role: "super_admin", description: "Everything an Admin can do, plus user management, role changes, access codes, and permanent deletion." },
+  { role: "reception", description: "Front desk. Registers patients and opens their accounts, manages appointments, sees an account's balance (read-only) and changes how it pays. Nothing clinical." },
+  { role: "nurse", description: "The wards. Reads the whole clinical record, records vitals and gives medication, admits and discharges. Views prescriptions, lab requests and reports; doesn't write them." },
+  { role: "doctor", description: "Clinical. Writes lab requests, prescriptions and reports, uses the workstation, admits and discharges. On an account sees only the cover type and whether it's overdue: no amounts." },
+  { role: "cashier", description: "Cash desk. Takes folder fees and payments, issues and voids receipts in their own shift, keeps the account ledgers. Sees identity and money, nothing clinical. One shared account for the desk: each cashier types their name when starting a shift." },
+  { role: "pharmacist", description: "Pharmacy. Receives stock, dispenses prescriptions, runs stock takes, and sees stock costs. Of the record, sees only the drugs, doses and the patient's allergies." },
+  { role: "super_admin", description: "Everything, plus staff accounts, role changes, access codes, money, settings and permanent deletion." },
 ];
 
 export function UsersRolesView() {
@@ -124,7 +122,7 @@ export function UsersRolesView() {
   }
 
   const [roleTarget, setRoleTarget] = useState<AdminUser | null>(null);
-  const [newRole, setNewRole] = useState<Role>("admin");
+  const [newRole, setNewRole] = useState<Role>("doctor");
   const [reason, setReason] = useState("");
   const [updatingRole, setUpdatingRole] = useState(false);
 
@@ -193,7 +191,7 @@ export function UsersRolesView() {
   }
 
   const counts = useMemo(() => {
-    const c: Record<Role, number> = { patient: 0, cashier: 0, pharmacist: 0, admin: 0, super_admin: 0 };
+    const c = Object.fromEntries(ROLES.map((r) => [r, 0])) as Record<Role, number>;
     for (const u of users) {
       if (u.status === "deleted") continue;
       c[u.role] = (c[u.role] || 0) + 1;
@@ -249,7 +247,7 @@ export function UsersRolesView() {
           </div>
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
             <div className="flex items-center gap-1 bg-muted/60 p-1 rounded-lg text-xs font-semibold overflow-x-auto">
-              {(["all", "patient", "cashier", "pharmacist", "admin", "super_admin"] as const).map((r) => (
+              {(["all", "patient", ...ROLES.filter((r) => r !== "patient")] as const).map((r) => (
                 <button
                   key={r}
                   type="button"
@@ -453,7 +451,7 @@ export function UsersRolesView() {
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">New role</Label>
                 <div className="flex items-center gap-1 bg-muted/60 p-1 rounded-lg text-xs font-semibold">
-                  {(["patient", "cashier", "pharmacist", "admin", "super_admin"] as const).map((r) => (
+                  {(["patient", ...ROLES.filter((r) => r !== "patient")] as const).map((r) => (
                     <button
                       key={r}
                       type="button"

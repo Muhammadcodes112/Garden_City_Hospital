@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { availableSlots, getLagosDateString } from "@/lib/appointments/availability";
+import { publicRoute } from "@/lib/authz";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  publicRoute("public booking: free slots, no patient data");
   const { searchParams } = new URL(req.url);
   const doctorId = searchParams.get("doctorId");
   const dateStr = searchParams.get("date") || getLagosDateString();

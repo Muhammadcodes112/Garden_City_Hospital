@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { getPublicShareData } from "@/lib/actions/share";
 import { DocumentViewer, ExpiredLinkCard } from "@/components/forms/document-viewer";
+import { publicRoute } from "@/lib/route-declaration";
 
 export const dynamic = "force-dynamic";
 
@@ -48,6 +49,7 @@ export async function generateMetadata(props: {
 export default async function PublicSharePage(props: {
   params: Promise<{ token: string }>;
 }) {
+  publicRoute("a share link: the token is the credential, checked by getPublicShareData");
   const { token } = await props.params;
   const data = await getPublicShareData(token);
 

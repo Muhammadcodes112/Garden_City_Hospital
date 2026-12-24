@@ -3,7 +3,7 @@
 import { and, eq, gte, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { formRecords, patients, shareLinks } from "@/db/schema";
-import { requireStaff } from "@/lib/authz";
+import { requireCan, publicRoute } from "@/lib/authz";
 import { getSession } from "@/lib/session";
 import { logEvent, clientIpFrom, type ActorRole } from "@/lib/activity";
 import { labRequestDataSchema } from "@/lib/validators/lab-request";
@@ -27,7 +27,7 @@ export async function createShareLink(input: {
   expiryDays: 1 | 7 | 30;
   origin?: string;
 }): Promise<{ id: string; token: string; url: string; expiresAt: string }> {
-  const session = await requireStaff();
+  const session = await requireCan("clinical.write");
 
   // Verify form record exists
   const [form] = await db
@@ -81,7 +81,7 @@ export async function createShareLink(input: {
 }
 
 export async function getActiveShareLinks(formRecordId: string): Promise<ShareLinkItem[]> {
-  await requireStaff();
+  await requireCan("clinical.read");
   const rows = await db
     .select({
       id: shareLinks.id,
@@ -107,7 +107,7 @@ export async function getActiveShareLinks(formRecordId: string): Promise<ShareLi
 }
 
 export async function revokeShareLink(shareLinkId: string): Promise<{ success: boolean }> {
-  const session = await requireStaff();
+  const session = await requireCan("clinical.write");
 
   const [link] = await db
     .select({ id: shareLinks.id, formRecordId: shareLinks.formRecordId })
@@ -137,7 +137,7 @@ export async function revokeShareLink(shareLinkId: string): Promise<{ success: b
 }
 
 export async function reopenFormRecord(formRecordId: string): Promise<{ success: boolean }> {
-  const session = await requireStaff();
+  const session = await requireCan("clinical.write");
 
   const [form] = await db
     .select({ id: formRecords.id, status: formRecords.status })
@@ -168,12 +168,10 @@ export async function reopenFormRecord(formRecordId: string): Promise<{ success:
 }
 
 export async function logFormDownload(formRecordId: string): Promise<void> {
-  // Soft check by design: a download that can't be logged shouldn't block
-  // the download itself, so this never throws like requireStaff() would —
-  // just skips logging for unauthenticated/non-staff sessions.
-  const session = await getSession();
-  const role = (session?.user as { role?: string } | undefined)?.role;
-  if (!session || (role !== "admin" && role !== "super_admin")) return;
+  // The editors call this without awaiting it, after the download has
+  // started, so a refusal here never blocks the download itself.
+  const session = await requireCan("clinical.read");
+  const role = session.role;
 
   await logEvent({
     category: "sharing",
@@ -197,6 +195,7 @@ export async function getPublicShareData(token: string): Promise<{
   formDate?: string;
   expiresAt?: string;
 }> {
+  publicRoute("anyone holding a valid share link; the token is the credential");
   const rows = await db
     .select({
       id: shareLinks.id,

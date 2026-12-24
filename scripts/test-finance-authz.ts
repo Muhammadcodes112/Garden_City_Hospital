@@ -31,7 +31,7 @@ async function adminSession(): Promise<string> {
   const res = await auth.api.signUpEmail({ body: { name: "Finance Authz Admin", email, password }, asResponse: true });
   const userId: string = (await res.clone().json()).user.id;
   created.push(userId);
-  await db.update(userTable).set({ role: "admin" }).where(eq(userTable.id, userId));
+  await db.update(userTable).set({ role: "doctor" }).where(eq(userTable.id, userId));
   const signIn = await auth.api.signInEmail({ body: { email, password }, asResponse: true });
   return (signIn.headers.get("set-cookie") || "")
     .split(/,(?=[^;]+?=)/)

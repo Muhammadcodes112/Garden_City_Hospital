@@ -5,6 +5,7 @@ import { appointments, doctors } from "@/db/schema";
 import { lagosTimeToUtc, getLagosDateString } from "@/lib/appointments/availability";
 import { dispatchAppointmentNotification } from "@/lib/notifications";
 import { checkSmsBalanceAndAlertAdmins } from "@/lib/notifications/sms";
+import { cronRoute } from "@/lib/authz";
 
 export const dynamic = "force-dynamic";
 
@@ -14,11 +15,7 @@ export const dynamic = "force-dynamic";
  * and checks the prepaid SMS balance against the threshold.
  */
 export async function GET(req: NextRequest) {
-  // Optional auth verification with CRON_SECRET
-  const authHeader = req.headers.get("authorization");
-  if (process.env.CRON_SECRET && authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  cronRoute(req);
 
   try {
     // 1. Calculate tomorrow's window in Africa/Lagos WAT

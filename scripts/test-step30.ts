@@ -74,13 +74,13 @@ async function main() {
       await tx.execute(sql`ALTER TABLE discharge_bills ALTER COLUMN bill_no SET DEFAULT nextval('test30_bill_no_seq')`);
       await tx.execute(sql`UPDATE billing_settings SET bill_approval_required = true`);
 
-      const mk = async (role: "cashier" | "admin" | "super_admin", name: string) => {
+      const mk = async (role: "cashier" | "doctor" | "nurse" | "reception" | "pharmacist" | "super_admin", name: string) => {
         const id = `test30-${role}-${randomUUID()}`;
         await tx.insert(schema.user).values({ id, name, email: `${id}@test.invalid`, role });
         return { id, name, role };
       };
       const cashier = (await mk("cashier", "Amaka Cashier")) as { id: string; name: string; role: "cashier" };
-      const admin = await mk("admin", "Dr Bello");
+      const admin = await mk("doctor", "Dr Bello");
       const boss = await mk("super_admin", "Hajiya Management");
       await tx.insert(schema.cashierShifts).values({ cashierId: cashier.id, cashierName: "Amaka", openingFloatKobo: 0 });
 

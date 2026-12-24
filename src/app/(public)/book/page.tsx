@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { PublicHeader } from "@/components/public/public-header";
 import { BookingFlow } from "@/components/public/booking-flow";
+import { publicRoute } from "@/lib/route-declaration";
 
 export const metadata = {
   title: "Book an Appointment | Garden City Specialist Hospital",
@@ -9,6 +10,7 @@ export const metadata = {
 };
 
 export default function BookAppointmentPage() {
+  publicRoute("the public booking form");
   return (
     <div className="min-h-screen bg-background flex flex-col">
       <PublicHeader />

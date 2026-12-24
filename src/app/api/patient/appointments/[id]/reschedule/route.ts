@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireUser } from "@/lib/authz";
+import { requireRole } from "@/lib/authz";
 import { reschedulePatientAppointment } from "@/lib/appointments/booking";
 import { db } from "@/db";
 import { appointments } from "@/db/schema";
@@ -11,8 +11,8 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const session = await requireRole("patient");
   try {
-    const session = await requireUser();
     const { id } = await params;
     const body = await req.json();
     const { startsAt } = body;

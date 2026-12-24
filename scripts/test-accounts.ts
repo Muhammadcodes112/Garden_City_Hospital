@@ -103,13 +103,13 @@ async function main() {
       // --- Test users, numbering, a shift -------------------------------------------
       await tx.execute(sql`CREATE SEQUENCE test_accounts_receipt_no_seq START 9800001`);
       await tx.execute(sql`ALTER TABLE receipts ALTER COLUMN receipt_no SET DEFAULT nextval('test_accounts_receipt_no_seq')`);
-      const mk = async (role: "cashier" | "admin" | "super_admin", name: string) => {
+      const mk = async (role: "cashier" | "doctor" | "nurse" | "reception" | "pharmacist" | "super_admin", name: string) => {
         const id = `test-acc-${role}-${randomUUID()}`;
         await tx.insert(schema.user).values({ id, name, email: `${id}@test.invalid`, role });
         return { id, name, role };
       };
       const cashier = (await mk("cashier", "Ledger Test Cashier")) as { id: string; name: string; role: "cashier" };
-      const admin = await mk("admin", "Ledger Test Doctor");
+      const admin = await mk("doctor", "Ledger Test Doctor");
       const boss = await mk("super_admin", "Ledger Test Boss");
       const FLOAT = naira(5_000);
       await tx.insert(schema.cashierShifts).values({ cashierId: cashier.id, cashierName: "Ledger Test", openingFloatKobo: FLOAT });

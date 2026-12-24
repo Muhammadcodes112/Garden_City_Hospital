@@ -2,12 +2,12 @@ import { NextResponse } from "next/server";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { user, session as sessionTable } from "@/db/schema";
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
+import { ROLES, type Role } from "@/lib/permissions";
 import { logEvent } from "@/lib/activity";
 
-const ROLES = ["patient", "cashier", "pharmacist", "admin", "super_admin"] as const;
-type Role = (typeof ROLES)[number];
-const ROLE_RANK: Record<Role, number> = { patient: 0, cashier: 1, pharmacist: 1, admin: 2, super_admin: 3 };
+// Only orders a change as a promotion or a demotion for the activity log.
+const ROLE_RANK: Record<Role, number> = { patient: 0, reception: 1, cashier: 1, pharmacist: 1, nurse: 1, doctor: 2, super_admin: 3 };
 
 const LAST_SUPER_ADMIN_ERROR = "LAST_SUPER_ADMIN";
 
@@ -16,7 +16,7 @@ export async function POST(
   { params }: { params: Promise<{ userId: string }> }
 ) {
   // Rule 1: only a super_admin can reach this at all.
-  const currentSession = await requireSuperAdmin();
+  const currentSession = await requireCan("management");
 
   const { userId } = await params;
   const body = await request.json().catch(() => ({}));

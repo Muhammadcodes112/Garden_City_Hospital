@@ -1,4 +1,4 @@
-import { requireUser } from "@/lib/authz";
+import { requireRole } from "@/lib/authz";
 import { PatientAppointmentsView } from "@/components/patient/patient-appointments-view";
 
 export const metadata = {
@@ -8,7 +8,7 @@ export const metadata = {
 export const dynamic = "force-dynamic";
 
 export default async function PatientAppointmentsPage() {
-  await requireUser();
+  await requireRole("patient");
 
   return <PatientAppointmentsView />;
 }

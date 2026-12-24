@@ -1,6 +1,6 @@
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 
 export default async function SuperAdminLayout({ children }: { children: React.ReactNode }) {
-  await requireSuperAdmin();
+  await requireCan("management");
   return <>{children}</>;
 }

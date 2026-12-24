@@ -3,7 +3,7 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { formRecords, patients } from "@/db/schema";
-import { requireStaff } from "@/lib/authz";
+import { allows, requireCan } from "@/lib/authz";
 import { logEvent, countChangedFields, type ActorRole } from "@/lib/activity";
 import {
   defaultMedicalReportData,
@@ -21,6 +21,8 @@ export type MedicalReportFormBundle = {
   status: "draft" | "completed";
   updatedAt: string;
   savedSignatureUrl: string | null;
+  /** Step 37: false for a nurse, who reads the form but cannot change it. */
+  canEdit: boolean;
   patient: {
     id: string;
     surname: string;
@@ -46,7 +48,7 @@ async function generateRefNo(): Promise<string> {
 }
 
 export async function createMedicalReportDraftRecord(): Promise<{ recordId: string }> {
-  const session = await requireStaff();
+  const session = await requireCan("clinical.write");
   const { patientId } = await createDraftPatient();
   const refNo = await generateRefNo();
   const data = defaultMedicalReportData(refNo);
@@ -90,7 +92,7 @@ export async function createMedicalReportDraftRecord(): Promise<{ recordId: stri
 export async function getMedicalReportFormRecord(
   recordId: string,
 ): Promise<MedicalReportFormBundle | null> {
-  const session = await requireStaff();
+  const session = await requireCan("clinical.read");
   const rows = await db
     .select({
       recordId: formRecords.id,
@@ -119,6 +121,7 @@ export async function getMedicalReportFormRecord(
     status: row.status,
     updatedAt: row.updatedAt.toISOString(),
     savedSignatureUrl: await getSavedSignatureUrl(session.user.id),
+    canEdit: allows(session.role, "clinical.write"),
     data: medicalReportDataSchema.parse(row.data),
     patient: {
       id: row.patientId,
@@ -142,7 +145,7 @@ export type SaveMedicalReportFormInput = {
 export async function saveMedicalReportForm(
   input: SaveMedicalReportFormInput,
 ): Promise<{ updatedAt: string }> {
-  const session = await requireStaff();
+  const session = await requireCan("clinical.write");
   const patientParsed = draftPatientSchema.parse(input.patient);
   const dataParsed = medicalReportDataSchema.parse(input.data);
 
@@ -189,8 +192,8 @@ export async function saveMedicalReportForm(
 export async function completeMedicalReportForm(
   input: SaveMedicalReportFormInput,
 ): Promise<{ success: true; updatedAt: string } | { success: false; error: string }> {
+  const session = await requireCan("clinical.write");
   try {
-    const session = await requireStaff();
 
     const patientResult = patientSchema.safeParse(input.patient);
     if (!patientResult.success) {

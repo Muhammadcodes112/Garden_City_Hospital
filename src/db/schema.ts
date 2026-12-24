@@ -12,6 +12,7 @@ import {
   uniqueIndex,
   primaryKey,
   date,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -19,7 +20,8 @@ import { sql } from "drizzle-orm";
 // Better Auth tables (email/password only + admin plugin & 2FA plugin).
 // ---------------------------------------------------------------------------
 
-export const userRole = pgEnum("user_role", ["patient", "cashier", "admin", "super_admin", "pharmacist"]);
+// Step 37: 'admin' is gone (admins became doctors). scripts/step37-roles.ts rebuilt the type.
+export const userRole = pgEnum("user_role", ["patient", "super_admin", "doctor", "nurse", "reception", "cashier", "pharmacist"]);
 
 export const user = pgTable(
   "user",
@@ -233,6 +235,10 @@ export const accounts = pgTable(
     // NHIS/KACHMA: the uncovered portion stays on the account rather than being refused at the desk.
     allowBillingBalance: boolean("allow_billing_balance").notNull().default(true),
     status: accountStatus("status").notNull().default("open"),
+    // Step 37: reception opens the account, the cashier takes the folder fee.
+    // Until the receipt exists the account waits on the cashier's desk.
+    registrationPaid: boolean("registration_paid").notNull().default(false),
+    registrationReceiptId: uuid("registration_receipt_id").references((): AnyPgColumn => receipts.id),
     openedAt: timestamp("opened_at", { withTimezone: true }).notNull().defaultNow(),
     closedAt: timestamp("closed_at", { withTimezone: true }),
   },
@@ -512,7 +518,9 @@ export const activityEvents = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
     actorId: text("actor_id"),
-    actorRoleAtTime: userRole("actor_role_at_time"),
+    // Text since Step 37: rows written by an 'admin' keep saying so. A NOT VALID
+    // check (scripts/step37-roles.ts) holds new rows to the current roles.
+    actorRoleAtTime: text("actor_role_at_time"),
     actorLabel: text("actor_label"),
     category: activityCategory("category").notNull(),
     action: text("action").notNull(),

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import { requireCashierArea } from "@/lib/authz";
-import { getCashierDrugs, getMyOpenShift, getSaleCatalogue, listShiftReceipts, listShifts } from "@/lib/actions/cashier";
+import { requireCan } from "@/lib/authz";
+import { getCashierDrugs, getMyOpenShift, getSaleCatalogue, listAwaitingFolderPayment, listShiftReceipts, listShifts } from "@/lib/actions/cashier";
 import { CashierDesk } from "@/components/cashier/cashier-desk";
 import { CashierOverview } from "@/components/cashier/cashier-overview";
 import { isCashierDbConfigured } from "@/db/cashier";
@@ -17,7 +17,7 @@ function lagosToday(): string {
 }
 
 export default async function CashierPage(props: { searchParams: Promise<{ account?: string; settleBill?: string }> }) {
-  const { role } = await requireCashierArea();
+  const { role } = await requireCan("cashier.desk");
   // "Take payment" on an account page links here with the account: the billing desk opens on it (Step 31).
   // "Settle at the desk" on the Admissions page links here with the bill (Step 30).
   const { account, settleBill } = await props.searchParams;
@@ -28,10 +28,11 @@ export default async function CashierPage(props: { searchParams: Promise<{ accou
     return <CashierOverview initialDate={today} initialShifts={await listShifts(today)} />;
   }
 
-  const [shift, catalogue, drugs] = await Promise.all([
+  const [shift, catalogue, drugs, awaitingFolders] = await Promise.all([
     getMyOpenShift(),
     getSaleCatalogue(),
     getCashierDrugs(),
+    listAwaitingFolderPayment(),
   ]);
   const receipts = shift ? await listShiftReceipts(shift.id) : [];
   return (
@@ -42,6 +43,7 @@ export default async function CashierPage(props: { searchParams: Promise<{ accou
       drugs={drugs}
       depositAccountId={account && /^[0-9a-f-]{36}$/i.test(account) ? account : null}
       settleBillId={settleBill && /^[0-9a-f-]{36}$/i.test(settleBill) ? settleBill : null}
+      initialAwaitingFolders={awaitingFolders}
     />
   );
 }

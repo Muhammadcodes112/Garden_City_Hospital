@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireUser } from "@/lib/authz";
+import { requireRole } from "@/lib/authz";
 import { cancelPatientAppointment } from "@/lib/appointments/booking";
 
 export const dynamic = "force-dynamic";
@@ -8,8 +8,8 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const session = await requireRole("patient");
   try {
-    const session = await requireUser();
     const { id } = await params;
     const body = await req.json().catch(() => ({}));
     const reason = body?.reason;

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCashierDb } from "@/db/cashier";
-import { requireBillingAccess } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { getStatementDoc } from "@/lib/admissions";
 import { lagosToday } from "@/lib/accounts";
 import { statementHtml } from "@/lib/pdf-templates/statement";
@@ -13,7 +13,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** The Statement of Account for ?from=&to= (default: everything up to today). */
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
-  await requireBillingAccess();
+  await requireCan("billing.ledger");
   const { id } = await ctx.params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const url = new URL(req.url);

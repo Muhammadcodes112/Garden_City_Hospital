@@ -2,13 +2,13 @@ import { NextResponse } from "next/server";
 import { gte, sql, desc } from "drizzle-orm";
 import { db } from "@/db";
 import { user, session as sessionTable, formRecords } from "@/db/schema";
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const currentSession = await requireSuperAdmin();
+  const currentSession = await requireCan("management");
 
   try {
     const allUsers = await db

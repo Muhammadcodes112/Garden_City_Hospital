@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getRole, requireStaff, requireSuperAdmin } from "@/lib/authz";
+import { allows, getRole, requireCan, requireRole } from "@/lib/authz";
+import { patientDetailFor, patientSummary, withAccountMoney } from "@/lib/patient-summary";
 import { db } from "@/db";
 import { accounts, patients, formRecords, patientPayments, patientVitals, receipts, user, cashierShifts } from "@/db/schema";
-import { and, eq, desc, isNull, sql } from "drizzle-orm";
+import { and, eq, desc, getTableColumns, isNull, sql } from "drizzle-orm";
 import { NIGERIAN_PHONE_MESSAGE, isValidNigerianPhone } from "@/lib/validators/phone";
 import { PatientDeletionBlocked, deletePatientsCascade } from "@/lib/patient-deletion";
 import { schemeFieldsSchema } from "@/lib/patient-scheme";
@@ -10,22 +11,48 @@ import { logEvent } from "@/lib/activity";
 import { billingApprovalError } from "@/lib/accounts";
 import { ARRANGEMENT_LABELS, PAYMENT_ARRANGEMENTS, schemeForArrangement, type PaymentArrangement } from "@/lib/payment-arrangement";
 
+const CLINICAL_FIELDS = ["bloodGroup", "rhesus", "genotype", "allergies", "xRayNumber", "caseFileData", "doctor", "status"];
+
+/** The request body, minus the fields the caller's role may not write. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the request body, as the handler always took it
+function editableFields(role: string, body: Record<string, unknown>): Record<string, any> {
+  const identity = allows(role, "patients.editIdentity");
+  const clinical = allows(role, "patients.editClinical");
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(body ?? {})) {
+    // The old per-patient payment fields are the cashier's record, not the desk's.
+    const allowed = k.startsWith("payment") ? allows(role, "billing.ledger") : CLINICAL_FIELDS.includes(k) ? clinical : identity;
+    if (allowed) out[k] = v;
+  }
+  return out;
+}
+
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  await requireStaff();
+  const session = await requireCan("patients.search");
+  const role = session.role;
 
   const { id } = await params;
 
   try {
-    const [patient] = await db.select().from(patients).where(eq(patients.id, id));
+    const [row] = await db
+      .select({ ...getTableColumns(patients), accountArrangement: accounts.paymentArrangement, registrationPaid: accounts.registrationPaid })
+      .from(patients)
+      .innerJoin(accounts, eq(patients.accountId, accounts.id))
+      .where(eq(patients.id, id));
+    const [patient] = row ? await withAccountMoney(db, role, [row]) : [];
     if (!patient) {
       return NextResponse.json({ error: "Patient not found" }, { status: 404 });
     }
 
+    // Step 37: each list below is only queried for a role that may see it.
+    const clinical = allows(role, "clinical.read");
+    const ledger = allows(role, "billing.ledger");
+
     // Fetch patient's medical form records (Lab, Prescription, Medical Report)
-    const records = await db
+    const records = !clinical ? [] : await db
       .select({
         id: formRecords.id,
         type: formRecords.type,
@@ -40,7 +67,7 @@ export async function GET(
 
     // Payment history is the cashier's receipts. patient_payments holds the
     // pre-receipt "Confirm Payment" clearances, kept read-only as history.
-    const patientReceipts = await db
+    const patientReceipts = !ledger ? [] : await db
       .select({
         id: receipts.id,
         receiptNo: receipts.receiptNo,
@@ -58,25 +85,19 @@ export async function GET(
       .where(eq(receipts.patientId, id))
       .orderBy(desc(receipts.issuedAt));
 
-    const payments = await db
+    const payments = !ledger ? [] : await db
       .select()
       .from(patientPayments)
       .where(eq(patientPayments.patientId, id))
       .orderBy(desc(patientPayments.confirmedAt));
 
-    const vitals = await db
+    const vitals = !clinical ? [] : await db
       .select()
       .from(patientVitals)
       .where(eq(patientVitals.patientId, id))
       .orderBy(desc(patientVitals.recordedAt));
 
-    return NextResponse.json({
-      patient,
-      records,
-      receipts: patientReceipts,
-      payments,
-      vitals,
-    });
+    return NextResponse.json(patientDetailFor(role, { patient, records, receipts: patientReceipts, payments, vitals }));
   } catch (err) {
     console.error("Failed to fetch patient detail:", err);
     return NextResponse.json({ error: "Failed to fetch patient" }, { status: 500 });
@@ -87,12 +108,14 @@ export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await requireStaff();
+  // Reception edits identity, contact and cover; a doctor edits the clinical
+  // fields. Each keeps only the fields their role may write (below).
+  const session = await requireRole("super_admin", "reception", "doctor");
 
   const { id } = await params;
 
   try {
-    const body = await req.json();
+    const body = editableFields(session.role, await req.json());
 
     if (body.phone && !isValidNigerianPhone(body.phone)) {
       return NextResponse.json({ error: `Phone: ${NIGERIAN_PHONE_MESSAGE}` }, { status: 400 });
@@ -174,7 +197,7 @@ export async function PUT(
       return NextResponse.json({ error: "Patient not found" }, { status: 404 });
     }
 
-    return NextResponse.json(updated);
+    return NextResponse.json(patientSummary(session.role, updated));
   } catch (err) {
     console.error("Failed to update patient:", err);
     return NextResponse.json({ error: "Failed to update patient" }, { status: 500 });
@@ -185,7 +208,7 @@ export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  await requireSuperAdmin();
+  await requireCan("patients.delete");
 
   const { id } = await params;
 

@@ -22,6 +22,7 @@ const STAFF_PAGES = [
   "/settings",
   "/cashier",
   "/accounts",
+  "/billing",
   "/admissions",
   "/pharmacy",
   "/finance",
@@ -81,8 +82,8 @@ function buildCsp(): string {
 // Lightweight check: cookie presence for auth, and the signed cookie-cache
 // copy of `role` (src/lib/auth.ts session.cookieCache) for redirect UX only.
 // This is NOT the authorization boundary — every server action, API route,
-// and layout still calls requireUser()/requireStaff()/requireSuperAdmin()
-// (src/lib/authz.ts) against the live session, since a stale/forged cookie
+// and page still calls requireRole()/requireCan() (src/lib/authz.ts) as its
+// first line against the live session, since a stale/forged cookie
 // can pass this check and the cache can lag the real role by up to 60s.
 export async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
@@ -98,20 +99,17 @@ export async function middleware(request: NextRequest) {
     redirectUrl.searchParams.set("redirect", pathname);
     response = NextResponse.redirect(redirectUrl);
   } else if (sessionCookie && (isAuthPage || isStaffPage || isPatientPage)) {
-    // Role-aware: a patient hitting a staff page is sent to their own area
-    // instead of hitting the 403 boundary.
+    // A patient hitting a staff page is sent to their own area. Staff are not
+    // redirected by role (Step 37): every role has a dashboard, and a page
+    // that isn't theirs answers 403 with forbidden.tsx.
     const cache = await getCookieCache(request);
     const role = (cache?.user as { role?: string } | undefined)?.role;
-    const home = role === "patient" ? "/patient" : role === "cashier" ? "/cashier" : role === "pharmacist" ? "/pharmacy" : "/dashboard";
+    const home = role === "patient" ? "/patient" : "/dashboard";
 
     if (isAuthPage && role) {
       response = NextResponse.redirect(new URL(home, request.url));
     } else if (isStaffPage && role === "patient") {
       response = NextResponse.redirect(new URL("/patient", request.url));
-    } else if (isStaffPage && role === "cashier" && !pathname.startsWith("/cashier") && !pathname.startsWith("/accounts") && !pathname.startsWith("/admissions")) {
-      response = NextResponse.redirect(new URL("/cashier", request.url));
-    } else if (isStaffPage && role === "pharmacist" && !pathname.startsWith("/pharmacy")) {
-      response = NextResponse.redirect(new URL("/pharmacy", request.url));
     } else {
       response = NextResponse.next();
     }

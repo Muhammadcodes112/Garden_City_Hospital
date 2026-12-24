@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireStaff } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { db } from "@/db";
 import { inventoryItems } from "@/db/schema";
 import { seedInventoryIfNeeded } from "@/lib/inventory";
 import { desc, like, or, and, eq } from "drizzle-orm";
 
 export async function GET(req: NextRequest) {
-  await requireStaff();
+  await requireCan("stock.view");
 
   try {
     // Seed default items if catalog is empty
@@ -45,7 +45,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  await requireStaff();
+  await requireCan("stock.manage");
 
   try {
     const body = await req.json();

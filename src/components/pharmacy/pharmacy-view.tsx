@@ -802,13 +802,19 @@ function DispenseQueue({ queue, onDone }: { queue: PharmacyPageData["queue"]; on
             </p>
             <p className="text-xs text-muted-foreground">completed {new Date(rx.completedAt).toLocaleString("en-GB", { timeZone: "Africa/Lagos", dateStyle: "medium", timeStyle: "short" })}</p>
           </div>
+          <p className={cn("mt-1 rounded-md px-2 py-1 text-xs font-semibold", rx.allergies ? "bg-rose-500/10 text-rose-800 dark:text-rose-300" : "text-muted-foreground")}>
+            Allergies: {rx.allergies || "none recorded"}
+          </p>
           <table className="mt-2 w-full text-sm">
             <tbody className="divide-y divide-border">
               {rx.items.map((i) => {
                 const k = `${rx.prescriptionId}:${i.key}`;
                 return (
                   <tr key={i.key} className="h-11">
-                    <td>{i.name}</td>
+                    <td>
+                      {i.name}
+                      {i.directions ? <span className="block text-xs text-muted-foreground">{i.directions}</span> : null}
+                    </td>
                     <td className="text-xs text-muted-foreground">{i.prescribed ? `prescribed: ${i.prescribed}` : ""}</td>
                     <td className="text-right text-xs">{i.isStocked ? <span className={cn(QTY, (i.onHand ?? 0) <= 0 && "text-rose-700")}>{i.onHand} on hand</span> : <span className="text-muted-foreground">not stocked</span>}</td>
                     <td className="w-28 pl-2 text-right">

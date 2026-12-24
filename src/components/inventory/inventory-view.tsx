@@ -27,7 +27,8 @@ import {
 import { toast } from "sonner";
 import type { InventoryItem } from "@/lib/inventory";
 
-export function InventoryView() {
+/** canManage: the pharmacy or a super admin. A doctor reads the catalogue (Step 37). */
+export function InventoryView({ canManage }: { canManage: boolean }) {
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -183,12 +184,16 @@ export function InventoryView() {
           </h1>
         </div>
 
+        {canManage ? (
+        <>
         <Button
           onClick={handleOpenAdd}
           className="bg-brand-green hover:bg-emerald-700 text-white font-semibold text-xs gap-1.5 shadow-xs"
         >
           <Plus className="h-4 w-4" /> Add Drug / Hospital Item
         </Button>
+        </>
+        ) : null}
       </div>
 
       {/* Filter Tabs & Search */}
@@ -281,6 +286,8 @@ export function InventoryView() {
                       </td>
                       <td className="p-3 text-right">
                         <div className="flex items-center justify-end gap-1">
+                          {canManage ? (
+                          <>
                           <Button
                             size="icon"
                             variant="ghost"
@@ -299,6 +306,8 @@ export function InventoryView() {
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
+                          </>
+                          ) : null}
                         </div>
                       </td>
                     </tr>
@@ -341,6 +350,8 @@ export function InventoryView() {
                   )}
 
                   <div className="mt-3 flex items-center justify-end gap-2 border-t border-border pt-2.5">
+                    {canManage ? (
+                    <>
                     <Button
                       size="sm"
                       variant="outline"
@@ -357,6 +368,8 @@ export function InventoryView() {
                     >
                       <Trash2 className="h-3 w-3" /> Delete
                     </Button>
+                    </>
+                    ) : null}
                   </div>
                 </li>
               ))}

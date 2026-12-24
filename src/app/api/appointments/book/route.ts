@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
 import { bookPublicAppointment } from "@/lib/appointments/booking";
 import { NIGERIAN_PHONE_MESSAGE, isValidNigerianPhone } from "@/lib/validators/phone";
+import { publicRoute } from "@/lib/authz";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
+  publicRoute("the public booking form");
   try {
     const body = await req.json();
     const { doctorId, startsAt, patientName, patientPhone, patientEmail, reason } = body;

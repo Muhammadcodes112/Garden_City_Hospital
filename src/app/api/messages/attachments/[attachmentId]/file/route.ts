@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { messageAttachments, messages } from "@/db/schema";
-import { requireStaff } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { isParticipant } from "@/lib/messages";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export const maxDuration = 30;
  * fetches it.
  */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ attachmentId: string }> }) {
-  const session = await requireStaff();
+  const session = await requireCan("messages");
 
   const { attachmentId } = await params;
 

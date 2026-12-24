@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { logEvent } from "@/lib/activity";
 import {
   updateRotationPeriod,
@@ -12,7 +12,7 @@ export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
-  const session = await requireSuperAdmin();
+  const session = await requireCan("management");
 
   try {
     const body = await req.json();

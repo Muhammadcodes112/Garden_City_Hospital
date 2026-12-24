@@ -6,6 +6,7 @@ import { getStockOverview, stockAlerts } from "@/lib/stock";
 import { emailProvider } from "@/lib/notifications/email";
 import { formatKobo } from "@/lib/money";
 import { formatDate } from "@/lib/date";
+import { cronRoute } from "@/lib/authz";
 
 export const dynamic = "force-dynamic";
 
@@ -15,10 +16,7 @@ export const dynamic = "force-dynamic";
  * value at risk) and negative balances. Nothing to report sends nothing.
  */
 export async function GET(req: NextRequest) {
-  const authHeader = req.headers.get("authorization");
-  if (process.env.CRON_SECRET && authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  cronRoute(req);
 
   const a = stockAlerts(await getStockOverview(db, { withCost: true }));
   const expiring90 = a.expiring.find((e) => e.days === 90)!;

@@ -39,6 +39,7 @@ import {
 } from "@/lib/actions/activity-actions";
 import { toast } from "sonner";
 import Link from "next/link";
+import { ROLE_LABELS, type Role } from "@/lib/permissions";
 
 type Props = {
   initialSignals: SignalsData;
@@ -261,10 +262,12 @@ export function ActivityLogView({
         </span>
       );
     }
-    if (role === "admin") {
+    // Staff. History keeps the role an event was written with, so rows from
+    // before Step 37 still say ADMIN.
+    if (role !== "patient") {
       return (
         <span className="inline-flex items-center rounded-sm bg-emerald-100 dark:bg-emerald-950/80 px-1.5 py-0.2 text-[10px] font-bold text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
-          ADMIN
+          {(ROLE_LABELS[role as Role] ?? role).toUpperCase()}
         </span>
       );
     }

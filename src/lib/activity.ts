@@ -3,9 +3,14 @@ import crypto from "crypto";
 import * as Sentry from "@sentry/nextjs";
 import { db } from "@/db";
 import { activityEvents } from "@/db/schema";
+import type { Role } from "@/lib/permissions";
 
 export type ActivityCategory = "auth" | "records" | "sharing" | "messages" | "appointments" | "accounts" | "billing";
-export type ActorRole = "patient" | "cashier" | "admin" | "super_admin" | "pharmacist";
+/**
+ * The role written on a new event. Since Step 37 the column is text with a
+ * CHECK on new rows only, so history keeps the 'admin' it was written with.
+ */
+export type ActorRole = Role;
 
 export type LogEventInput = {
   category: ActivityCategory;

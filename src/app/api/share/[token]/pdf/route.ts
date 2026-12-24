@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getPublicShareData } from "@/lib/actions/share";
 import { renderPdf } from "@/lib/pdf";
 import { renderPdfCached } from "@/lib/pdf-cache";
+import { publicRoute } from "@/lib/authz";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -10,6 +11,7 @@ export async function GET(
   req: Request,
   ctx: { params: Promise<{ token: string }> },
 ) {
+  publicRoute("a share link: the token is the credential, checked by getPublicShareData");
   const { token } = await ctx.params;
   const url = new URL(req.url);
   const download = url.searchParams.get("download") === "1";

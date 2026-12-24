@@ -62,13 +62,13 @@ async function main() {
       await tx.execute(sql`ALTER TABLE receipts ALTER COLUMN receipt_no SET DEFAULT nextval('test31_receipt_no_seq')`);
       await tx.execute(sql`UPDATE billing_settings SET billing_requires_approval = false, itemise_payment_receipt = false`);
 
-      const mk = async <R extends "cashier" | "admin" | "super_admin">(role: R, name: string) => {
+      const mk = async <R extends "cashier" | "reception" | "super_admin">(role: R, name: string) => {
         const id = `test31-${role}-${randomUUID()}`;
         await tx.insert(schema.user).values({ id, name, email: `${id}@test.invalid`, role });
         return { id, name, role };
       };
       const cashier = await mk("cashier", "Amaka Cashier");
-      const admin = await mk("admin", "Front Desk Attendant");
+      const admin = await mk("reception", "Front Desk Attendant");
       const boss = await mk("super_admin", "Hajiya Management");
       await tx.insert(schema.cashierShifts).values({ cashierId: cashier.id, cashierName: "Amaka", openingFloatKobo: 0 });
 

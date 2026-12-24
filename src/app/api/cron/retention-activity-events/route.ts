@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { runActivityRetentionJob } from "@/lib/retention-activity";
+import { cronRoute } from "@/lib/authz";
 
 export const maxDuration = 300; // 5 minutes for archiving
 export const dynamic = "force-dynamic";
@@ -10,11 +11,7 @@ export const dynamic = "force-dynamic";
  * verifies row counts match, and only then deletes those rows.
  */
 export async function GET(request: Request) {
-  const authHeader = request.headers.get("authorization");
-  const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  cronRoute(request);
 
   try {
     const result = await runActivityRetentionJob();

@@ -51,7 +51,9 @@ type Props = {
 
 export function LabFormEditor({ initial }: Props) {
   const router = useRouter();
-  const readOnly = initial.status === "completed";
+  // Step 37: a nurse reads the form; only a doctor (or super admin) edits, completes, shares or reopens it.
+  const canEdit = initial.canEdit;
+  const readOnly = initial.status === "completed" || !canEdit;
   const [patient, setPatient] = useState<PatientFields>(initial.patient);
   const [data, setData] = useState<LabRequestData>(initial.data);
   const [testSearch, setTestSearch] = useState("");
@@ -233,10 +235,14 @@ export function LabFormEditor({ initial }: Props) {
               </a>
             </Button>
           ) : null}
+          {canEdit ? (
           <Button type="button" variant="outline" onClick={() => setShareOpen(true)}>
             <Share2 className="mr-1.5 h-4 w-4" /> Share
           </Button>
-          {!readOnly ? (
+          ) : null}
+          {!canEdit ? (
+            <Badge variant={initial.status === "completed" ? "completed" : "draft"}>{initial.status === "completed" ? "Completed" : "Draft"} · view only</Badge>
+          ) : !readOnly ? (
             <Button type="button" onClick={handleComplete}>
               Mark as Completed
             </Button>

@@ -5,6 +5,8 @@ import { step30Up } from "./step30-admissions";
 import { step31Up } from "./step31-billing";
 import { step33Up } from "./step33-stock";
 import { step34Up } from "./step34-finance";
+import { step37Up } from "./step37-roles";
+import { step38Up } from "./step38-billing";
 
 async function migrate() {
   if (!process.env.DATABASE_URL) {
@@ -831,7 +833,7 @@ async function migrate() {
 
     // Step 21: cashier role, shifts and receipts.
     await sql.unsafe(`
-      ALTER TYPE "public"."user_role" ADD VALUE IF NOT EXISTS 'cashier' BEFORE 'admin';
+      ALTER TYPE "public"."user_role" ADD VALUE IF NOT EXISTS 'cashier';
 
       DO $$ BEGIN
         IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'payment_mode') THEN
@@ -1201,6 +1203,14 @@ async function migrate() {
     // Step 34: expenses, and drug references on receipt lines and ledger charges.
     await sql.begin((tx) => step34Up(tx));
     console.log("Step 34: expenses ready.");
+
+    // Step 37: admin -> doctor, 'admin' dropped from user_role, the folder-fee hand-off.
+    await sql.begin((tx) => step37Up(tx));
+    console.log("Step 37: roles rebuilt.");
+
+    // Step 38: indexes behind the Billing page's search (holder, any member, phone).
+    await sql.begin((tx) => step38Up(tx));
+    console.log("Step 38: billing search indexes ready.");
 
     await sql.unsafe(`
       DO $$ BEGIN

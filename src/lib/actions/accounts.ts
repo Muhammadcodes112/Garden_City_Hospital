@@ -5,7 +5,9 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { getCashierDb } from "@/db/cashier";
 import { accountEntries, accounts, billingSettings, formAutopostSettings, patients, receiptPrints, receipts, serviceCategories, services } from "@/db/schema";
-import { getRole, requireBillingAccess, requireStaff, requireSuperAdmin } from "@/lib/authz";
+import { allows, getRole, requireCan, type Action } from "@/lib/authz";
+import { accountForDoctor, accountsOverdue, type DoctorAccountView } from "@/lib/patient-summary";
+import { getSchemeSection, type SchemeSection } from "@/lib/scheme-account";
 import { logEvent } from "@/lib/activity";
 import {
   changeAccountArrangement,
@@ -36,9 +38,9 @@ import { PAYMENT_ARRANGEMENTS, type PaymentArrangement } from "@/lib/payment-arr
 
 type Result = { success: true } | { success: false; error: string };
 
-async function billingActor(): Promise<LedgerActor> {
-  const { session, role } = await requireBillingAccess();
-  return { id: session.user.id, name: session.user.name, role };
+async function billingActor(action: Action = "billing.ledger"): Promise<LedgerActor> {
+  const session = await requireCan(action);
+  return { id: session.user.id, name: session.user.name, role: session.role };
 }
 
 function done(path: string): Result {
@@ -52,26 +54,63 @@ export type AccountPageData = {
   ledger: LedgerRow[];
   /** Step 31: every receipt taken against the account, most recent first. */
   payments: AccountPayment[];
-  viewer: { id: string; role: "cashier" | "admin" | "super_admin" };
+  viewer: { id: string; role: "cashier" | "super_admin" };
   /** "Billing requires approval": only a super admin may choose Billing. */
   billingRequiresApproval: boolean;
+  /** Step 38: NHIS, KACHMA and Corporate accounts only. */
+  scheme: SchemeSection | null;
 };
+
+/** Reception: the balance figure, read-only, the cover and the members. No ledger, no receipts. */
+export type AccountBalanceView = {
+  account: Omit<AccountSummary, "holderPhone"> & { registrationPaid: boolean };
+  members: AccountMember[];
+  scheme: SchemeSection | null;
+};
+
+/**
+ * The account page, cut to the viewer's role (Step 37): the full ledger for
+ * the cashier and a super admin, the balance for reception, and for a doctor
+ * the cover type and an overdue flag with no amount anywhere.
+ */
+export type AccountPageView =
+  | ({ view: "ledger" } & AccountPageData)
+  | ({ view: "balance" } & AccountBalanceView)
+  | { view: "cover"; account: DoctorAccountView };
 
 export async function getAccountPageData(
   accountId: string,
   filter: { patientId?: string | null; from?: string | null; to?: string | null } = {},
-): Promise<AccountPageData | null> {
-  const { session, role } = await requireBillingAccess();
+): Promise<AccountPageView | null> {
+  const session = await requireCan("billing.cover");
+  const role = session.role;
   if (!/^[0-9a-f-]{36}$/i.test(accountId)) return null;
   const client = getCashierDb();
   const summary = await getAccountSummary(client, accountId);
   if (!summary) return null;
+  const [{ registrationPaid }] = await client.select({ registrationPaid: accounts.registrationPaid }).from(accounts).where(eq(accounts.id, accountId));
+  if (!allows(role, "billing.balance")) {
+    const a = summary.account;
+    return { view: "cover", account: await accountForDoctor(client, { ...a, registrationPaid }, summary.members) };
+  }
+  if (!allows(role, "billing.ledger")) {
+    const { holderPhone: _phone, ...account } = summary.account;
+    return { view: "balance", account: { ...account, registrationPaid }, members: summary.members, scheme: await getSchemeSection(client, summary.account) };
+  }
   const [ledger, payments, settings] = await Promise.all([
     getLedger(client, accountId, filter),
     getAccountPayments(client, accountId),
     getBillingSettings(client),
   ]);
-  return { ...summary, ledger, payments, viewer: { id: session.user.id, role }, billingRequiresApproval: settings.billingRequiresApproval };
+  return {
+    view: "ledger",
+    scheme: await getSchemeSection(client, summary.account),
+    ...summary,
+    ledger,
+    payments,
+    viewer: { id: session.user.id, role: role as "cashier" | "super_admin" },
+    billingRequiresApproval: settings.billingRequiresApproval,
+  };
 }
 
 /** A charge or an adjustment typed on the account page by a cashier or admin. */
@@ -136,7 +175,7 @@ export async function voidAccountEntry(accountId: string, entryId: string, reaso
 }
 
 export async function moveMemberToAccount(fromAccountId: string, patientId: string, toHospitalNo: string, reason: string): Promise<Result> {
-  const session = await requireSuperAdmin();
+  const session = await requireCan("management");
   const res = await moveMember({ id: session.user.id, name: session.user.name, role: "super_admin" }, patientId, toHospitalNo ?? "", reason ?? "");
   if (!res.ok) return { success: false, error: res.error };
   revalidatePath(`/accounts/${res.value.accountId}`);
@@ -144,7 +183,7 @@ export async function moveMemberToAccount(fromAccountId: string, patientId: stri
 }
 
 export async function makeAccountHolder(accountId: string, patientId: string, reason: string): Promise<Result> {
-  const session = await requireSuperAdmin();
+  const session = await requireCan("management");
   const res = await transferHolder({ id: session.user.id, name: session.user.name, role: "super_admin" }, accountId, patientId, reason ?? "");
   return res.ok ? done(`/accounts/${accountId}`) : { success: false, error: res.error };
 }
@@ -159,12 +198,20 @@ export type PatientAccountLink = {
   displayName: string;
   sponsorName: string;
   isHolder: boolean;
-  balanceKobo: number;
+  /** Not an amount: false until the cashier takes the folder fee (the AWAITING PAYMENT chip). */
+  registrationPaid: boolean;
+  /** Step 37, by role: the balance for reception and the cashier; for a doctor the cover and an overdue flag. */
+  arrangement: PaymentArrangement | null;
+  balanceKobo: number | null;
+  overdue: boolean | null;
+  /** Whether the viewer may open the account page at all. */
+  canOpen: boolean;
 };
 
-/** "Whose account does this bill to?": shown on every patient record. */
+/** "Whose account does this bill to?": shown on every patient record, cut to the viewer's role. */
 export async function getPatientAccountLink(patientId: string): Promise<PatientAccountLink | null> {
-  await requireBillingAccess();
+  const session = await requireCan("patients.search");
+  const role = session.role;
   if (!/^[0-9a-f-]{36}$/i.test(patientId)) return null;
   const client = getCashierDb();
   const [p] = await client.select({ accountId: patients.accountId }).from(patients).where(eq(patients.id, patientId));
@@ -172,13 +219,20 @@ export async function getPatientAccountLink(patientId: string): Promise<PatientA
   const summary = await getAccountSummary(client, p.accountId);
   if (!summary) return null;
   const a = summary.account;
+  const [{ registrationPaid }] = await client.select({ registrationPaid: accounts.registrationPaid }).from(accounts).where(eq(accounts.id, a.id));
+  const cover = allows(role, "billing.cover");
+  const balance = allows(role, "billing.balance");
   return {
     accountId: a.id,
     hospitalNo: a.hospitalNo,
     displayName: a.displayName,
     sponsorName: a.holderName,
     isHolder: a.holderPatientId === patientId,
-    balanceKobo: a.balanceKobo,
+    registrationPaid,
+    arrangement: cover ? a.arrangement : null,
+    balanceKobo: balance ? a.balanceKobo : null,
+    overdue: cover && !balance ? (await accountsOverdue(client, [a.id])).has(a.id) : null,
+    canOpen: cover,
   };
 }
 
@@ -201,7 +255,7 @@ export type RegistrationAccount = {
 
 /** Reception types a hospital number: the ACCOUNT, its holder and members. */
 export async function findAccountForRegistration(hospitalNo: string): Promise<RegistrationAccount | null> {
-  await requireStaff();
+  await requireCan("patients.register");
   const no = hospitalNo.trim();
   if (!no) return null;
   const [a] = await db.select({ id: accounts.id }).from(accounts).where(sql`lower(${accounts.hospitalNo}) = lower(${no})`);
@@ -236,7 +290,7 @@ export type RegistrationFolder = { id: string; name: string; folderColour: strin
 
 /** The registration folders on the price list (pink/family, white/single, blue/NHIS, ...). */
 export async function getRegistrationFolders(): Promise<RegistrationFolder[]> {
-  await requireStaff();
+  await requireCan("patients.register");
   return db
     .select({ id: services.id, name: services.name, folderColour: services.folderColour, priceKobo: services.priceKobo })
     .from(services)
@@ -252,14 +306,14 @@ export async function getRegistrationFolders(): Promise<RegistrationFolder[]> {
 export type AutopostSettings = { lab: boolean; prescription: boolean };
 
 export async function getAutopostSettings(): Promise<AutopostSettings> {
-  await requireSuperAdmin();
+  await requireCan("management");
   const rows = await db.select({ formType: formAutopostSettings.formType, enabled: formAutopostSettings.enabled }).from(formAutopostSettings);
   const on = (t: string) => rows.find((r) => r.formType === t)?.enabled ?? false;
   return { lab: on("lab"), prescription: on("prescription") };
 }
 
 export async function setAutopost(formType: "lab" | "prescription", enabled: boolean): Promise<Result> {
-  const session = await requireSuperAdmin();
+  const session = await requireCan("management");
   if (formType !== "lab" && formType !== "prescription") return { success: false, error: "Unknown form type" };
   await db.transaction(async (tx) => {
     await tx
@@ -291,7 +345,7 @@ export async function changeArrangement(
   accountId: string,
   input: { arrangement: PaymentArrangement; allowBillingBalance: boolean; reason: string },
 ): Promise<{ success: true; warning: string | null } | { success: false; error: string }> {
-  const session = await requireStaff();
+  const session = await requireCan("billing.arrangement");
   if (!PAYMENT_ARRANGEMENTS.includes(input.arrangement)) return { success: false, error: "Choose a payment arrangement" };
   const actor = { id: session.user.id, name: session.user.name, role: getRole(session) as LedgerActor["role"] };
   const res = await changeAccountArrangement(db, actor, accountId, {
@@ -311,7 +365,7 @@ export type PatientPayments = {
 };
 
 export async function getPatientPayments(patientId: string): Promise<PatientPayments | null> {
-  await requireBillingAccess();
+  await requireCan("billing.ledger");
   if (!/^[0-9a-f-]{36}$/i.test(patientId)) return null;
   const client = getCashierDb();
   const [p] = await client.select({ accountId: patients.accountId }).from(patients).where(eq(patients.id, patientId));
@@ -331,7 +385,8 @@ export async function getPatientPayments(patientId: string): Promise<PatientPaym
  * time; it never issues a new number.
  */
 export async function recordAccountReceiptPrint(accountId: string, receiptId: string): Promise<{ success: true; printId: string; copy: number } | { success: false; error: string }> {
-  const { session, role } = await requireBillingAccess();
+  const session = await requireCan("billing.ledger");
+  const role = session.role;
   if (!/^[0-9a-f-]{36}$/i.test(accountId) || !/^[0-9a-f-]{36}$/i.test(receiptId)) return { success: false, error: "Receipt not found" };
   const client = getCashierDb();
   const [r] = await client
@@ -365,7 +420,7 @@ export async function recordAccountReceiptPrint(accountId: string, receiptId: st
 // ---------------------------------------------------------------------------
 
 export async function setBillingSetting(key: "billingRequiresApproval" | "itemisePaymentReceipt", on: boolean): Promise<Result> {
-  const session = await requireSuperAdmin();
+  const session = await requireCan("management");
   if (key !== "billingRequiresApproval" && key !== "itemisePaymentReceipt") return { success: false, error: "Unknown setting" };
   const label = key === "billingRequiresApproval" ? "\"Billing requires approval\" (only a super admin puts a patient on Billing)" : "itemised charges on payment receipts";
   await db.transaction(async (tx) => {

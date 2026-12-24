@@ -8,8 +8,10 @@ import { user as userTable } from "@/db/schema";
 import { signUpSchema } from "@/lib/validators/auth";
 import { verifyAccessCode } from "@/lib/access-code";
 import { checkSignupRateLimit } from "@/lib/signup-rate-limit";
+import { publicRoute } from "@/lib/authz";
 
 export async function POST(req: Request) {
+  publicRoute("sign-up: rate limited; a staff account needs the access code");
   const body = await req.json();
   const parsed = signUpSchema.safeParse(body);
   if (!parsed.success) {
@@ -36,7 +38,8 @@ export async function POST(req: Request) {
 
   // "I'm hospital staff": optional access code. Blank/omitted -> public
   // patient sign-up (no code needed). Present -> must be valid, and the
-  // account is created as 'admin' instead of the 'patient' default.
+  // account is created as 'doctor' instead of the 'patient' default (Step 37:
+  // 'admin' is gone; a super admin moves them to another role on Users).
   const wantsStaff = Boolean(adminCode && adminCode.trim());
   if (wantsStaff) {
     const accessCodeCheck = await verifyAccessCode(adminCode!, ipAddress, email);
@@ -58,7 +61,7 @@ export async function POST(req: Request) {
       const created = await signUpResponse.clone().json().catch(() => null);
       const newUserId: string | undefined = created?.user?.id;
       if (newUserId) {
-        await db.update(userTable).set({ role: "admin" }).where(eq(userTable.id, newUserId));
+        await db.update(userTable).set({ role: "doctor" }).where(eq(userTable.id, newUserId));
       }
     }
 

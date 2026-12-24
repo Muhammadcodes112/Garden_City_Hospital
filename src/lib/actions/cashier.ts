@@ -15,7 +15,8 @@ import {
   shiftReports,
   user,
 } from "@/db/schema";
-import { requireCashierArea } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
+import { awaitingFolderPayment, type AwaitingFolder } from "@/lib/registration";
 import { seedInventoryIfNeeded, DEFAULT_NIGERIAN_INVENTORY } from "@/lib/inventory";
 import { logEvent } from "@/lib/activity";
 import { formatKobo, parseNairaToKobo, MAX_PRICE_KOBO } from "@/lib/money";
@@ -137,7 +138,7 @@ export type ShiftReportView = {
   canSend: boolean;
 };
 
-function actor(session: Awaited<ReturnType<typeof requireCashierArea>>["session"], role: "cashier" | "super_admin") {
+function actor(session: { user: { id: string; name: string } }, role: "cashier" | "super_admin") {
   return { actorId: session.user.id, actorLabel: session.user.name, actorRoleAtTime: role };
 }
 
@@ -193,8 +194,9 @@ async function loadShifts(where: ReturnType<typeof and>, limit = 200): Promise<S
 
 /** A cashier may only touch their own shift; a Super Admin may view any. */
 async function assertShiftAccess(shiftId: string): Promise<ShiftSummary | null> {
+  const session = await requireCan("cashier.desk");
   if (!/^[0-9a-f-]{36}$/i.test(shiftId)) return null;
-  const { session, role } = await requireCashierArea();
+  const role = session.role as "cashier" | "super_admin";
   const [shift] = await loadShifts(and(eq(cashierShifts.id, shiftId)));
   if (!shift) return null;
   if (role === "cashier" && shift.cashierId !== session.user.id) return null;
@@ -206,14 +208,15 @@ async function assertShiftAccess(shiftId: string): Promise<ShiftSummary | null> 
 // ---------------------------------------------------------------------------
 
 export async function getMyOpenShift(): Promise<ShiftSummary | null> {
-  const { session } = await requireCashierArea();
+  const session = await requireCan("cashier.desk");
   const [shift] = await loadShifts(and(eq(cashierShifts.cashierId, session.user.id), eq(cashierShifts.status, "open")));
   return shift ?? null;
 }
 
 /** Opens a shift, stamped by the server clock. A second Start while one is open is refused. */
 export async function startShift(name: string, openingFloat: string): Promise<{ success: true; shift: ShiftSummary } | Fail> {
-  const { session, role } = await requireCashierArea();
+  const session = await requireCan("cashier.desk");
+  const role = session.role as "cashier" | "super_admin";
   if (role !== "cashier") return { success: false, error: "Only cashier accounts open shifts" };
   const cashierName = name.trim().replace(/\s+/g, " ");
   if (cashierName.length < 2 || cashierName.length > 80) return { success: false, error: "Type your name to start the shift" };
@@ -249,7 +252,7 @@ export async function startShift(name: string, openingFloat: string): Promise<{ 
 
 /** Live figures for the close-shift screen (totals, voids, expected cash) before the drawer is counted. */
 export async function getCloseSummary(): Promise<ShiftReportSnapshot | null> {
-  const { session } = await requireCashierArea();
+  const session = await requireCan("cashier.desk");
   const shift = await openShiftOf(session.user.id);
   return shift ? buildShiftReport(getCashierDb(), shift.id) : null;
 }
@@ -260,7 +263,8 @@ export async function getCloseSummary(): Promise<ShiftReportSnapshot | null> {
  * never changes afterwards; the DB also refuses to reopen or edit the shift.
  */
 export async function closeShift(input: { counted: string; note?: string }): Promise<{ success: true; shiftId: string } | Fail> {
-  const { session, role } = await requireCashierArea();
+  const session = await requireCan("cashier.desk");
+  const role = session.role as "cashier" | "super_admin";
   if (role !== "cashier") return { success: false, error: "Only the cashier can close their own shift" };
   const res = await closeShiftAs({ id: session.user.id, name: session.user.name, role }, input);
   return res.status === 200 ? { success: true, shiftId: res.body.shiftId } : { success: false, error: res.body.error };
@@ -268,13 +272,13 @@ export async function closeShift(input: { counted: string; note?: string }): Pro
 
 /** The cashier's own past shifts, newest first. */
 export async function listMyShifts(): Promise<ShiftSummary[]> {
-  const { session } = await requireCashierArea();
+  const session = await requireCan("cashier.desk");
   return loadShifts(and(eq(cashierShifts.cashierId, session.user.id)), 60);
 }
 
 /** Super Admin: shifts opened on a date (Lagos time), plus any still open. */
 export async function listShifts(date: string): Promise<ShiftSummary[]> {
-  const { role } = await requireCashierArea();
+  const { role } = await requireCan("cashier.desk");
   if (role !== "super_admin") return [];
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
   return loadShifts(
@@ -287,7 +291,7 @@ export async function listShifts(date: string): Promise<ShiftSummary[]> {
 
 /** Super Admin: shifts open longer than STALE_SHIFT_HOURS. */
 export async function listStaleShifts(): Promise<ShiftSummary[]> {
-  const { role } = await requireCashierArea();
+  const { role } = await requireCan("cashier.desk");
   if (role !== "super_admin") return [];
   return loadShifts(
     and(eq(cashierShifts.status, "open"), lt(cashierShifts.openedAt, new Date(Date.now() - STALE_SHIFT_HOURS * 3_600_000))),
@@ -298,7 +302,7 @@ export async function listStaleShifts(): Promise<ShiftSummary[]> {
 export async function getShiftReportView(shiftId: string): Promise<ShiftReportView | null> {
   const shift = await assertShiftAccess(shiftId);
   if (!shift) return null;
-  const { session } = await requireCashierArea();
+  const session = await requireCan("cashier.desk");
   const isOwner = shift.cashierId === session.user.id;
 
   if (shift.status === "closed") {
@@ -326,7 +330,8 @@ export async function getShiftReportView(shiftId: string): Promise<ShiftReportVi
 export async function sendShiftReport(
   shiftId: string,
 ): Promise<{ success: true; recipients: number; emailed: number; emailConfigured: boolean; emailError?: string } | Fail> {
-  const { session, role } = await requireCashierArea();
+  const session = await requireCan("cashier.desk");
+  const role = session.role as "cashier" | "super_admin";
   const shift = await assertShiftAccess(shiftId);
   if (!shift || shift.cashierId !== session.user.id) return { success: false, error: "Report not found" };
   if (shift.status !== "closed") return { success: false, error: "Close the shift before sending its report" };
@@ -416,7 +421,8 @@ export async function sendShiftReport(
 export async function listShiftReceipts(shiftId: string): Promise<ReceiptSummary[]> {
   const shift = await assertShiftAccess(shiftId);
   if (!shift) return [];
-  const { session, role } = await requireCashierArea();
+  const session = await requireCan("cashier.desk");
+  const role = session.role as "cashier" | "super_admin";
   const rows = await getCashierDb()
     .select({
       id: receipts.id,
@@ -453,7 +459,8 @@ export async function listShiftReceipts(shiftId: string): Promise<ReceiptSummary
  * the PDF GET itself having side effects (PDF viewers re-request freely).
  */
 export async function recordReceiptPrint(receiptId: string): Promise<{ success: true; printId: string; copy: number } | Fail> {
-  const { session, role } = await requireCashierArea();
+  const session = await requireCan("cashier.desk");
+  const role = session.role as "cashier" | "super_admin";
   const db = getCashierDb();
   const [r] = await db
     .select({ receiptNo: receipts.receiptNo, issuedBy: receipts.issuedBy })
@@ -531,7 +538,7 @@ function toCashierPatient(p: {
 }
 
 export async function searchPatientsForCashier(query: string): Promise<CashierPatient[]> {
-  await requireCashierArea();
+  await requireCan("cashier.desk");
   const words = query.trim().split(/\s+/).filter(Boolean).slice(0, 4);
   if (words.length === 0) return [];
   const rows = await getCashierDb()
@@ -550,9 +557,28 @@ export async function searchPatientsForCashier(query: string): Promise<CashierPa
   return rows.map(toCashierPatient);
 }
 
+export type DeskAwaitingFolder = AwaitingFolder & { patient: CashierPatient | null };
+
+/**
+ * Step 37: accounts reception opened that still owe their folder fee, each
+ * with the patient to bill and the folder, priced, so the desk only has to
+ * take the money.
+ */
+export async function listAwaitingFolderPayment(): Promise<DeskAwaitingFolder[]> {
+  await requireCan("cashier.desk");
+  const client = getCashierDb();
+  const queue = await awaitingFolderPayment(client);
+  const ids = queue.map((q) => q.patientId).filter((x): x is string => Boolean(x));
+  const rows = ids.length
+    ? await client.select(CASHIER_PATIENT_COLUMNS).from(patients).innerJoin(accounts, eq(patients.accountId, accounts.id)).where(inArray(patients.id, ids))
+    : [];
+  const byId = new Map(rows.map((r) => [r.id, toCashierPatient(r)]));
+  return queue.map((q) => ({ ...q, patient: q.patientId ? byId.get(q.patientId) ?? null : null }));
+}
+
 /** The patient's own payment history (all their receipts), shown when a patient is picked. */
 export async function getPatientReceiptHistory(patientId: string): Promise<ReceiptSummary[]> {
-  await requireCashierArea();
+  await requireCan("cashier.desk");
   const rows = await getCashierDb()
     .select({
       id: receipts.id,
@@ -575,7 +601,7 @@ export async function getPatientReceiptHistory(patientId: string): Promise<Recei
 }
 
 export async function getSaleCatalogue(): Promise<SaleCategory[]> {
-  await requireCashierArea();
+  await requireCan("cashier.desk");
   const db = getCashierDb();
   const [cats, rows] = await Promise.all([
     db
@@ -614,7 +640,7 @@ export async function getSaleCatalogue(): Promise<SaleCategory[]> {
 }
 
 export async function getCashierDrugs(): Promise<CashierDrugItem[]> {
-  await requireCashierArea();
+  await requireCan("cashier.desk");
   try {
     const rows = await mainDb
       .select({
@@ -670,7 +696,7 @@ export async function getCashierDrugs(): Promise<CashierDrugItem[]> {
 
 /** The account a picked patient bills to: number, sponsor and balance, for the desk. */
 export async function getDeskAccount(accountId: string): Promise<AccountSummary | null> {
-  await requireCashierArea();
+  await requireCan("cashier.desk");
   if (!/^[0-9a-f-]{36}$/i.test(accountId)) return null;
   const summary = await getAccountSummary(getCashierDb(), accountId);
   return summary?.account ?? null;
@@ -678,7 +704,8 @@ export async function getDeskAccount(accountId: string): Promise<AccountSummary 
 
 /** "Post to account": the sale goes on the patient's account as charges. No receipt, no cash. */
 export async function postSaleToAccount(input: unknown): Promise<{ success: true; hospitalNo: string; totalKobo: number; stockWarnings: string[] } | Fail> {
-  const { session, role } = await requireCashierArea();
+  const session = await requireCan("cashier.desk");
+  const role = session.role as "cashier" | "super_admin";
   const res = await postSaleToAccountAs({ id: session.user.id, name: session.user.name, role }, input);
   return res.status === 200
     ? { success: true, hospitalNo: res.body.hospitalNo, totalKobo: res.body.totalKobo, stockWarnings: res.body.stockWarnings }
@@ -687,7 +714,8 @@ export async function postSaleToAccount(input: unknown): Promise<{ success: true
 
 /** A deposit or payment onto an account: a receipt for the cash plus the account credit. */
 export async function recordAccountPayment(input: unknown): Promise<{ success: true; receiptId: string; receiptNo: string } | Fail> {
-  const { session, role } = await requireCashierArea();
+  const session = await requireCan("cashier.desk");
+  const role = session.role as "cashier" | "super_admin";
   const res = await recordAccountPaymentAs({ id: session.user.id, name: session.user.name, role }, input);
   return res.status === 200 ? { success: true, ...res.body } : { success: false, error: res.body.error };
 }
@@ -697,7 +725,7 @@ export async function recordAccountPayment(input: unknown): Promise<{ success: t
 // ---------------------------------------------------------------------------
 
 export async function searchBillingAccounts(query: string): Promise<AccountSearchResult[]> {
-  await requireCashierArea();
+  await requireCan("cashier.desk");
   if (query.trim().length < 2) return [];
   return searchAccounts(getCashierDb(), query);
 }
@@ -711,7 +739,7 @@ export type BillingAccountView = {
 };
 
 export async function getBillingAccount(accountId: string): Promise<BillingAccountView | null> {
-  await requireCashierArea();
+  await requireCan("cashier.desk");
   if (!/^[0-9a-f-]{36}$/i.test(accountId)) return null;
   const db = getCashierDb();
   const summary = await getAccountSummary(db, accountId);

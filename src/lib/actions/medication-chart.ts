@@ -3,7 +3,7 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { formRecords, medicationAdministrations } from "@/db/schema";
-import { requireStaff } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { logEvent, type ActorRole } from "@/lib/activity";
 import { prescriptionDataSchema } from "@/lib/validators/prescription";
 import { doseItemKey, recordDoseSchema, type DoseSlot, type RecordDoseInput } from "@/lib/validators/medication-chart";
@@ -18,7 +18,7 @@ export type DoseEntry = {
 };
 
 export async function getDoseEntries(formRecordId: string, date: string): Promise<DoseEntry[]> {
-  await requireStaff();
+  await requireCan("clinical.read");
   const rows = await db
     .select()
     .from(medicationAdministrations)
@@ -36,7 +36,7 @@ export async function getDoseEntries(formRecordId: string, date: string): Promis
 export async function recordDose(
   input: RecordDoseInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const session = await requireStaff();
+  const session = await requireCan("medication.administer");
   const parsed = recordDoseSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid entry" };
   const { formRecordId, itemId, date, slot, given } = parsed.data;
@@ -94,7 +94,7 @@ export async function recordDose(
 
 /** Undo a mistaken entry so the dose shows as not yet charted again. */
 export async function clearDose(input: { formRecordId: string; itemId: string; date: string; slot: DoseSlot }): Promise<void> {
-  const session = await requireStaff();
+  const session = await requireCan("medication.administer");
   const { formRecordId, itemId, date, slot } = input;
   const actorLabel = session.user.name;
   const actorRole = (session.user as { role?: ActorRole }).role ?? null;

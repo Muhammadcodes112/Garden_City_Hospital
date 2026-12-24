@@ -4,6 +4,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { expenses, formRecords, inventoryItems, patients, receipts, stockBatches, stockMovements, stockTakeLines, stockTakes, user } from "@/db/schema";
 import { logEvent, type ActorRole } from "@/lib/activity";
 import { lagosToday, type Client } from "@/lib/accounts";
+import { prescriptionForDispensary } from "@/lib/patient-summary";
 import { formatKobo } from "@/lib/money";
 import { formatReceiptNo } from "@/lib/validators/cashier";
 import { DISPENSE_UNITS, MOVEMENT_LABELS, unitLabel, type DispenseUnit, type MovementKind } from "@/lib/stock-labels";
@@ -660,7 +661,19 @@ export type DispenseQueueItem = {
   patientId: string;
   patientName: string;
   hospitalNo: string;
-  items: { key: string; drugId: string | null; name: string; prescribed: string; quantity: number; isStocked: boolean; onHand: number | null }[];
+  /** Step 37: shown beside the drugs. The pharmacy sees allergies, never the rest of the record. */
+  allergies: string;
+  items: {
+    key: string;
+    drugId: string | null;
+    name: string;
+    /** "500mg · BD · 5 days · oral" */
+    directions: string;
+    prescribed: string;
+    quantity: number;
+    isStocked: boolean;
+    onHand: number | null;
+  }[];
 };
 
 /** Completed prescriptions of the last `days` days that the pharmacy hasn't dispensed yet. */
@@ -674,6 +687,7 @@ export async function getDispenseQueue(client: Client, days = 14): Promise<Dispe
       patientId: patients.id,
       patientName: sql<string>`trim(${patients.firstNames} || ' ' || ${patients.surname})`,
       hospitalNo: patients.hospitalNumber,
+      allergies: patients.allergies,
     })
     .from(formRecords)
     .innerJoin(patients, eq(formRecords.patientId, patients.id))
@@ -688,27 +702,30 @@ export async function getDispenseQueue(client: Client, days = 14): Promise<Dispe
     )
     .orderBy(desc(formRecords.completedAt))
     .limit(100);
-  type Item = { id?: string; inventoryItemId?: string; drugName?: string; strength?: string; quantity?: string };
-  const drugIds = [...new Set(rows.flatMap((r) => ((r.data as { items?: Item[] }).items ?? []).map((i) => i.inventoryItemId).filter((x): x is string => Boolean(x))))];
+  // Step 37: the form passes through the dispensary serialiser; nothing else of it leaves this function.
+  const rx = rows.map((r) => ({ ...r, ...prescriptionForDispensary(r.data, { allergies: r.allergies }) }));
+  const drugIds = [...new Set(rx.flatMap((r) => r.items.map((i) => i.inventoryItemId).filter((x): x is string => Boolean(x))))];
   const drugs = drugIds.length
     ? new Map((await client.select({ id: inventoryItems.id, isStocked: inventoryItems.isStocked }).from(inventoryItems).where(inArray(inventoryItems.id, drugIds))).map((d) => [d.id, d.isStocked]))
     : new Map<string, boolean>();
   const onHand = await onHandByDrug(client, drugIds);
-  return rows
+  return rx
     .map((r) => ({
       prescriptionId: r.id,
       completedAt: (r.completedAt ?? new Date()).toISOString(),
       patientId: r.patientId,
       patientName: r.patientName,
       hospitalNo: r.hospitalNo,
-      items: ((r.data as { items?: Item[] }).items ?? [])
-        .filter((i) => i.drugName?.trim() || i.inventoryItemId)
-        .map((i, n) => ({
-          key: i.id ?? String(n),
+      allergies: r.allergies,
+      items: r.items
+        .filter((i) => i.drugName.trim() || i.inventoryItemId)
+        .map((i) => ({
+          key: i.key,
           drugId: i.inventoryItemId && drugs.has(i.inventoryItemId) ? i.inventoryItemId : null,
           name: [i.drugName, i.strength].filter(Boolean).join(" ").trim() || "Unnamed drug",
-          prescribed: i.quantity ?? "",
-          quantity: Math.max(0, parseInt(i.quantity ?? "", 10) || 0),
+          directions: [i.dose, i.frequency, i.duration, i.route].filter((x) => x.trim()).join(" · "),
+          prescribed: i.quantity,
+          quantity: Math.max(0, parseInt(i.quantity, 10) || 0),
           isStocked: i.inventoryItemId ? drugs.get(i.inventoryItemId) ?? false : false,
           onHand: i.inventoryItemId ? onHand.get(i.inventoryItemId) ?? 0 : null,
         })),

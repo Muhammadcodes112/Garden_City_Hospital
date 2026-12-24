@@ -8,8 +8,10 @@ import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
 import { AuthLayout } from "@/components/layout/auth-layout";
 import { authClient } from "@/lib/auth-client";
+import { publicRoute } from "@/lib/route-declaration";
 
 export default function SignInPage() {
+  publicRoute("the sign-in form");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);

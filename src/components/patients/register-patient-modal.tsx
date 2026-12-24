@@ -34,9 +34,11 @@ type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onRegistered: () => void;
+  /** Step 37: reception registers but doesn't write clinical fields; the server drops them anyway. */
+  clinical?: boolean;
 };
 
-export function RegisterPatientModal({ open, onOpenChange, onRegistered }: Props) {
+export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinical = false }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [scheme, setScheme] = useState<SchemeFormValue>(EMPTY_SCHEME);
   const [accountMode, setAccountMode] = useState<AccountMode>("new");
@@ -499,6 +501,8 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered }: Props
 
           {/* Medical Profile & Allergies */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {clinical ? (
+            <>
             <div>
               <Label className="text-xs font-semibold">Blood Group</Label>
               <select
@@ -552,10 +556,13 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered }: Props
                 className="mt-1 h-9 text-xs"
               />
             </div>
+            </>
+            ) : null}
             <SchemeFields value={scheme} onChange={setScheme} withBillingBalance={accountMode === "new"} />
           </div>
 
           {/* Allergies Box */}
+          {clinical ? (
           <div>
             <Label className="text-xs font-semibold text-rose-600 dark:text-rose-400">
               Medical Allergies &amp; Sensitivities
@@ -567,6 +574,7 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered }: Props
               className="mt-1 h-9 text-xs border-rose-300 dark:border-rose-800"
             />
           </div>
+          ) : null}
 
           <DialogFooter className="pt-2 gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>

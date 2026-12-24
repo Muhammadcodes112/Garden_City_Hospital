@@ -3,7 +3,7 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { formRecords, inventoryItems, patients } from "@/db/schema";
-import { requireStaff } from "@/lib/authz";
+import { allows, requireCan } from "@/lib/authz";
 import { logEvent, countChangedFields, type ActorRole } from "@/lib/activity";
 import {
   defaultPrescriptionData,
@@ -22,6 +22,10 @@ export type PrescriptionFormBundle = {
   status: "draft" | "completed";
   updatedAt: string;
   savedSignatureUrl: string | null;
+  /** Step 37: false for a nurse, who reads the form but cannot change it. */
+  canEdit: boolean;
+  /** Step 37: a nurse records doses on the medication chart; a doctor reads it. */
+  canAdminister: boolean;
   patient: {
     id: string;
     surname: string;
@@ -36,7 +40,7 @@ export type PrescriptionFormBundle = {
 };
 
 export async function createPrescriptionDraftRecord(): Promise<{ recordId: string }> {
-  const session = await requireStaff();
+  const session = await requireCan("clinical.write");
   const { patientId } = await createDraftPatient();
   const data = defaultPrescriptionData();
   const savedSignatureUrl = await getSavedSignatureUrl(session.user.id);
@@ -78,7 +82,7 @@ export async function createPrescriptionDraftRecord(): Promise<{ recordId: strin
 export async function getPrescriptionFormRecord(
   recordId: string,
 ): Promise<PrescriptionFormBundle | null> {
-  const session = await requireStaff();
+  const session = await requireCan("clinical.read");
   const rows = await db
     .select({
       recordId: formRecords.id,
@@ -107,6 +111,8 @@ export async function getPrescriptionFormRecord(
     status: row.status,
     updatedAt: row.updatedAt.toISOString(),
     savedSignatureUrl: await getSavedSignatureUrl(session.user.id),
+    canEdit: allows(session.role, "clinical.write"),
+    canAdminister: allows(session.role, "medication.administer"),
     data: prescriptionDataSchema.parse(row.data),
     patient: {
       id: row.patientId,
@@ -130,7 +136,7 @@ export type SavePrescriptionFormInput = {
 export async function savePrescriptionForm(
   input: SavePrescriptionFormInput,
 ): Promise<{ updatedAt: string }> {
-  const session = await requireStaff();
+  const session = await requireCan("clinical.write");
   const patientParsed = draftPatientSchema.parse(input.patient);
   const dataParsed = prescriptionDataSchema.parse(input.data);
 
@@ -177,8 +183,8 @@ export async function savePrescriptionForm(
 export async function completePrescriptionForm(
   input: SavePrescriptionFormInput,
 ): Promise<{ success: true; updatedAt: string } | { success: false; error: string }> {
+  const session = await requireCan("clinical.write");
   try {
-    const session = await requireStaff();
 
     const patientResult = patientSchema.safeParse(input.patient);
     if (!patientResult.success) {
@@ -233,7 +239,7 @@ export async function completePrescriptionForm(
       // Step 29: the drugs' charge on the patient's account, when the hospital has turned it on.
       await autopostCompletedForm(
         tx,
-        { id: session.user.id, name: session.user.name, role: (session.user as { role?: ActorRole }).role ?? "admin" },
+        { id: session.user.id, name: session.user.name, role: session.role },
         { recordId: input.recordId, type: "prescription", patientId: input.patient.id, data: dataParsed },
       );
       return row;
@@ -282,7 +288,7 @@ const COMMON_DRUGS = [
 ];
 
 export async function getDrugAutocompleteSuggestions(query: string): Promise<string[]> {
-  await requireStaff();
+  await requireCan("clinical.write");
   const q = query.trim().toLowerCase();
   if (!q) return COMMON_DRUGS.slice(0, 10);
 

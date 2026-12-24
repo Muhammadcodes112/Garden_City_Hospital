@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
-import { requireUser } from "@/lib/authz";
+import { requireRole } from "@/lib/authz";
 import { db } from "@/db";
 import { appointments, doctors } from "@/db/schema";
 
@@ -15,8 +15,8 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const session = await requireRole("patient");
   try {
-    const session = await requireUser();
     const { id } = await params;
 
     const [row] = await db

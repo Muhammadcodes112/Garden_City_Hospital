@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireStaff } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { getMessageUpdatesSince, listMessagePeople, serializeMessages } from "@/lib/messages";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const session = await requireStaff();
+  const session = await requireCan("messages");
 
   const meId = session.user.id;
   const sinceParam = req.nextUrl.searchParams.get("since");

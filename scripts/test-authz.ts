@@ -45,7 +45,7 @@ function assertEqual(actual: unknown, expected: unknown, message: string) {
   }
 }
 
-async function createAccount(role: "patient" | "admin" | "super_admin", label: string) {
+async function createAccount(role: "patient" | "doctor" | "super_admin", label: string) {
   const email = `authz-${label}-${RUN_ID}@test-authz.invalid`;
   const password = "TestPassw0rd!23";
 
@@ -92,13 +92,13 @@ async function main() {
 
   console.log("Creating test accounts...");
   const patient = await createAccount("patient", "patient");
-  const admin = await createAccount("admin", "admin");
+  const admin = await createAccount("doctor", "admin");
   const superAdminActor = await createAccount("super_admin", "superactor");
   // 2FA flipped on directly (DB column) so this account can legitimately
   // promote others — the route checks the TARGET's 2FA, not the actor's.
   await db.update(userTable).set({ twoFactorEnabled: true }).where(eq(userTable.id, superAdminActor.userId));
 
-  const promotionTarget = await createAccount("admin", "promotee"); // no 2FA
+  const promotionTarget = await createAccount("doctor", "promotee"); // no 2FA
   console.log(`  patient:            ${patient.email}`);
   console.log(`  admin:              ${admin.email}`);
   console.log(`  super_admin (actor):${superAdminActor.email}`);
@@ -125,7 +125,7 @@ async function main() {
     "GET /api/admin/access-code (closest existing proxy for \"activity log\" — no dedicated activity-log route exists yet, see Section A)",
   );
   assertEqual(
-    await fetchStatus(`/api/admin/users/${randomRecordId}/role`, patient.cookie, { method: "POST", body: JSON.stringify({ role: "admin", reason: "x" }) }),
+    await fetchStatus(`/api/admin/users/${randomRecordId}/role`, patient.cookie, { method: "POST", body: JSON.stringify({ role: "doctor", reason: "x" }) }),
     403,
     "POST /api/admin/users/[id]/role (user management)",
   );
@@ -138,7 +138,7 @@ async function main() {
   assertEqual(await fetchStatus("/api/admin/users", admin.cookie), 403, "GET /api/admin/users");
   assertEqual(await fetchStatus("/api/admin/access-code", admin.cookie), 403, "GET /api/admin/access-code");
   assertEqual(
-    await fetchStatus(`/api/admin/users/${randomRecordId}/role`, admin.cookie, { method: "POST", body: JSON.stringify({ role: "admin", reason: "x" }) }),
+    await fetchStatus(`/api/admin/users/${randomRecordId}/role`, admin.cookie, { method: "POST", body: JSON.stringify({ role: "doctor", reason: "x" }) }),
     403,
     "POST /api/admin/users/[id]/role",
   );
@@ -154,7 +154,7 @@ async function main() {
   assertEqual(
     await fetchStatus(`/api/admin/users/${superAdminActor.userId}/role`, superAdminActor.cookie, {
       method: "POST",
-      body: JSON.stringify({ role: "admin", reason: "trying to self-demote" }),
+      body: JSON.stringify({ role: "doctor", reason: "trying to self-demote" }),
     }),
     403,
     "POST .../role targeting own account",
@@ -204,7 +204,7 @@ async function main() {
   const demoteRes = await fetch(`${BASE_URL}/api/admin/users/${promotionTarget.userId}/role`, {
     method: "POST",
     headers: { cookie: superAdminActor.cookie, "Content-Type": "application/json" },
-    body: JSON.stringify({ role: "admin", reason: "test: demotion session revocation" }),
+    body: JSON.stringify({ role: "doctor", reason: "test: demotion session revocation" }),
   });
   assertEqual(demoteRes.status, 200, "POST .../role demotion succeeds");
 

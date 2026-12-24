@@ -359,6 +359,8 @@ export async function issueReceiptAs(
     }
     // The drugs leave the pharmacy with this receipt (FEFO); a void puts them back.
     const stock = await dispenseStock(tx, actor, { lines: drugLines(v.lines), receiptId: r!.id, patientId: v.patientId });
+    // Step 37: a receipt for the account's registration folder is the folder fee.
+    if (v.patientId) await settleRegistrationFee(tx, actor, v.patientId, priced.lines, r!);
     return { ...r!, stockWarnings: stock.warnings };
   });
 
@@ -366,6 +368,51 @@ export async function issueReceiptAs(
     status: 200,
     body: { receiptId: created.id, receiptNo: formatReceiptNo(created.receiptNo), onAccountKobo, stockWarnings: created.stockWarnings },
   };
+}
+
+/**
+ * Step 37: reception opens the account; the cashier takes the folder fee.
+ * When a receipt for a patient carries their account's registration folder
+ * (or, for an account opened without one, any "Registration" service) while
+ * the account still owes it, the account is marked paid and linked to the
+ * receipt. Voiding that receipt puts it back (voidReceiptAs).
+ */
+async function settleRegistrationFee(
+  tx: Tx,
+  actor: Actor,
+  patientId: string,
+  lines: { serviceId: string | null }[],
+  receipt: { id: string; receiptNo: number },
+): Promise<void> {
+  const [acc] = await tx
+    .select({ id: accounts.id, hospitalNo: accounts.hospitalNo, folderServiceId: accounts.folderServiceId, paid: accounts.registrationPaid })
+    .from(patients)
+    .innerJoin(accounts, eq(patients.accountId, accounts.id))
+    .where(eq(patients.id, patientId));
+  if (!acc || acc.paid) return;
+  const serviceIds = lines.map((l) => l.serviceId).filter((x): x is string => Boolean(x));
+  if (!serviceIds.length) return;
+  let isFolder = acc.folderServiceId ? serviceIds.includes(acc.folderServiceId) : false;
+  if (!isFolder && !acc.folderServiceId) {
+    const [hit] = await tx
+      .select({ id: services.id })
+      .from(services)
+      .innerJoin(serviceCategories, eq(services.categoryId, serviceCategories.id))
+      .where(and(inArray(services.id, serviceIds), sql`${serviceCategories.name} ILIKE 'registration%'`));
+    isFolder = Boolean(hit);
+  }
+  if (!isFolder) return;
+  await tx.update(accounts).set({ registrationPaid: true, registrationReceiptId: receipt.id }).where(eq(accounts.id, acc.id));
+  await logEvent({
+    tx,
+    category: "billing",
+    action: "account.registration_paid",
+    summary: `${actor.name} took the folder fee for account ${acc.hospitalNo} on receipt ${formatReceiptNo(receipt.receiptNo)}`,
+    ...actorFields(actor),
+    targetType: "account",
+    targetId: acc.id,
+    metadata: { receiptId: receipt.id, receiptNo: receipt.receiptNo },
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -572,6 +619,8 @@ export async function voidReceiptAs(
       targetId: receiptId,
       metadata: { receiptNo: r.receiptNo, totalKobo: r.totalKobo, reason: trimmed, privileged, issuedBy: r.issuedBy, shiftId: r.shiftId },
     });
+    // Step 37: voiding the folder-fee receipt puts the account back on the desk as awaiting payment.
+    await tx.update(accounts).set({ registrationPaid: false, registrationReceiptId: null }).where(eq(accounts.registrationReceiptId, receiptId));
     // A deposit/payment receipt takes its account credit with it.
     await voidEntriesForReceipt(tx, actor, receiptId, formatReceiptNo(r.receiptNo), trimmed);
     // Drugs sold on it go back to the batches they came from.

@@ -1,4 +1,4 @@
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { listClaimLines, parseClaimFilter } from "@/lib/claims";
 import { formatReceiptNo } from "@/lib/validators/cashier";
 
@@ -17,7 +17,7 @@ function naira(kobo: number): string {
 
 /** CSV of the Claims view for the same filter, for invoicing a scheme. */
 export async function GET(request: Request) {
-  await requireSuperAdmin();
+  await requireCan("management");
   const { searchParams } = new URL(request.url);
   const filter = parseClaimFilter({ scheme: searchParams.get("scheme"), from: searchParams.get("from"), to: searchParams.get("to") });
   const lines = await listClaimLines(filter);

@@ -3,7 +3,7 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { formRecords, patients } from "@/db/schema";
-import { requireStaff } from "@/lib/authz";
+import { allows, requireCan } from "@/lib/authz";
 import { logEvent, countChangedFields, type ActorRole } from "@/lib/activity";
 import {
   defaultLabRequestData,
@@ -22,6 +22,8 @@ export type LabFormBundle = {
   status: "draft" | "completed";
   updatedAt: string;
   savedSignatureUrl: string | null;
+  /** Step 37: false for a nurse, who reads the form but cannot change it. */
+  canEdit: boolean;
   patient: {
     id: string;
     surname: string;
@@ -36,7 +38,7 @@ export type LabFormBundle = {
 };
 
 export async function createLabDraftRecord(): Promise<{ recordId: string }> {
-  const session = await requireStaff();
+  const session = await requireCan("clinical.write");
   const { patientId } = await createDraftPatient();
   const data = defaultLabRequestData();
   const savedSignatureUrl = await getSavedSignatureUrl(session.user.id);
@@ -76,7 +78,7 @@ export async function createLabDraftRecord(): Promise<{ recordId: string }> {
 }
 
 export async function getLabFormRecord(recordId: string): Promise<LabFormBundle | null> {
-  const session = await requireStaff();
+  const session = await requireCan("clinical.read");
   const rows = await db
     .select({
       recordId: formRecords.id,
@@ -105,6 +107,7 @@ export async function getLabFormRecord(recordId: string): Promise<LabFormBundle 
     status: row.status,
     updatedAt: row.updatedAt.toISOString(),
     savedSignatureUrl: await getSavedSignatureUrl(session.user.id),
+    canEdit: allows(session.role, "clinical.write"),
     data: labRequestDataSchema.parse(row.data),
     patient: {
       id: row.patientId,
@@ -127,7 +130,7 @@ export type SaveLabFormInput = {
 };
 
 export async function saveLabForm(input: SaveLabFormInput): Promise<{ updatedAt: string }> {
-  const session = await requireStaff();
+  const session = await requireCan("clinical.write");
   const patientParsed = draftPatientSchema.parse(input.patient);
   const dataParsed = labRequestDataSchema.parse(input.data);
 
@@ -174,8 +177,8 @@ export async function saveLabForm(input: SaveLabFormInput): Promise<{ updatedAt:
 export async function completeLabForm(
   input: SaveLabFormInput,
 ): Promise<{ success: true; updatedAt: string } | { success: false; error: string }> {
+  const session = await requireCan("clinical.write");
   try {
-    const session = await requireStaff();
 
     const patientResult = patientSchema.safeParse(input.patient);
     if (!patientResult.success) {
@@ -221,7 +224,7 @@ export async function completeLabForm(
       // Step 29: the tests' charge on the patient's account, when the hospital has turned it on.
       await autopostCompletedForm(
         tx,
-        { id: session.user.id, name: session.user.name, role: (session.user as { role?: ActorRole }).role ?? "admin" },
+        { id: session.user.id, name: session.user.name, role: session.role },
         { recordId: input.recordId, type: "lab", patientId: input.patient.id, data: dataParsed },
       );
       return row;

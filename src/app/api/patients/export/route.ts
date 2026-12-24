@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireStaff } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { db } from "@/db";
 import { patients } from "@/db/schema";
 import { gte, lte, and, eq, desc, sql } from "drizzle-orm";
 
 export async function GET(req: NextRequest) {
-  await requireStaff();
+  await requireCan("patients.export");
 
   const { searchParams } = new URL(req.url);
   const startDate = searchParams.get("startDate");

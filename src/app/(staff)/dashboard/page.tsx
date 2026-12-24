@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { AlertTriangle } from "lucide-react";
-import { getRole, requireStaff } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
+import { getMyOpenShift } from "@/lib/actions/cashier";
+import { loadRoleDashboard } from "@/lib/role-dashboards";
+import { RoleDashboardView } from "@/components/dashboard/role-dashboard";
 import { getStaleShiftCount } from "@/lib/actions/cash-metrics";
 import { STALE_SHIFT_HOURS } from "@/lib/cashier-policy";
 import { getDashboardStats, listRecentFormRecords, listRecentPatientFiles } from "@/lib/dashboard";
@@ -10,8 +13,14 @@ import { formatDate } from "@/lib/date";
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
-  const session = await requireStaff();
+  const session = await requireCan("dashboard");
   const userName = session.user.name ?? session.user.email;
+
+  // Step 37: every role but super admin gets its own dashboard.
+  if (session.role !== "super_admin") {
+    const data = await loadRoleDashboard(session.role, session.user.id, getMyOpenShift);
+    return <RoleDashboardView data={data} userName={userName} todayLabel={formatDate(new Date())} />;
+  }
 
   const [stats, recentForms, recentPatientFiles] = await Promise.all([
     getDashboardStats(),
@@ -21,14 +30,12 @@ export default async function DashboardPage() {
 
   const todayLabel = formatDate(new Date());
 
-  // Super Admins see cashier shifts left open too long. Never let this break the dashboard.
+  // Cashier shifts left open too long. Never let this break the dashboard.
   let staleShifts = 0;
-  if (getRole(session) === "super_admin") {
-    try {
-      staleShifts = await getStaleShiftCount();
-    } catch (err) {
-      console.error("Stale shift check failed:", err);
-    }
+  try {
+    staleShifts = await getStaleShiftCount();
+  } catch (err) {
+    console.error("Stale shift check failed:", err);
   }
 
   return (

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireStaff } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { db } from "@/db";
 import { inventoryItems } from "@/db/schema";
 import { eq } from "drizzle-orm";
@@ -8,7 +8,7 @@ export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  await requireStaff();
+  await requireCan("stock.manage");
 
   const { id } = await params;
 
@@ -48,7 +48,7 @@ export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  await requireStaff();
+  await requireCan("stock.manage");
 
   const { id } = await params;
 

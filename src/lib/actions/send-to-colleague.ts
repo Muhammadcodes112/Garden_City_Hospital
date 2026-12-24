@@ -3,7 +3,8 @@
 import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { formRecords, patients, user } from "@/db/schema";
-import { STAFF_ROLES, requireStaff } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
+import { PERMISSIONS } from "@/lib/permissions";
 import {
   sendPatientFilesToColleaguesSchema,
   sendRecordToColleaguesSchema,
@@ -20,7 +21,7 @@ export type ActiveAdmin = { id: string; name: string; email: string; isSuperAdmi
 
 /** Every active (non-banned, non-deleted) admin except the caller — the colleague picker's roster. */
 export async function listActiveAdmins(): Promise<ActiveAdmin[]> {
-  const session = await requireStaff();
+  const session = await requireCan("clinical.read");
   const rows = await db
     .select({ id: user.id, name: user.name, email: user.email, role: user.role })
     .from(user)
@@ -29,14 +30,14 @@ export async function listActiveAdmins(): Promise<ActiveAdmin[]> {
         ne(user.id, session.user.id),
         eq(user.banned, false),
         isNull(user.deletedAt),
-        inArray(user.role, [...STAFF_ROLES]),
+        inArray(user.role, [...PERMISSIONS["clinical.read"]]),
       ),
     );
   return rows.map((r) => ({ id: r.id, name: r.name, email: r.email, isSuperAdmin: r.role === "super_admin" }));
 }
 
 export async function sendRecordToColleagues(input: SendRecordToColleaguesInput): Promise<{ count: number }> {
-  const session = await requireStaff();
+  const session = await requireCan("clinical.read");
   const meId = session.user.id;
   const parsed = sendRecordToColleaguesSchema.parse(input);
 
@@ -46,7 +47,7 @@ export async function sendRecordToColleagues(input: SendRecordToColleaguesInput)
   const recipientRows = await db
     .select({ id: user.id, banned: user.banned, deletedAt: user.deletedAt })
     .from(user)
-    .where(and(inArray(user.id, parsed.recipientUserIds), inArray(user.role, [...STAFF_ROLES])));
+    .where(and(inArray(user.id, parsed.recipientUserIds), inArray(user.role, [...PERMISSIONS["clinical.read"]])));
   const recipientIds = recipientRows.filter((r) => r.id !== meId && !r.banned && !r.deletedAt).map((r) => r.id);
   if (recipientIds.length === 0) throw new Error("No valid recipients selected");
 
@@ -88,7 +89,7 @@ export async function sendRecordToColleagues(input: SendRecordToColleaguesInput)
 export async function sendRecordsToColleagues(
   input: SendRecordsToColleaguesInput,
 ): Promise<{ count: number }> {
-  const session = await requireStaff();
+  const session = await requireCan("clinical.read");
   const meId = session.user.id;
   const parsed = sendRecordsToColleaguesSchema.parse(input);
 
@@ -101,7 +102,7 @@ export async function sendRecordsToColleagues(
   const recipientRows = await db
     .select({ id: user.id, banned: user.banned, deletedAt: user.deletedAt })
     .from(user)
-    .where(and(inArray(user.id, parsed.recipientUserIds), inArray(user.role, [...STAFF_ROLES])));
+    .where(and(inArray(user.id, parsed.recipientUserIds), inArray(user.role, [...PERMISSIONS["clinical.read"]])));
   const recipientIds = recipientRows.filter((r) => r.id !== meId && !r.banned && !r.deletedAt).map((r) => r.id);
   if (recipientIds.length === 0) throw new Error("No valid recipients selected");
 
@@ -141,7 +142,7 @@ export async function sendRecordsToColleagues(
 export async function sendPatientFilesToColleagues(
   input: SendPatientFilesToColleaguesInput,
 ): Promise<{ count: number }> {
-  const session = await requireStaff();
+  const session = await requireCan("clinical.read");
   const meId = session.user.id;
   const parsed = sendPatientFilesToColleaguesSchema.parse(input);
 
@@ -154,7 +155,7 @@ export async function sendPatientFilesToColleagues(
   const recipientRows = await db
     .select({ id: user.id, banned: user.banned, deletedAt: user.deletedAt })
     .from(user)
-    .where(and(inArray(user.id, parsed.recipientUserIds), inArray(user.role, [...STAFF_ROLES])));
+    .where(and(inArray(user.id, parsed.recipientUserIds), inArray(user.role, [...PERMISSIONS["clinical.read"]])));
   const recipientIds = recipientRows.filter((r) => r.id !== meId && !r.banned && !r.deletedAt).map((r) => r.id);
   if (recipientIds.length === 0) throw new Error("No valid recipients selected");
 

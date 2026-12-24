@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import {
   getActivitySignals,
   getActivityFilterMeta,
@@ -44,7 +44,7 @@ async function ActivityTab() {
 }
 
 export default async function SettingsPage(props: { searchParams: Promise<{ tab?: string }> }) {
-  await requireSuperAdmin();
+  await requireCan("management");
   const { tab: requested } = await props.searchParams;
   const tab: TabId = TABS.some((t) => t.id === requested) ? (requested as TabId) : "users";
 

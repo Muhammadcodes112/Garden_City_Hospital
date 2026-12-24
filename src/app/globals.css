@@ -44,23 +44,26 @@
   /* Cashier desk scheme chips and status text. Every text/fill pair here is
      checked for 4.5:1 contrast in both themes. */
   --scheme-kachma-tint: #fbf1dd;
-  --scheme-kachma-line: #e8dcc2;
+  --scheme-kachma-line: #8a5a00;
   --scheme-kachma-text: #8a5a00;
   --scheme-kachma-solid: #8a5a00;
-  --scheme-nhis-tint: #e5eef8;
-  --scheme-nhis-line: #c7d9ee;
-  --scheme-nhis-text: #17528f;
-  --scheme-nhis-solid: #1a5fa8;
-  /* Patient scheme chips (Step 25): company, self-paying, and an expired scheme. */
-  --scheme-company-tint: #e6f1ea;
-  --scheme-company-line: #bcd9c6;
-  --scheme-company-text: #086639;
-  --scheme-self-tint: #f1f5f9;
-  --scheme-self-line: #d5dce5;
-  --scheme-self-text: #334155;
-  --scheme-billing-tint: #f1ecfb;
-  --scheme-billing-line: #d9cdf2;
-  --scheme-billing-text: #5b2f9e;
+  /* Step 38: one colour per cover, used identically everywhere. The line
+     (border and dot) is the cover's own colour; the text is that colour too,
+     except Cash and Corporate, whose colours are 3.7:1 on their tint: their
+     text is a darker shade of the same hue. */
+  --scheme-nhis-tint: #e6f1ea;
+  --scheme-nhis-line: #086639;
+  --scheme-nhis-text: #086639;
+  --scheme-nhis-solid: #086639;
+  --scheme-company-tint: #fcefe4;
+  --scheme-company-line: #c2600c;
+  --scheme-company-text: #9a4a08;
+  --scheme-self-tint: #f1f2f1;
+  --scheme-self-line: #767e7a;
+  --scheme-self-text: #5c6360;
+  --scheme-billing-tint: #e7eff8;
+  --scheme-billing-line: #1a5fa8;
+  --scheme-billing-text: #1a5fa8;
   --scheme-expired-tint: #fde8e8;
   --scheme-expired-line: #f2c0c0;
   --scheme-expired-text: #a11a1a;
@@ -102,20 +105,20 @@
   --ring: #12a352;
 
   --scheme-kachma-tint: #3a2a0c;
-  --scheme-kachma-line: #6b4e16;
+  --scheme-kachma-line: #8a5a00;
   --scheme-kachma-text: #f2c46d;
-  --scheme-nhis-tint: #10243d;
-  --scheme-nhis-line: #24466f;
-  --scheme-nhis-text: #a8cbf2;
-  --scheme-company-tint: #0d2a1b;
-  --scheme-company-line: #1f5a3a;
-  --scheme-company-text: #86dcaa;
-  --scheme-self-tint: #1e293b;
-  --scheme-self-line: #334155;
-  --scheme-self-text: #cbd5e1;
-  --scheme-billing-tint: #241a3a;
-  --scheme-billing-line: #44336b;
-  --scheme-billing-text: #cdb8f5;
+  --scheme-nhis-tint: #0d2a1b;
+  --scheme-nhis-line: #086639;
+  --scheme-nhis-text: #86dcaa;
+  --scheme-company-tint: #3a1f0b;
+  --scheme-company-line: #c2600c;
+  --scheme-company-text: #f4b27a;
+  --scheme-self-tint: #232625;
+  --scheme-self-line: #767e7a;
+  --scheme-self-text: #b9bfbc;
+  --scheme-billing-tint: #10243d;
+  --scheme-billing-line: #1a5fa8;
+  --scheme-billing-text: #9cc2ef;
   --scheme-expired-tint: #3b1114;
   --scheme-expired-line: #6e2026;
   --scheme-expired-text: #f5a3a3;

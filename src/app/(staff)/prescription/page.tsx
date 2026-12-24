@@ -11,7 +11,7 @@ import {
   createPrescriptionDraftRecord,
   getPrescriptionFormRecord,
 } from "@/lib/actions/prescription-form";
-import { requireStaff } from "@/lib/authz";
+import { allows, requireCan } from "@/lib/authz";
 import { logEvent, type ActorRole } from "@/lib/activity";
 import { PrescriptionFormEditor } from "@/components/prescription/prescription-form-editor";
 
@@ -20,6 +20,8 @@ export const dynamic = "force-dynamic";
 export default async function PrescriptionPage(props: {
   searchParams: Promise<{ recordId?: string; new?: string }>;
 }) {
+  const session = await requireCan("clinical.read");
+  const canEdit = allows(session.role, "clinical.write");
   const searchParams = await props.searchParams;
 
   if (searchParams.new === "1") {
@@ -32,7 +34,6 @@ export default async function PrescriptionPage(props: {
     if (!record) {
       notFound();
     }
-    const session = await requireStaff();
     await logEvent({
       category: "records",
       action: "record.viewed",
@@ -58,12 +59,14 @@ export default async function PrescriptionPage(props: {
             Manage hospital drug prescriptions and print official prescription forms.
           </p>
         </div>
+        {canEdit ? (
         <Button asChild>
           <Link href={formNewHref("prescription")} prefetch={false}>
             <Pill className="mr-2 h-4 w-4" />
             New prescription
           </Link>
         </Button>
+        ) : null}
       </div>
 
       <Card>

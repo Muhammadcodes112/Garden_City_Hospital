@@ -3,12 +3,12 @@
 import { and, inArray, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { formRecords, shareLinks } from "@/db/schema";
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { logEvent, type ActorRole } from "@/lib/activity";
 import { revalidatePath } from "next/cache";
 
 export async function softDeleteRecord(recordId: string) {
-  const session = await requireSuperAdmin();
+  const session = await requireCan("records.trash");
   const now = new Date();
   const actorLabel = session.user.name;
   const actorRole = (session.user as { role?: ActorRole }).role ?? null;
@@ -43,7 +43,7 @@ export async function softDeleteRecord(recordId: string) {
 }
 
 export async function bulkSoftDeleteRecords(recordIds: string[]) {
-  const session = await requireSuperAdmin();
+  const session = await requireCan("records.trash");
   if (!recordIds || recordIds.length === 0) return { count: 0 };
   const now = new Date();
   const actorLabel = session.user.name;
@@ -82,7 +82,7 @@ export async function bulkSoftDeleteRecords(recordIds: string[]) {
 }
 
 export async function restoreRecord(recordId: string) {
-  const session = await requireSuperAdmin();
+  const session = await requireCan("records.trash");
   const actorLabel = session.user.name;
   const actorRole = (session.user as { role?: ActorRole }).role ?? null;
 
@@ -112,7 +112,7 @@ export async function restoreRecord(recordId: string) {
 }
 
 export async function permanentlyDeleteRecord(recordId: string) {
-  const session = await requireSuperAdmin();
+  const session = await requireCan("records.trash");
   const actorLabel = session.user.name;
   const actorRole = (session.user as { role?: ActorRole }).role ?? null;
 

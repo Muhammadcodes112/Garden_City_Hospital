@@ -1,4 +1,4 @@
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import postgres from "postgres";
 import {
   formatLagosDateTime,
@@ -19,7 +19,7 @@ function escapeCsv(val: any): string {
 }
 
 export async function GET(request: Request) {
-  await requireSuperAdmin();
+  await requireCan("management");
 
   const { searchParams } = new URL(request.url);
   const search = searchParams.get("search") || undefined;

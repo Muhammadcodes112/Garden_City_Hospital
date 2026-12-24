@@ -4,7 +4,7 @@ import { asc, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { inventoryItems } from "@/db/schema";
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { logEvent, type ActorRole } from "@/lib/activity";
 import { DRUG_FORMS, DRUG_FORM_LABELS, type DrugForm } from "@/lib/formulary";
 
@@ -26,7 +26,7 @@ export type FormularyDrug = {
 type Result = { success: true } | { success: false; error: string };
 
 export async function getFormularyDrugs(): Promise<FormularyDrug[]> {
-  await requireSuperAdmin();
+  await requireCan("management");
   const rows = await db
     .select({
       id: inventoryItems.id,
@@ -45,7 +45,7 @@ export async function getFormularyDrugs(): Promise<FormularyDrug[]> {
 
 /** Adds a drug to the formulary (it needs a form, which decides its picker group) or removes it. */
 export async function setDrugFormulary(input: { id: string; inFormulary: boolean; form: DrugForm | null }): Promise<Result> {
-  const session = await requireSuperAdmin();
+  const session = await requireCan("management");
   const form = input.form && DRUG_FORMS.includes(input.form) ? input.form : null;
   if (input.inFormulary && !form) return { success: false, error: "Choose the drug's form before adding it to the formulary" };
 

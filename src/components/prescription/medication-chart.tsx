@@ -36,7 +36,8 @@ function formatTime(iso: string): string {
 
 type Editing = { itemId: string; drugLabel: string; slot: DoseSlot; existing: DoseEntry | undefined };
 
-export function MedicationChart({ recordId, items }: { recordId: string; items: PrescriptionItem[] }) {
+/** canRecord: a nurse (or super admin). Everyone else who opens the prescription reads the chart. */
+export function MedicationChart({ recordId, items, canRecord }: { recordId: string; items: PrescriptionItem[]; canRecord: boolean }) {
   const [date, setDate] = useState(() => toIsoDate(new Date()));
   const [entries, setEntries] = useState<DoseEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -191,7 +192,7 @@ export function MedicationChart({ recordId, items }: { recordId: string; items: 
                         <td key={slot} className="py-2 px-2 align-top">
                           <button
                             type="button"
-                            disabled={loading}
+                            disabled={loading || !canRecord}
                             onClick={() => openCell(key, drugLabel, slot)}
                             className={`w-full min-h-[52px] rounded-md border px-2 py-1.5 text-left transition-colors disabled:opacity-50 ${
                               !entry

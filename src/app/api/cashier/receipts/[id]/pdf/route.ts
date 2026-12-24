@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCashierDb } from "@/db/cashier";
-import { requireCashierArea } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { loadReceiptDocument, receiptResponse } from "@/lib/receipt-document";
 
 export const maxDuration = 60;
@@ -12,7 +12,8 @@ export const dynamic = "force-dynamic";
  * decides the copy number (2nd and later copies print "DUPLICATE").
  */
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const { session, role } = await requireCashierArea();
+  const session = await requireCan("cashier.desk");
+  const role = session.role as "cashier" | "super_admin";
   const { id } = await ctx.params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: "Not found" }, { status: 404 });
 

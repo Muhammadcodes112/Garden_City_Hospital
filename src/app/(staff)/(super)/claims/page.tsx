@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Download } from "lucide-react";
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { CLAIM_SCHEMES, listClaimLines, parseClaimFilter } from "@/lib/claims";
 import { SCHEME_LABELS } from "@/lib/patient-scheme";
 import { formatKobo } from "@/lib/money";
@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 export const metadata: Metadata = {
-  title: "Billing | Garden City Specialist Hospital",
+  title: "Claims | Garden City Specialist Hospital",
   description: "Amounts NHIS, KACHMA and companies owe for covered items.",
 };
 
@@ -21,7 +21,7 @@ function lagosDate(iso: string): string {
 }
 
 export default async function ClaimsPage(props: { searchParams: Promise<{ scheme?: string; from?: string; to?: string }> }) {
-  await requireSuperAdmin();
+  await requireCan("management");
   const filter = parseClaimFilter(await props.searchParams);
   const lines = await listClaimLines(filter);
   const totalCovered = lines.reduce((s, l) => s + l.coveredKobo, 0);
@@ -30,8 +30,8 @@ export default async function ClaimsPage(props: { searchParams: Promise<{ scheme
   return (
     <div className="mx-auto max-w-6xl space-y-4">
       <div>
-        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Billing</span>
-        <h1 className="text-2xl font-black tracking-tight text-foreground">Billing</h1>
+        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Management</span>
+        <h1 className="text-2xl font-black tracking-tight text-foreground">Claims</h1>
         <p className="text-sm text-muted-foreground">
           Every covered line from issued receipts: what each scheme owes the hospital. Voided receipts are left out.
         </p>

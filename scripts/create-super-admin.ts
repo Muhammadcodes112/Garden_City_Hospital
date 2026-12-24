@@ -27,7 +27,7 @@ async function main() {
     }
 
     // Demote any old super admin first to obey single super_admin rule
-    await db.update(user).set({ role: "admin" }).where(eq(user.role, "super_admin"));
+    await db.update(user).set({ role: "doctor" }).where(eq(user.role, "super_admin"));
 
     // Promote to super_admin
     await db.update(user).set({ role: "super_admin" }).where(eq(user.id, existingUser.id));
@@ -46,7 +46,7 @@ async function main() {
     console.log(`Creating new account for ${superAdminEmail}...`);
 
     // Demote any old super_admin first
-    await db.update(user).set({ role: "admin" }).where(eq(user.role, "super_admin"));
+    await db.update(user).set({ role: "doctor" }).where(eq(user.role, "super_admin"));
 
     const created = await auth.api.signUpEmail({
       body: {

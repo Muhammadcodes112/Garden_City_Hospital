@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { patients } from "@/db/schema";
 import { caseFolderPdfHtml, caseFolderPdfFilename } from "@/lib/pdf-templates/case-folder";
 import { renderPdf } from "@/lib/pdf";
-import { requireStaff } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -13,7 +13,7 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  await requireStaff();
+  await requireCan("clinical.read");
 
   const { id } = await params;
   const url = new URL(req.url);

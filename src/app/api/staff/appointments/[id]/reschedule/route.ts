@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
-import { requireStaff } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { db } from "@/db";
 import { appointments, doctors } from "@/db/schema";
 import { getNextAvailableSlots } from "@/lib/appointments/availability";
@@ -13,8 +13,8 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  await requireCan("appointments.manage");
   try {
-    await requireStaff();
     const { id } = await params;
     const body = await req.json();
     const { startsAt } = body;

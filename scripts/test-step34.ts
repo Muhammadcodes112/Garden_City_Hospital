@@ -66,7 +66,7 @@ async function main() {
       // Receivables are as at the period's end over EVERY account; take the real ones as the baseline.
       const baseline = await getFinanceReport(tx, MARCH);
 
-      const mk = async (role: "cashier" | "admin" | "super_admin", name: string) => {
+      const mk = async (role: "cashier" | "doctor" | "nurse" | "reception" | "pharmacist" | "super_admin", name: string) => {
         const id = `test34-${role}-${randomUUID()}`;
         await tx.insert(schema.user).values({ id, name, email: `${id}@test.invalid`, role });
         return { id, name, role };

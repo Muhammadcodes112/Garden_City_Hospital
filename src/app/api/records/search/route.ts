@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
-import { requireStaff } from "@/lib/authz";
+import { requireCan, can } from "@/lib/authz";
 import { searchFormRecords, type SearchRecordsParams } from "@/lib/search";
 import { FORM_TYPES } from "@/lib/validators/form-data";
 
 export async function GET(request: Request) {
-  await requireStaff();
+  const session = await requireCan("clinical.read");
 
   const { searchParams } = new URL(request.url);
+  if (searchParams.get("onlyTrash") === "true") can(session, "records.trash");
   const get = (key: string) => searchParams.get(key) || undefined;
   // Unknown values would fail the enum comparison in Postgres; treat them as "all".
   const type = (FORM_TYPES as readonly string[]).includes(get("type") ?? "")

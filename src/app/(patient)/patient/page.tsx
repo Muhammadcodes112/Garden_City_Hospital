@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { Calendar, PlusCircle, ArrowRight, ShieldCheck, Stethoscope } from "lucide-react";
-import { requireUser } from "@/lib/authz";
+import { requireRole } from "@/lib/authz";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
 export const dynamic = "force-dynamic";
 
 export default async function PatientHomePage() {
-  const session = await requireUser();
+  const session = await requireRole("patient");
 
   return (
     <div className="space-y-6">

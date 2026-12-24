@@ -4,7 +4,7 @@ import { eq, ilike, inArray, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { patients } from "@/db/schema";
-import { getRole, requireStaff, requireSuperAdmin } from "@/lib/authz";
+import { can, getRole, requireCan } from "@/lib/authz";
 import { logEvent, type ActorRole } from "@/lib/activity";
 import { PatientDeletionBlocked, deletePatientsCascade } from "@/lib/patient-deletion";
 import { registerPatient } from "@/lib/accounts";
@@ -21,8 +21,9 @@ export type PatientRow = {
   hospitalNumber: string;
 };
 
+/** Identity only: every staff role may find a patient (Step 37). */
 export async function searchPatients(query: string): Promise<PatientRow[]> {
-  await requireStaff();
+  await requireCan("patients.search");
   const q = query.trim();
   if (q.length < 2) return [];
 
@@ -59,7 +60,9 @@ export async function upsertPatientForForm(
   patientId: string | null,
   input: PatientInput,
 ): Promise<{ patientId: string }> {
-  const session = await requireStaff();
+  const session = await requireCan("clinical.write");
+  // A brand-new patient is a registration: reception's (or a super admin's) job.
+  if (!patientId) can(session, "patients.register");
   const parsed = patientSchema.parse(input);
 
   if (patientId) {
@@ -78,7 +81,7 @@ export async function upsertPatientForForm(
 
 /** A patient created from a form gets their own individual account under the number typed. */
 async function registerOnOwnAccount(
-  session: Awaited<ReturnType<typeof requireStaff>>,
+  session: Awaited<ReturnType<typeof requireCan>>,
   values: Omit<PatientInput, "hospitalNumber"> & { hospitalNumber: string },
 ): Promise<string> {
   const { hospitalNumber, ...rest } = values;
@@ -92,7 +95,7 @@ async function registerOnOwnAccount(
 
 /** Super-admin-only bulk delete, used by the Patients page's multi-select action bar. */
 export async function bulkDeletePatients(patientIds: string[]): Promise<{ count: number; error?: string }> {
-  const session = await requireSuperAdmin();
+  const session = await requireCan("patients.delete");
   if (!patientIds || patientIds.length === 0) return { count: 0 };
 
   const rows = await db
@@ -102,7 +105,7 @@ export async function bulkDeletePatients(patientIds: string[]): Promise<{ count:
   if (rows.length === 0) return { count: 0 };
 
   const actorLabel = session.user.name;
-  const actorRole = (session.user as { role?: ActorRole }).role ?? null;
+  const actorRole: ActorRole = session.role;
 
   try {
     await db.transaction(async (tx) => {
@@ -134,8 +137,9 @@ export async function bulkDeletePatients(patientIds: string[]): Promise<{ count:
   return { count: rows.length };
 }
 
+/** The placeholder patient a new form starts on (DRAFT-...): not a registration, never awaits a folder fee. */
 export async function createDraftPatient(): Promise<{ patientId: string; hospitalNumber: string }> {
-  const session = await requireStaff();
+  const session = await requireCan("clinical.write");
   const suffix = crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase();
   const hospitalNumber = `DRAFT-${suffix}`;
   const patientId = await registerOnOwnAccount(session, { surname: "", firstNames: "", age: "", sex: "", phone: "", address: "", hospitalNumber });

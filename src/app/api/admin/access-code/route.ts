@@ -2,14 +2,14 @@ import { NextResponse } from "next/server";
 import { gte, desc } from "drizzle-orm";
 import { db } from "@/db";
 import { failedSignups } from "@/db/schema";
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { getCurrentAccessCodeInfo } from "@/lib/access-code";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const session = await requireSuperAdmin();
+  const session = await requireCan("management");
 
   try {
     const codeInfo = await getCurrentAccessCodeInfo();

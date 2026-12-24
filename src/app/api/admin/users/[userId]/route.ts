@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { user, session as sessionTable } from "@/db/schema";
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { logEvent } from "@/lib/activity";
 
 export const maxDuration = 60;
@@ -12,7 +12,7 @@ export async function DELETE(
   req: Request,
   ctx: { params: Promise<{ userId: string }> },
 ) {
-  const currentSession = await requireSuperAdmin();
+  const currentSession = await requireCan("management");
 
   const { userId } = await ctx.params;
   const body = await req.json().catch(() => ({}));

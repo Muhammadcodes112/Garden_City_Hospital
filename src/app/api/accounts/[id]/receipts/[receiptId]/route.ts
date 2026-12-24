@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCashierDb } from "@/db/cashier";
-import { requireBillingAccess } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { loadReceiptDocument, receiptResponse } from "@/lib/receipt-document";
 
 export const maxDuration = 60;
@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
  * a reprint is recorded first by recordAccountReceiptPrint and passed as ?print=.
  */
 export async function GET(req: Request, ctx: { params: Promise<{ id: string; receiptId: string }> }) {
-  await requireBillingAccess();
+  await requireCan("billing.ledger");
   const { id, receiptId } = await ctx.params;
   if (!/^[0-9a-f-]{36}$/i.test(id) || !/^[0-9a-f-]{36}$/i.test(receiptId)) return NextResponse.json({ error: "Not found" }, { status: 404 });
 

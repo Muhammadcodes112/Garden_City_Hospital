@@ -18,6 +18,7 @@ import {
   getCloseSummary,
   getDeskAccount,
   getMyOpenShift,
+  listAwaitingFolderPayment,
   getPatientReceiptHistory,
   listShiftReceipts,
   postSaleToAccount,
@@ -25,6 +26,7 @@ import {
   startShift,
   type CashierDrugItem,
   type CashierPatient,
+  type DeskAwaitingFolder,
   type ReceiptSummary,
   type SaleCategory,
   type SaleService,
@@ -203,6 +205,7 @@ export function CashierDesk({
   drugs = [],
   depositAccountId = null,
   settleBillId = null,
+  initialAwaitingFolders = [],
 }: {
   initialShift: ShiftSummary | null;
   initialReceipts: ReceiptSummary[];
@@ -212,6 +215,8 @@ export function CashierDesk({
   depositAccountId?: string | null;
   /** Opened from the Admissions page's "Settle at the desk" (Step 30). */
   settleBillId?: string | null;
+  /** Step 37: accounts reception opened that still owe the folder fee. */
+  initialAwaitingFolders?: DeskAwaitingFolder[];
 }) {
   const router = useRouter();
   const [shift, setShift] = useState(initialShift);
@@ -278,10 +283,24 @@ export function CashierDesk({
     () => null,
   );
 
+  const [awaitingFolders, setAwaitingFolders] = useState(initialAwaitingFolders);
+
   async function refresh() {
     const s = await getMyOpenShift();
     setShift(s);
     setReceipts(s ? await listShiftReceipts(s.id) : []);
+    listAwaitingFolderPayment()
+      .then(setAwaitingFolders)
+      .catch((err) => console.error("Awaiting folders failed:", err));
+  }
+
+  /** Step 37: the folder fee, pre-filled. The cashier only takes the money. */
+  function takeFolderFee(a: DeskAwaitingFolder) {
+    if (!a.patient) return;
+    pickPatient(a.patient);
+    setLines([]);
+    if (a.folder) addService({ id: a.folder.id, name: a.folder.name, priceKobo: a.folder.priceKobo, folderColour: null, allowCustomAmount: false });
+    else setPriceNotice(`Account ${a.hospitalNo} was opened without a folder type. Add the registration folder from the catalogue.`);
   }
 
   // Debounced patient search (state updates happen in the timer callback, not the effect body).
@@ -938,6 +957,29 @@ export function CashierDesk({
             </Notice>
           ) : null}
           {priceNotice ? <Notice onDismiss={() => setPriceNotice(null)}>{priceNotice}</Notice> : null}
+
+          {/* Step 37: registrations from reception waiting for their folder fee. */}
+          {!patient && awaitingFolders.length > 0 ? (
+            <div className="shrink-0 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2" aria-label="Awaiting folder payment">
+              <p className="px-1 pb-1 text-[11px] font-black uppercase tracking-wide text-amber-800 dark:text-amber-300">
+                Awaiting folder payment ({awaitingFolders.length})
+              </p>
+              <ul className="flex max-h-32 flex-col gap-1 overflow-y-auto">
+                {awaitingFolders.map((a) => (
+                  <li key={a.accountId} className="flex items-center gap-2 rounded-md bg-background/70 px-2 py-1 text-xs">
+                    <span className="min-w-0 flex-1 truncate">
+                      <span className="font-semibold text-foreground">{a.patientName}</span>{" "}
+                      <span className="font-mono text-muted-foreground">{a.hospitalNo}</span>
+                    </span>
+                    <span className="shrink-0 text-muted-foreground">{a.folder ? `${a.folder.name} · ${formatKobo(a.folder.priceKobo)}` : "No folder type"}</span>
+                    <Button type="button" size="sm" className="h-7 shrink-0 px-2 text-xs" disabled={!a.patient} onClick={() => takeFolderFee(a)}>
+                      Take fee
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
 
           {/* Context row: patient + scheme */}
           <div className="flex shrink-0 flex-wrap items-center gap-2">

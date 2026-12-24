@@ -15,7 +15,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Printer, Save, FileText, AlertTriangle, Plus, Trash2, Download, ShieldCheck, FileCheck, Loader2, Image as ImageIcon, ClipboardList } from "lucide-react";
 import { CaseFileHistory } from "@/components/patients/patient-history";
 import { PATIENT_STATUSES } from "@/lib/validators/patient";
-import { useSession } from "@/lib/auth-client";
 import { toast } from "sonner";
 import { DiagnosisListModal } from "@/components/forms/diagnosis-list-modal";
 import { saveToClinicalHistory } from "@/lib/clinical-history-storage";
@@ -71,7 +70,20 @@ export type PatientRecord = {
   /** Step 31: this patient's own arrangement, when it differs from their account's. */
   paymentArrangement?: PaymentArrangement | null;
   accountArrangement?: PaymentArrangement;
+  /** Step 37: false until the cashier takes the folder fee. */
+  registrationPaid?: boolean;
   caseFileData?: any;
+};
+
+/** Step 37: what the viewer's role may see and do, decided on the server (src/lib/permissions.ts). */
+export type PatientAccess = {
+  register: boolean;
+  editIdentity: boolean;
+  clinical: boolean;
+  clinicalWrite: boolean;
+  ledger: boolean;
+  export: boolean;
+  delete: boolean;
 };
 
 type Props = {
@@ -79,17 +91,17 @@ type Props = {
   onOpenChange: (open: boolean) => void;
   patient: PatientRecord;
   onUpdated?: () => void;
+  access: PatientAccess;
 };
 
-export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }: Props) {
-  const { data: session } = useSession();
-  const isSuperAdmin = (session?.user as { role?: string })?.role === "super_admin";
+export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated, access }: Props) {
+  const isSuperAdmin = access.delete;
 
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [diagnosisModalOpen, setDiagnosisModalOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<"history" | "payments" | "cover" | "inside" | "operations">("history");
+  const [activeTab, setActiveTab] = useState<"history" | "payments" | "cover" | "inside" | "operations">(access.clinical ? "history" : "inside");
 
   const handleDelete = async () => {
     if (!isSuperAdmin) {
@@ -363,14 +375,16 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setEditing(!editing)}
-              className="border-pink-300 bg-white text-pink-900 hover:bg-pink-50 text-xs"
-            >
-              {editing ? "Cancel Edit" : "Edit File"}
-            </Button>
+            {access.editIdentity || access.clinicalWrite ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setEditing(!editing)}
+                className="border-pink-300 bg-white text-pink-900 hover:bg-pink-50 text-xs"
+              >
+                {editing ? "Cancel Edit" : "Edit File"}
+              </Button>
+            ) : null}
             {editing && (
               <Button
                 size="sm"
@@ -382,6 +396,8 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
                 {saving ? "Saving..." : "Save Changes"}
               </Button>
             )}
+            {access.clinical ? (
+            <>
             <Button
               size="sm"
               variant="outline"
@@ -395,6 +411,8 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
                 <Download className="h-3.5 w-3.5" /> Download PDF
               </a>
             </Button>
+            </>
+            ) : null}
             {isSuperAdmin && (
               <Button
                 size="sm"
@@ -413,6 +431,7 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
         {/* PAGE NAVIGATION TABS */}
         <div className="bg-pink-200/80 px-4 py-2 border-b border-pink-300 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2 overflow-x-auto">
+            {access.clinical ? (
             <button
               type="button"
               onClick={() => setActiveTab("history")}
@@ -422,6 +441,8 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
             >
               Records & Payments
             </button>
+            ) : null}
+            {access.ledger ? (
             <button
               type="button"
               onClick={() => setActiveTab("payments")}
@@ -431,6 +452,7 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
             >
               Payments
             </button>
+            ) : null}
             <button
               type="button"
               onClick={() => setActiveTab("cover")}
@@ -449,6 +471,7 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
             >
               Page 2: File History & Diagnoses
             </button>
+            {access.clinical ? (
             <button
               type="button"
               onClick={() => setActiveTab("operations")}
@@ -463,8 +486,10 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
                 <Badge variant="secondary" className="border border-pink-400 text-pink-700 text-[9px] px-1 py-0">Optional</Badge>
               )}
             </button>
+            ) : null}
           </div>
 
+          {access.clinical ? (
           <label className="flex items-center gap-2 text-xs font-semibold text-pink-950 cursor-pointer bg-white/80 px-2.5 py-1 rounded border border-pink-300">
             <Checkbox
               checked={formData.hasOperations}
@@ -472,13 +497,14 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
             />
             <span>Patient undergoing operation (Include Page 3)</span>
           </label>
+          ) : null}
         </div>
 
         {/* PHYSICAL PINK CASE FOLDER CONTAINER */}
         <div className="p-6 space-y-6 bg-pink-50/60 min-h-[550px]">
           
-          {activeTab === "history" && <CaseFileHistory patientId={patient.id} />}
-          {activeTab === "payments" && <PatientPaymentsPanel patientId={patient.id} />}
+          {activeTab === "history" && access.clinical && <CaseFileHistory patientId={patient.id} />}
+          {activeTab === "payments" && access.ledger && <PatientPaymentsPanel patientId={patient.id} />}
 
           {/* TAB 1: COVER PAGE (IMAGE 1) */}
           {activeTab === "cover" && (
@@ -726,6 +752,9 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
                 </div>
               </div>
 
+              {/* Step 37: the clinical part of the folder, for clinical roles only (the server sends none of it to others). */}
+              {access.clinical ? (
+              <>
               {/* HOSPITAL HISTORY TABLE (IMAGE 2) */}
               <div>
                 <div className="flex items-center justify-between mb-2">
@@ -1037,6 +1066,9 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
                 </div>
               </div>
 
+              </>
+              ) : null}
+
               {editing && (
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 rounded border border-pink-300 bg-white p-3">
                   <SchemeFields value={scheme} onChange={setScheme} controlClassName="bg-white border-pink-300" />
@@ -1047,7 +1079,7 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated }:
           )}
 
           {/* TAB 3: SURGICAL CONSENT OF OPERATION (IMAGE 3) */}
-          {activeTab === "operations" && (
+          {activeTab === "operations" && access.clinical && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               <div className="lg:col-span-8 space-y-4">
                 <div className="bg-pink-100 p-3 rounded-md border border-pink-300 flex items-center justify-between">

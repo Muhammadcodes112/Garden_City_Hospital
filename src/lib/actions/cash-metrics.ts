@@ -2,7 +2,7 @@
 
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { STALE_SHIFT_HOURS } from "@/lib/cashier-policy";
 import type { PaymentMode } from "@/lib/validators/cashier";
 
@@ -60,7 +60,7 @@ const VARIANCE_FLOOR_KOBO = 100_000; // ₦1,000 average per shift
 const OUTLIER_MULTIPLE = 2;
 
 export async function getCashMetrics(days = 30): Promise<CashMetrics> {
-  await requireSuperAdmin();
+  await requireCan("management");
   const span = Math.min(Math.max(Math.trunc(days) || 30, 7), 366);
   const since = sql`(now() AT TIME ZONE 'Africa/Lagos')::date - ${span - 1}::int`;
   const lagosDay = sql`(r.issued_at AT TIME ZONE 'Africa/Lagos')::date`;
@@ -197,7 +197,7 @@ export async function getCashMetrics(days = 30): Promise<CashMetrics> {
 
 /** Lightweight check for the dashboard banner. */
 export async function getStaleShiftCount(): Promise<number> {
-  await requireSuperAdmin();
+  await requireCan("management");
   const [row] = await db.execute<{ n: number }>(sql`
     SELECT count(*)::int AS n FROM cashier_shifts
     WHERE status = 'open' AND opened_at < now() - make_interval(hours => ${STALE_SHIFT_HOURS})`);

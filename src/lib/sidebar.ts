@@ -5,6 +5,7 @@ import { admissions, appointments } from "@/db/schema";
 import type { Role } from "@/lib/authz";
 import { lagosToday } from "@/lib/accounts";
 import { lowStockCount } from "@/lib/stock";
+import { awaitingFolderCount } from "@/lib/registration";
 import { navHrefsFor, type BadgeKey } from "@/components/layout/nav-items";
 
 export type SidebarData = { role: Role; hrefs: string[]; badges: Partial<Record<BadgeKey, number>> };
@@ -18,7 +19,7 @@ export async function getSidebarData(user: { role?: string | null }): Promise<Si
   const role = (user.role ?? "patient") as Role;
   const hrefs = navHrefsFor(role);
   const sees = (href: string) => hrefs.includes(href);
-  const [appts, admitted, low] = await Promise.all([
+  const [appts, admitted, low, folders] = await Promise.all([
     sees("/appointments")
       ? db
           .select({ n: sql<number>`count(*)::int` })
@@ -34,6 +35,7 @@ export async function getSidebarData(user: { role?: string | null }): Promise<Si
           .then((r) => r[0]?.n ?? 0)
       : 0,
     sees("/pharmacy") ? lowStockCount(db) : 0,
+    sees("/cashier") ? awaitingFolderCount(db) : 0,
   ]);
-  return { role, hrefs, badges: { appointments: appts, admissions: admitted, lowStock: low } };
+  return { role, hrefs, badges: { appointments: appts, admissions: admitted, lowStock: low, awaitingFolders: folders } };
 }

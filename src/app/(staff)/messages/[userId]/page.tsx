@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { requireStaff } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { getConversationWithUser, listPeople } from "@/lib/actions/messages";
 import { MessagesShell } from "@/components/messages/messages-shell";
 import { ConversationView } from "@/components/messages/conversation-view";
@@ -7,8 +7,8 @@ import { ConversationView } from "@/components/messages/conversation-view";
 export const dynamic = "force-dynamic";
 
 export default async function MessageThreadPage({ params }: { params: Promise<{ userId: string }> }) {
+  const session = await requireCan("messages");
   const { userId } = await params;
-  const session = await requireStaff();
 
   if (userId === session.user.id) notFound();
 

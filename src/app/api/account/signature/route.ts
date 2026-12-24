@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { put } from "@vercel/blob";
 import fs from "fs";
 import path from "path";
-import { requireStaff } from "@/lib/authz";
+import { requireRole, STAFF_ROLES } from "@/lib/authz";
 import { db } from "@/db";
 import { user } from "@/db/schema";
 import { detectFileSignature, MAX_ATTACHMENT_BYTES } from "@/lib/file-signature";
@@ -15,7 +15,7 @@ export const maxDuration = 30;
 const ALLOWED_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 export async function POST(req: NextRequest) {
-  const session = await requireStaff();
+  const session = await requireRole(...STAFF_ROLES);
 
   let form: FormData;
   try {
@@ -86,7 +86,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE() {
-  const session = await requireStaff();
+  const session = await requireRole(...STAFF_ROLES);
 
   await db
     .update(user)

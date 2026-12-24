@@ -1,4 +1,4 @@
-import { requireUser } from "@/lib/authz";
+import { requireRole } from "@/lib/authz";
 import { PatientHeader } from "@/components/patient/patient-header";
 
 // Deliberately separate from (staff)/layout.tsx's AppShell: a patient must
@@ -9,7 +9,7 @@ export default async function PatientLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const session = await requireUser();
+  const session = await requireRole("patient");
 
   return (
     <div className="flex min-h-screen flex-col bg-background">

@@ -11,7 +11,7 @@ import {
   createMedicalReportDraftRecord,
   getMedicalReportFormRecord,
 } from "@/lib/actions/medical-report-form";
-import { requireStaff } from "@/lib/authz";
+import { allows, requireCan } from "@/lib/authz";
 import { logEvent, type ActorRole } from "@/lib/activity";
 import { MedicalReportEditor } from "@/components/medical-report/medical-report-editor";
 
@@ -20,6 +20,8 @@ export const dynamic = "force-dynamic";
 export default async function MedicalReportPage(props: {
   searchParams: Promise<{ recordId?: string; new?: string }>;
 }) {
+  const session = await requireCan("clinical.read");
+  const canEdit = allows(session.role, "clinical.write");
   const searchParams = await props.searchParams;
 
   if (searchParams.new === "1") {
@@ -32,7 +34,6 @@ export default async function MedicalReportPage(props: {
     if (!record) {
       notFound();
     }
-    const session = await requireStaff();
     await logEvent({
       category: "records",
       action: "record.viewed",
@@ -58,12 +59,14 @@ export default async function MedicalReportPage(props: {
             Create, edit, and export official hospital medical reports.
           </p>
         </div>
+        {canEdit ? (
         <Button asChild>
           <Link href={formNewHref("medical_report")} prefetch={false}>
             <FileText className="mr-2 h-4 w-4" />
             New medical report
           </Link>
         </Button>
+        ) : null}
       </div>
 
       <Card>

@@ -1,10 +1,10 @@
-import { requireStaff } from "@/lib/authz";
+import { allows, requireCan } from "@/lib/authz";
 import { InventoryView } from "@/components/inventory/inventory-view";
 
 export const dynamic = "force-dynamic";
 
 export default async function InventoryPage() {
-  await requireStaff();
+  const session = await requireCan("stock.view");
 
-  return <InventoryView />;
+  return <InventoryView canManage={allows(session.role, "stock.manage")} />;
 }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getRole, requireStaff } from "@/lib/authz";
+import { allows, getRole, requireCan } from "@/lib/authz";
+import { patientSummaries, patientSummary, withAccountMoney } from "@/lib/patient-summary";
 import { db } from "@/db";
 import { accounts, patients, formRecords } from "@/db/schema";
 import { eq, getTableColumns, ilike, isNull, or, desc, sql } from "drizzle-orm";
@@ -26,7 +27,8 @@ const accountChoiceSchema = z
   .default({ mode: "new", type: "individual" });
 
 export async function GET(req: NextRequest) {
-  await requireStaff();
+  const session = await requireCan("patients.search");
+  const role = session.role;
 
   const { searchParams } = new URL(req.url);
   const q = searchParams.get("q")?.trim().toLowerCase() || "";
@@ -69,8 +71,9 @@ export async function GET(req: NextRequest) {
     }
 
     // Step 31: each row carries its account's payment arrangement (a patient's own one overrides it).
+    // Step 37: and whether the folder fee is still owed. The serialiser below strips by role.
     const patientList = await db
-      .select({ ...getTableColumns(patients), accountArrangement: accounts.paymentArrangement })
+      .select({ ...getTableColumns(patients), accountArrangement: accounts.paymentArrangement, registrationPaid: accounts.registrationPaid })
       .from(patients)
       .innerJoin(accounts, eq(patients.accountId, accounts.id))
       .where(conditions.length > 0 ? sql.join(conditions, sql` AND `) : undefined)
@@ -91,7 +94,7 @@ export async function GET(req: NextRequest) {
       .where(isNull(patients.schemeSetAt));
 
     return NextResponse.json({
-      items: patientList,
+      items: patientSummaries(role, await withAccountMoney(db, role, patientList)),
       total,
       schemeUnsetCount: Number(schemeUnset?.count || 0),
       page,
@@ -105,7 +108,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await requireStaff();
+  const session = await requireCan("patients.register");
+  // Reception registers identity, contact and cover; clinical fields are a doctor's to write.
+  const clinical = allows(session.role, "patients.editClinical");
 
   try {
     const body = await req.json();
@@ -195,17 +200,17 @@ export async function POST(req: NextRequest) {
       tribe: tribe || "",
       occupation: occupation || "",
       religion: religion || "",
-      bloodGroup: bloodGroup || "",
-      rhesus: rhesus || "",
-      genotype: genotype || "",
-      allergies: allergies || "",
+      bloodGroup: (clinical && bloodGroup) || "",
+      rhesus: (clinical && rhesus) || "",
+      genotype: (clinical && genotype) || "",
+      allergies: (clinical && allergies) || "",
       status: status || "Outpatient",
       doctor: doctor || "",
       ...scheme.data,
       // Registered without a scheme in the request (older clients): leave it in the "not set" backlog.
       schemeSetAt: body.scheme || body.arrangement ? new Date() : null,
       lastVisit: new Date().toISOString().split("T")[0],
-      caseFileData: caseFileData || {
+      caseFileData: (clinical && caseFileData) || {
         hospitalHistory: [],
         diagnoses: [],
         operations: [],
@@ -235,13 +240,17 @@ export async function POST(req: NextRequest) {
           : { mode: "new", account: { ...c, hospitalNo: mrn, arrangement, allowBillingBalance } },
       );
       if (!res.ok) return res;
-      const [row] = await tx.select().from(patients).where(eq(patients.id, res.value.patientId));
+      const [row] = await tx
+        .select({ ...getTableColumns(patients), registrationPaid: accounts.registrationPaid })
+        .from(patients)
+        .innerJoin(accounts, eq(patients.accountId, accounts.id))
+        .where(eq(patients.id, res.value.patientId));
       return { ok: true as const, value: row! };
     });
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
     const newPatient = result.value;
 
-    return NextResponse.json(newPatient, { status: 201 });
+    return NextResponse.json(patientSummary(session.role, newPatient), { status: 201 });
   } catch (err: any) {
     console.error("Failed to create patient:", err);
     if ((err?.code ?? err?.cause?.code) === "23505") {

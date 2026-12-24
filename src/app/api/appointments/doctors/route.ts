@@ -2,10 +2,12 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { doctors } from "@/db/schema";
+import { publicRoute } from "@/lib/authz";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  publicRoute("public booking: the doctors list");
   try {
     const activeDoctors = await db
       .select({

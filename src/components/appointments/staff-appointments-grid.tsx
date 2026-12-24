@@ -55,7 +55,8 @@ interface StaffAppointment {
   createdAt: string;
 }
 
-export function StaffAppointmentsGrid() {
+/** canManage: reception, doctors, super admin. Nurses and the cashier see the day (Step 37). */
+export function StaffAppointmentsGrid({ canManage }: { canManage: boolean }) {
   const [selectedDate, setSelectedDate] = useState<string>(getLagosDateString());
   const [selectedDoctorId, setSelectedDoctorId] = useState<string>("all");
   const [doctors, setDoctors] = useState<Doctor[]>([]);
@@ -294,6 +295,8 @@ export function StaffAppointmentsGrid() {
         </div>
 
         <div className="flex items-center gap-2.5">
+          {canManage ? (
+          <>
           <Button
             onClick={handleOpenCreateModal}
             className="bg-brand-green hover:bg-brand-green/90 text-white font-bold text-xs gap-1.5 shadow-xs"
@@ -301,6 +304,8 @@ export function StaffAppointmentsGrid() {
             <PlusCircle className="h-4 w-4" />
             <span>Book Front Desk Walk-In</span>
           </Button>
+          </>
+          ) : null}
         </div>
       </div>
 
@@ -421,6 +426,8 @@ export function StaffAppointmentsGrid() {
           <p className="text-xs text-muted-foreground max-w-sm mx-auto">
             There are no patient bookings or front-desk appointments scheduled for this date.
           </p>
+          {canManage ? (
+          <>
           <Button
             onClick={handleOpenCreateModal}
             className="bg-brand-green hover:bg-brand-green/90 text-white font-bold text-xs gap-1.5 mt-2"
@@ -428,6 +435,8 @@ export function StaffAppointmentsGrid() {
             <PlusCircle className="h-4 w-4" />
             <span>Book Walk-In Appointment</span>
           </Button>
+          </>
+          ) : null}
         </Card>
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-border bg-card shadow-xs">
@@ -530,7 +539,7 @@ export function StaffAppointmentsGrid() {
                     {/* Staff Actions */}
                     <td className="py-3.5 px-4 text-right whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
-                        {app.status === "booked" && (
+                        {canManage && app.status === "booked" && (
                           <Button
                             size="sm"
                             variant="outline"
@@ -542,7 +551,7 @@ export function StaffAppointmentsGrid() {
                           </Button>
                         )}
 
-                        {app.status === "arrived" && (
+                        {canManage && app.status === "arrived" && (
                           <Button
                             size="sm"
                             variant="outline"
@@ -554,7 +563,7 @@ export function StaffAppointmentsGrid() {
                           </Button>
                         )}
 
-                        {app.status === "in_consultation" && (
+                        {canManage && app.status === "in_consultation" && (
                           <Button
                             size="sm"
                             variant="outline"
@@ -566,7 +575,7 @@ export function StaffAppointmentsGrid() {
                           </Button>
                         )}
 
-                        {app.status !== "completed" && app.status !== "cancelled" && (
+                        {canManage && app.status !== "completed" && app.status !== "cancelled" && (
                           <>
                             <Button
                               size="sm"

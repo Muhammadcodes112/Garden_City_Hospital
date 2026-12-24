@@ -8,7 +8,7 @@ import Link from "next/link";
 import { formEditHref, formNewHref } from "@/lib/routes";
 import { FlaskConical } from "lucide-react";
 import { createLabDraftRecord, getLabFormRecord } from "@/lib/actions/lab-form";
-import { requireStaff } from "@/lib/authz";
+import { allows, requireCan } from "@/lib/authz";
 import { logEvent, type ActorRole } from "@/lib/activity";
 import { LabFormEditor } from "@/components/lab/lab-form-editor";
 
@@ -17,6 +17,8 @@ export const dynamic = "force-dynamic";
 export default async function LabFormPage(props: {
   searchParams: Promise<{ recordId?: string; new?: string }>;
 }) {
+  const session = await requireCan("clinical.read");
+  const canEdit = allows(session.role, "clinical.write");
   const searchParams = await props.searchParams;
 
   if (searchParams.new === "1") {
@@ -29,7 +31,6 @@ export default async function LabFormPage(props: {
     if (!record) {
       notFound();
     }
-    const session = await requireStaff();
     await logEvent({
       category: "records",
       action: "record.viewed",
@@ -55,12 +56,14 @@ export default async function LabFormPage(props: {
             Manage hospital laboratory request forms and print official records.
           </p>
         </div>
+        {canEdit ? (
         <Button asChild>
           <Link href={formNewHref("lab")} prefetch={false}>
             <FlaskConical className="mr-2 h-4 w-4" />
             New lab request
           </Link>
         </Button>
+        ) : null}
       </div>
 
       <Card>

@@ -66,13 +66,13 @@ async function main() {
 
       // The 'pharmacist' enum value can't be used in the transaction that adds it,
       // so the pharmacist's user row is an admin; the code checks the actor's role.
-      const mk = async (dbRole: "cashier" | "admin" | "super_admin", name: string) => {
+      const mk = async (dbRole: "cashier" | "pharmacist" | "super_admin", name: string) => {
         const id = `test33-${dbRole}-${randomUUID()}`;
         await tx.insert(schema.user).values({ id, name, email: `${id}@test.invalid`, role: dbRole });
         return id;
       };
       const cashier = { id: await mk("cashier", "Desk Cashier"), name: "Desk Cashier", role: "cashier" as const };
-      const pharmacistId = await mk("admin", "Pharm Bisi");
+      const pharmacistId = await mk("pharmacist", "Pharm Bisi");
       const asPharmacist = { id: pharmacistId, name: "Pharm Bisi", role: "pharmacist" as const };
       const pharmacist = committed ? asPharmacist : { ...asPharmacist, role: "super_admin" as const };
       if (!committed) console.log("(the pharmacist role isn't migrated yet: the pharmacy's work runs as a super admin)");

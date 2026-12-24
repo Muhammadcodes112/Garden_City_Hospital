@@ -37,20 +37,19 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { RegisterPatientModal } from "@/components/patients/register-patient-modal";
-import { PatientCaseFileModal, type PatientRecord } from "@/components/patients/patient-case-file-modal";
+import { PatientCaseFileModal, type PatientAccess, type PatientRecord } from "@/components/patients/patient-case-file-modal";
+import { AwaitingPaymentChip } from "@/components/accounts/awaiting-payment-chip";
 import { AccountLink } from "@/components/accounts/account-link";
 import { ExportPatientsModal } from "@/components/patients/export-patients-modal";
 import { BulkSendPatientFilesPanel } from "@/components/patients/bulk-send-patient-files-panel";
 import { PatientReceipts, PatientVitals, RecentRecordsList } from "@/components/patients/patient-history";
 import { SchemeChip } from "@/components/patients/scheme-chip";
 import { bulkDeletePatients } from "@/lib/actions/patients";
-import { useSession } from "@/lib/auth-client";
 import { formatDate } from "@/lib/date";
 import { toast } from "sonner";
 
-export function PatientsView() {
-  const { data: session } = useSession();
-  const isSuperAdmin = (session?.user as { role?: string })?.role === "super_admin";
+export function PatientsView({ access }: { access: PatientAccess }) {
+  const isSuperAdmin = access.delete;
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -273,16 +272,20 @@ export function PatientsView() {
         </div>
 
         <div className="flex items-center gap-2.5">
-          <Button variant="outline" size="sm" onClick={() => setShowExportModal(true)} className="gap-2 text-xs font-semibold shadow-2xs">
-            <Download className="h-3.5 w-3.5" /> Export Records
-          </Button>
-          <Button
-            size="sm"
-            onClick={() => setShowRegisterModal(true)}
-            className="gap-2 bg-brand-green hover:bg-emerald-700 text-white font-bold text-xs shadow-xs"
-          >
-            <Plus className="h-4 w-4" /> Register Patient
-          </Button>
+          {access.export ? (
+            <Button variant="outline" size="sm" onClick={() => setShowExportModal(true)} className="gap-2 text-xs font-semibold shadow-2xs">
+              <Download className="h-3.5 w-3.5" /> Export Records
+            </Button>
+          ) : null}
+          {access.register ? (
+            <Button
+              size="sm"
+              onClick={() => setShowRegisterModal(true)}
+              className="gap-2 bg-brand-green hover:bg-emerald-700 text-white font-bold text-xs shadow-xs"
+            >
+              <Plus className="h-4 w-4" /> Register Patient
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -451,6 +454,7 @@ export function PatientsView() {
                                 <div className="font-bold text-foreground text-xs break-words flex flex-wrap items-center gap-1.5">
                                   <span>{p.firstNames} {p.surname}</span>
                                   <SchemeChip scheme={p.scheme} arrangement={p.paymentArrangement ?? p.accountArrangement} companyName={p.companyName} schemeValidTo={p.schemeValidTo} />
+                                  {p.registrationPaid === false ? <AwaitingPaymentChip /> : null}
                                 </div>
                                 <div className="text-[11px] text-muted-foreground font-mono">
                                   {p.hospitalNumber || "MRN-PENDING"}
@@ -518,6 +522,7 @@ export function PatientsView() {
                             <div className="text-[11px] text-muted-foreground font-mono">
                               {p.hospitalNumber || "MRN-PENDING"}
                             </div>
+                            {p.registrationPaid === false ? <AwaitingPaymentChip className="mt-1" /> : null}
                           </div>
                           <div className="shrink-0 flex items-center gap-1.5">
                             {getStatusBadge(p.status)}
@@ -577,12 +582,17 @@ export function PatientsView() {
                     className="text-[11px] px-2 py-0.5"
                   />
                   {getStatusBadge(selectedPatient.status)}
-                  <Badge variant="secondary" className="text-[10px] font-bold text-rose-800 bg-rose-50 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300">
-                    Blood {selectedPatient.bloodGroup || "—"}
-                  </Badge>
-                  <Badge variant="secondary" className="text-[10px] font-bold text-purple-800 bg-purple-50 border border-purple-200 dark:bg-purple-950/60 dark:text-purple-300">
-                    Genotype {selectedPatient.genotype || "—"}
-                  </Badge>
+                  {selectedPatient.registrationPaid === false ? <AwaitingPaymentChip /> : null}
+                  {access.clinical ? (
+                    <>
+                      <Badge variant="secondary" className="text-[10px] font-bold text-rose-800 bg-rose-50 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300">
+                        Blood {selectedPatient.bloodGroup || "—"}
+                      </Badge>
+                      <Badge variant="secondary" className="text-[10px] font-bold text-purple-800 bg-purple-50 border border-purple-200 dark:bg-purple-950/60 dark:text-purple-300">
+                        Genotype {selectedPatient.genotype || "—"}
+                      </Badge>
+                    </>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -598,6 +608,7 @@ export function PatientsView() {
                 <FolderOpen className="h-4 w-4" /> Open Full Record / Case File
               </Button>
               {/* Quick Form Actions for This Patient */}
+              {access.clinicalWrite ? (
               <div className="space-y-2">
                 <span className="text-[10px] font-bold text-muted-foreground block uppercase tracking-wider">
                   New Form for this Patient
@@ -620,9 +631,11 @@ export function PatientsView() {
                   </Button>
                 </div>
               </div>
+              ) : null}
             </div>
 
             {/* Allergy Warning Banner (Clean Clinical Alert) */}
+            {access.clinical ? (
             <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 dark:bg-rose-950/30 p-3 shadow-2xs flex items-center gap-3">
               <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-rose-500 to-red-600 text-white shrink-0 shadow-2xs">
                 <AlertTriangle className="h-4 w-4" />
@@ -637,17 +650,23 @@ export function PatientsView() {
               </div>
             </div>
 
+            ) : null}
+
             {/* Payments: the patient's receipts from the cashier desk */}
-            <PatientReceipts patientId={selectedPatient.id} />
+            {access.ledger ? <PatientReceipts patientId={selectedPatient.id} /> : null}
 
-            {/* Latest Vitals (recorded readings) */}
-            <PatientVitals patientId={selectedPatient.id} />
+            {access.clinical ? (
+              <>
+                {/* Latest Vitals (recorded readings) */}
+                <PatientVitals patientId={selectedPatient.id} />
 
-            {/* Treatment Records (real data, newest first) */}
-            <div className="space-y-2 text-xs">
-              <span className="font-bold text-foreground">Recent Records</span>
-              <RecentRecordsList patientId={selectedPatient.id} />
-            </div>
+                {/* Treatment Records (real data, newest first) */}
+                <div className="space-y-2 text-xs">
+                  <span className="font-bold text-foreground">Recent Records</span>
+                  <RecentRecordsList patientId={selectedPatient.id} />
+                </div>
+              </>
+            ) : null}
 
             {/* Destructive action kept apart from the everyday buttons at the top */}
             <div className="space-y-2 pt-2 border-t border-border">
@@ -679,6 +698,7 @@ export function PatientsView() {
         open={showRegisterModal}
         onOpenChange={setShowRegisterModal}
         onRegistered={fetchPatients}
+        clinical={access.clinicalWrite}
       />
 
       {/* Full Patient Case File Folder Modal */}
@@ -688,6 +708,7 @@ export function PatientsView() {
           onOpenChange={setShowCaseFileModal}
           patient={selectedPatient}
           onUpdated={fetchPatients}
+          access={access}
         />
       )}
 

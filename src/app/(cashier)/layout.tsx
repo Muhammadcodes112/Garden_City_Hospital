@@ -1,7 +1,7 @@
 import Image from "next/image";
 import { AlertTriangle } from "lucide-react";
 import Link from "next/link";
-import { requireCashierArea } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { UserMenu } from "@/components/layout/user-menu";
 import { HOSPITAL_NAME } from "@/lib/brand";
 import { isCashierDbConfigured } from "@/db/cashier";
@@ -40,12 +40,13 @@ function SetupNotice({ isSuperAdmin }: { isSuperAdmin: boolean }) {
 }
 
 /**
- * The cashier area deliberately does NOT use the staff AppShell: no clinical
- * navigation, records search or messaging. A Super Admin visiting gets a link
- * back to the main dashboard.
+ * The cashier desk is a full-screen workspace, so it keeps its own header
+ * rather than the AppShell; since Step 37 the cashier also has a dashboard
+ * and the rest of their navigation there, one link away.
  */
 export default async function CashierLayout({ children }: { children: React.ReactNode }) {
-  const { session, role } = await requireCashierArea();
+  const session = await requireCan("cashier.desk");
+  const role = session.role;
   const notConfigured = !isCashierDbConfigured();
 
   // The page itself never scrolls: the shell is pinned to the viewport and
@@ -67,11 +68,9 @@ export default async function CashierLayout({ children }: { children: React.Reac
             <Link href="/admissions" className="text-xs font-semibold text-white/80 hover:text-white underline-offset-2 hover:underline">
               Admissions
             </Link>
-            {role === "super_admin" ? (
-              <Link href="/dashboard" className="text-xs font-semibold text-white/80 hover:text-white underline-offset-2 hover:underline">
-                Back to dashboard
-              </Link>
-            ) : null}
+            <Link href="/dashboard" className="text-xs font-semibold text-white/80 hover:text-white underline-offset-2 hover:underline">
+              Dashboard
+            </Link>
             <UserMenu
               userName={session.user.name ?? session.user.email}
               userEmail={session.user.email}

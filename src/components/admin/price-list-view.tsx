@@ -24,7 +24,8 @@ import { formatDate } from "@/lib/date";
 import { FOLDER_SWATCH } from "@/lib/folder-colours";
 
 
-export function PriceListView({ categories }: { categories: PriceListCategory[] }) {
+/** canEdit: a super admin. Everyone else who may open the page reads it (Step 37). */
+export function PriceListView({ categories, canEdit }: { categories: PriceListCategory[]; canEdit: boolean }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -90,12 +91,13 @@ export function PriceListView({ categories }: { categories: PriceListCategory[] 
           <Tags className="h-6 w-6 text-brand-green" /> Price List
         </h1>
         <p className="mt-1 text-xs text-muted-foreground">
-          Every price the cashier charges comes from this list. Each change needs a reason and is kept in the price history
-          and activity log.
+          {canEdit
+            ? "Every price the cashier charges comes from this list. Each change needs a reason and is kept in the price history and activity log."
+            : "Every price the cashier charges comes from this list. Only a super admin changes it."}
         </p>
       </div>
 
-      {needsPrice.length > 0 ? (
+      {canEdit && needsPrice.length > 0 ? (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs">
           <p className="flex items-center gap-2 font-bold text-amber-800 dark:text-amber-300">
             <AlertTriangle className="h-4 w-4" /> {needsPrice.length} service{needsPrice.length === 1 ? "" : "s"} still need a price
@@ -121,18 +123,20 @@ export function PriceListView({ categories }: { categories: PriceListCategory[] 
               <table className="w-full min-w-[640px] text-left text-xs">
                 <thead className="bg-muted/50 border-b border-border font-bold text-muted-foreground uppercase text-[10px] tracking-wider">
                   <tr>
-                    <th className="py-2.5 px-2 w-16">Order</th>
+                    {canEdit ? <th className="py-2.5 px-2 w-16">Order</th> : null}
                     <th className="py-2.5 px-3">Service</th>
                     <th className="py-2.5 px-3 w-[260px]">Price</th>
-                    <th className="py-2.5 px-3 w-16 text-center">Active</th>
-                    <th className="py-2.5 px-3 w-32" />
+                    {canEdit ? <th className="py-2.5 px-3 w-16 text-center">Active</th> : null}
+                    {canEdit ? <th className="py-2.5 px-3 w-32" /> : null}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {cat.services.map((s, i) => {
                     const editing = editingId === s.id;
+                    if (!canEdit && !s.active) return null;
                     return (
                       <tr key={s.id} className={s.active ? "" : "opacity-55"}>
+                        {canEdit ? (
                         <td className="py-2.5 px-2">
                           <div className="flex gap-0.5">
                             <Button
@@ -159,6 +163,7 @@ export function PriceListView({ categories }: { categories: PriceListCategory[] 
                             </Button>
                           </div>
                         </td>
+                        ) : null}
                         <td className="py-2.5 px-3">
                           <div className="flex items-center gap-2">
                             {s.folderColour ? (
@@ -221,6 +226,8 @@ export function PriceListView({ categories }: { categories: PriceListCategory[] 
                             </div>
                           )}
                         </td>
+                        {canEdit ? (
+                        <>
                         <td className="py-2.5 px-3 text-center">
                           <Checkbox
                             checked={s.active}
@@ -248,6 +255,8 @@ export function PriceListView({ categories }: { categories: PriceListCategory[] 
                             </Button>
                           </div>
                         </td>
+                        </>
+                        ) : null}
                       </tr>
                     );
                   })}

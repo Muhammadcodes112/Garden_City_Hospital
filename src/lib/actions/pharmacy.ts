@@ -4,7 +4,7 @@ import { asc, desc, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { inventoryItems, stockTakeLines, stockTakes, user } from "@/db/schema";
-import { requirePharmacy } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import {
   adjustStock,
   dispensePrescription,
@@ -33,8 +33,8 @@ import {
 type Fail = { success: false; error: string };
 
 async function actor() {
-  const { session, role } = await requirePharmacy();
-  return { id: session.user.id, name: session.user.name, role };
+  const session = await requireCan("stock.manage");
+  return { id: session.user.id, name: session.user.name, role: session.role };
 }
 
 function done<T extends object>(value: T): { success: true } & T {
@@ -92,39 +92,44 @@ async function recentStockTakes(limit = 20): Promise<StockTakeRecord[]> {
 }
 
 export async function getPharmacyPageData(): Promise<PharmacyPageData> {
-  const { role } = await requirePharmacy();
+  const { role } = await requireCan("pharmacy.dispense");
   const [rows, queue, takes] = await Promise.all([getStockOverview(db, { withCost: true }), getDispenseQueue(db), recentStockTakes()]);
-  return { rows, alerts: stockAlerts(rows), queue, stockTakes: takes, role };
+  return { rows, alerts: stockAlerts(rows), queue, stockTakes: takes, role: role as "pharmacist" | "super_admin" };
 }
 
 export async function getDrugHistory(drugId: string): Promise<MovementView[]> {
-  await requirePharmacy();
+  await requireCan("stock.manage");
   if (!/^[0-9a-f-]{36}$/i.test(drugId)) return [];
   return getDrugMovements(db, drugId);
 }
 
 export async function saveStockSettings(drugId: string, input: StockSettingsInput): Promise<{ success: true } | Fail> {
-  const res = await updateStockSettings(db, await actor(), drugId, input);
+  const a = await actor();
+  const res = await updateStockSettings(db, a, drugId, input);
   return res.ok ? done({}) : { success: false, error: res.error };
 }
 
 export async function receiveStockAction(input: ReceiveInput): Promise<({ success: true } & { units: number }) | Fail> {
-  const res = await receiveStock(db, await actor(), input);
+  const a = await actor();
+  const res = await receiveStock(db, a, input);
   return res.ok ? done({ units: res.value.units }) : { success: false, error: res.error };
 }
 
 export async function stockTakeAction(input: StockTakeInput): Promise<({ success: true } & { adjusted: number }) | Fail> {
-  const res = await recordStockTake(db, await actor(), input);
+  const a = await actor();
+  const res = await recordStockTake(db, a, input);
   return res.ok ? done({ adjusted: res.value.adjusted }) : { success: false, error: res.error };
 }
 
 export async function writeOffAction(batchIds: string[]): Promise<({ success: true } & { units: number; lossKobo: number }) | Fail> {
-  const res = await writeOffExpired(db, await actor(), batchIds);
+  const a = await actor();
+  const res = await writeOffExpired(db, a, batchIds);
   return res.ok ? done({ units: res.value.units, lossKobo: res.value.lossKobo }) : { success: false, error: res.error };
 }
 
 export async function adjustStockAction(input: Parameters<typeof adjustStock>[2]): Promise<{ success: true } | Fail> {
-  const res = await adjustStock(db, await actor(), input);
+  const a = await actor();
+  const res = await adjustStock(db, a, input);
   return res.ok ? done({}) : { success: false, error: res.error };
 }
 
@@ -132,6 +137,7 @@ export async function dispensePrescriptionAction(
   prescriptionId: string,
   quantities: { drugId: string; quantity: number }[],
 ): Promise<({ success: true } & DispenseResult) | Fail> {
-  const res = await dispensePrescription(db, await actor(), prescriptionId, quantities);
+  const a = await actor();
+  const res = await dispensePrescription(db, a, prescriptionId, quantities);
   return res.ok ? done(res.value) : { success: false, error: res.error };
 }

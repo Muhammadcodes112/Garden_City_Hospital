@@ -1,4 +1,4 @@
-import { requireStaff } from "@/lib/authz";
+import { allows, requireCan } from "@/lib/authz";
 import { StaffAppointmentsGrid } from "@/components/appointments/staff-appointments-grid";
 
 export const metadata = {
@@ -8,7 +8,7 @@ export const metadata = {
 export const dynamic = "force-dynamic";
 
 export default async function StaffAppointmentsPage() {
-  await requireStaff();
+  const session = await requireCan("appointments.view");
 
-  return <StaffAppointmentsGrid />;
+  return <StaffAppointmentsGrid canManage={allows(session.role, "appointments.manage")} />;
 }

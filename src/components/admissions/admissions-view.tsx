@@ -22,7 +22,7 @@ import {
   type AdmissionsPageData,
   type AdmitCandidate,
 } from "@/lib/actions/admissions";
-import type { AdmissionRow } from "@/lib/admissions";
+import type { AdmissionBoardRow as AdmissionRow } from "@/lib/actions/admissions";
 
 const field = "mt-1 h-10 text-sm";
 const select = "mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm";
@@ -52,7 +52,7 @@ export function AdmissionsView({ data }: { data: AdmissionsPageData }) {
   const [admitOpen, setAdmitOpen] = useState(false);
   const [prepareFor, setPrepareFor] = useState<AdmissionRow | null>(null);
   const role = data.viewer.role;
-  const clinical = role === "admin" || role === "super_admin";
+  const { canAdmit, canBill, canOpenAccount } = data.viewer;
 
   function run(action: () => Promise<{ success: true } | { success: false; error: string }>, ok: string) {
     start(async () => {
@@ -77,7 +77,7 @@ export function AdmissionsView({ data }: { data: AdmissionsPageData }) {
             {data.approvalRequired ? " Discharge waits for management to approve the bill." : " Bills are approved as they are prepared (approval gate off)."}
           </p>
         </div>
-        {clinical ? (
+        {canAdmit ? (
           <Button type="button" className="gap-1.5" onClick={() => setAdmitOpen(true)}>
             <BedDouble className="h-4 w-4" /> Admit a patient
           </Button>
@@ -95,11 +95,15 @@ export function AdmissionsView({ data }: { data: AdmissionsPageData }) {
                 <div className="min-w-[220px] flex-1">
                   <p className="text-sm font-bold text-foreground">{a.patientName}</p>
                   <p className="text-xs text-muted-foreground">
-                    <Link href={`/accounts/${a.accountId}`} className="font-mono underline-offset-2 hover:underline">
-                      {a.fileNo}
-                    </Link>{" "}
+                    {canOpenAccount ? (
+                      <Link href={`/accounts/${a.accountId}`} className="font-mono underline-offset-2 hover:underline">
+                        {a.fileNo}
+                      </Link>
+                    ) : (
+                      <span className="font-mono">{a.fileNo}</span>
+                    )}{" "}
                     · {a.ward}
-                    {a.bed ? `, bed ${a.bed}` : ""} · in since {formatDate(a.admittedAt)} ({daysIn(a.admittedAt)} day{daysIn(a.admittedAt) === 1 ? "" : "s"}) · charges so far {formatKobo(a.liveTotalKobo)}
+                    {a.bed ? `, bed ${a.bed}` : ""} · in since {formatDate(a.admittedAt)} ({daysIn(a.admittedAt)} day{daysIn(a.admittedAt) === 1 ? "" : "s"}){a.liveTotalKobo !== null ? ` · charges so far ${formatKobo(a.liveTotalKobo)}` : ""}
                   </p>
                   {a.bill ? (
                     <p className="mt-1 flex flex-wrap items-center gap-2 text-xs">
@@ -112,7 +116,7 @@ export function AdmissionsView({ data }: { data: AdmissionsPageData }) {
                       >
                         {BILL_STATUS[a.bill.status]}
                       </span>
-                      <span className="text-muted-foreground">balance {formatKobo(a.bill.balanceKobo)}</span>
+                      {a.bill.balanceKobo !== null ? <span className="text-muted-foreground">balance {formatKobo(a.bill.balanceKobo)}</span> : null}
                       {a.bill.stale ? (
                         <span className="flex items-center gap-1 font-semibold text-rose-700 dark:text-rose-400">
                           <AlertTriangle className="h-3.5 w-3.5" aria-hidden /> Charges changed since this bill: prepare a revised bill
@@ -122,12 +126,12 @@ export function AdmissionsView({ data }: { data: AdmissionsPageData }) {
                   ) : null}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {a.bill ? (
+                  {canBill && a.bill ? (
                     <Button type="button" variant="outline" size="sm" className="gap-1" onClick={() => openBill(a.bill!.id)}>
                       <Printer className="h-3.5 w-3.5" /> Print bill
                     </Button>
                   ) : null}
-                  {!a.bill || a.bill.stale || a.bill.status !== "settled" ? (
+                  {canBill && (!a.bill || a.bill.stale || a.bill.status !== "settled") ? (
                     <Button type="button" variant={a.bill && !a.bill.stale ? "ghost" : "outline"} size="sm" disabled={pending} onClick={() => setPrepareFor(a)}>
                       {a.bill ? "Prepare revised bill" : "Prepare bill"}
                     </Button>
@@ -142,7 +146,7 @@ export function AdmissionsView({ data }: { data: AdmissionsPageData }) {
                       <Link href={`/cashier?settleBill=${a.bill.id}`}>Settle at the desk</Link>
                     </Button>
                   ) : null}
-                  {clinical && a.bill ? (
+                  {canAdmit && a.bill ? (
                     <Button
                       type="button"
                       variant="outline"
@@ -172,7 +176,7 @@ export function AdmissionsView({ data }: { data: AdmissionsPageData }) {
                   {a.ward} · {formatDate(a.admittedAt)} – {formatDate(a.dischargedAt)}
                   {a.bill ? ` · bill Nº ${a.bill.billNo}, ${BILL_STATUS[a.bill.status].toLowerCase()}` : ""}
                 </span>
-                {a.bill ? (
+                {canBill && a.bill ? (
                   <Button type="button" variant="ghost" size="sm" className="gap-1" onClick={() => openBill(a.bill!.id)}>
                     <Printer className="h-3.5 w-3.5" /> Bill
                   </Button>
@@ -328,7 +332,7 @@ function PrepareDialog({ admission, onClose, onPrepared }: { admission: Admissio
           <DialogTitle>{revised ? "Prepare a revised bill" : "Prepare the discharge bill"}</DialogTitle>
           <DialogDescription>
             {admission ? `${admission.patientName}, ${admission.ward}. ` : ""}
-            The bill freezes the stay&apos;s charges and deposits as they are now ({admission ? formatKobo(admission.liveTotalKobo) : ""} charged).
+            The bill freezes the stay&apos;s charges and deposits as they are now{admission?.liveTotalKobo != null ? ` (${formatKobo(admission.liveTotalKobo)} charged)` : ""}.
             {revised ? ` It supersedes bill Nº ${admission?.bill?.billNo}.` : ""}
           </DialogDescription>
         </DialogHeader>

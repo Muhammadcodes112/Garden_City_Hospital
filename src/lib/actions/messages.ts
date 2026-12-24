@@ -3,7 +3,7 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { conversationParticipants, messages, user } from "@/db/schema";
-import { STAFF_ROLES, requireStaff } from "@/lib/authz";
+import { requireCan, STAFF_ROLES, allows } from "@/lib/authz";
 import { sendMessageSchema, type SendMessageInput } from "@/lib/validators/message";
 import type { ActorRole } from "@/lib/activity";
 import { checkFormRecordAvailable, checkPatientFileAvailable, checkShareLinkAvailable, getRecordShareRecipients, type SharedWithEntry } from "@/lib/message-attachments";
@@ -21,12 +21,12 @@ import {
 } from "@/lib/messages";
 
 export async function listPeople() {
-  const session = await requireStaff();
+  const session = await requireCan("messages");
   return listMessagePeople(session.user.id);
 }
 
 export async function getConversationWithUser(targetUserId: string) {
-  const session = await requireStaff();
+  const session = await requireCan("messages");
   const meId = session.user.id;
   if (targetUserId === meId) return null;
 
@@ -34,13 +34,10 @@ export async function getConversationWithUser(targetUserId: string) {
     .select({ id: user.id, name: user.name, email: user.email, role: user.role, banned: user.banned, deletedAt: user.deletedAt })
     .from(user)
     .where(eq(user.id, targetUserId));
-  const isCashier = target?.role === "cashier";
-  if (!target || (!isCashier && !(STAFF_ROLES as readonly string[]).includes(target.role ?? ""))) return null;
+  if (!target || !(STAFF_ROLES as readonly string[]).includes(target.role ?? "")) return null;
 
   const removed = Boolean(target.banned) || Boolean(target.deletedAt);
   const conversationId = await findDmConversationId(meId, targetUserId);
-  // A cashier thread exists only because they sent a shift report; it's read-only.
-  if (isCashier && !conversationId) return null;
 
   // Can't start a brand-new conversation with an admin who is no longer active.
   if (!conversationId && removed) return null;
@@ -56,10 +53,8 @@ export async function getConversationWithUser(targetUserId: string) {
       isSuperAdmin: target.role === "super_admin",
     },
     conversationId,
-    readOnly: removed || isCashier,
-    readOnlyReason: isCashier
-      ? "Cashier accounts don't use messaging. This thread holds the shift reports they've sent."
-      : undefined,
+    readOnly: removed,
+    readOnlyReason: undefined,
     messages: await serializeMessages(page),
     otherLastReadAt: otherLastReadAt ? otherLastReadAt.toISOString() : null,
     hasMore: page.length === 30,
@@ -67,7 +62,7 @@ export async function getConversationWithUser(targetUserId: string) {
 }
 
 export async function loadOlderMessages(conversationId: string, beforeIso: string) {
-  const session = await requireStaff();
+  const session = await requireCan("messages");
   const ok = await isParticipant(conversationId, session.user.id);
   if (!ok) throw new Error("Forbidden");
 
@@ -76,7 +71,7 @@ export async function loadOlderMessages(conversationId: string, beforeIso: strin
 }
 
 export async function sendMessage(input: SendMessageInput) {
-  const session = await requireStaff();
+  const session = await requireCan("messages");
   const meId = session.user.id;
   const parsed = sendMessageSchema.parse(input);
 
@@ -88,8 +83,13 @@ export async function sendMessage(input: SendMessageInput) {
     .select({ id: user.id, role: user.role, banned: user.banned, deletedAt: user.deletedAt })
     .from(user)
     .where(eq(user.id, parsed.targetUserId));
-  // Messaging is clinical-staff only; never a patient or cashier account.
+  // Messaging is for every staff role (Step 37), never a patient account.
   if (!target || !(STAFF_ROLES as readonly string[]).includes(target.role ?? "")) throw new Error("Recipient not found");
+  // A clinical record only goes to someone who may read it.
+  const clinicalAttachment = parsed.attachment?.kind === "form_record" || parsed.attachment?.kind === "share_link";
+  if (clinicalAttachment && (!allows(session.role, "clinical.read") || !allows(target.role, "clinical.read"))) {
+    throw new Error("Clinical records can only be sent between doctors, nurses and super admins");
+  }
 
   const removed = Boolean(target.banned) || Boolean(target.deletedAt);
   let conversationId = await findDmConversationId(meId, parsed.targetUserId);
@@ -127,7 +127,7 @@ export async function sendMessage(input: SendMessageInput) {
 }
 
 export async function deleteMessage(messageId: string) {
-  const session = await requireStaff();
+  const session = await requireCan("messages");
 
   const [msg] = await db.select().from(messages).where(eq(messages.id, messageId));
   if (!msg) throw new Error("Message not found");
@@ -141,30 +141,30 @@ export async function deleteMessage(messageId: string) {
 
 /** "Shared with" line on a record's page — visible to any admin who can see the record. */
 export async function getSharedWith(formRecordId: string): Promise<SharedWithEntry[]> {
-  await requireStaff();
+  await requireCan("messages");
   return getRecordShareRecipients(formRecordId);
 }
 
 /** Live re-check used by an attachment card right before Open/Preview/Download act on it. */
 export async function checkFormRecordAvailability(formRecordId: string) {
-  await requireStaff();
+  await requireCan("messages");
   return checkFormRecordAvailable(formRecordId);
 }
 
 /** Live re-check for a share_link attachment — catches a since-revoked or expired link. */
 export async function checkShareLinkAvailability(shareLinkId: string) {
-  await requireStaff();
+  await requireCan("messages");
   return checkShareLinkAvailable(shareLinkId);
 }
 
 /** Live re-check for a patient_file attachment — catches a since-deleted patient. */
 export async function checkPatientFileAvailability(patientId: string) {
-  await requireStaff();
+  await requireCan("messages");
   return checkPatientFileAvailable(patientId);
 }
 
 export async function markConversationRead(conversationId: string) {
-  const session = await requireStaff();
+  const session = await requireCan("messages");
   const ok = await isParticipant(conversationId, session.user.id);
   if (!ok) throw new Error("Forbidden");
 

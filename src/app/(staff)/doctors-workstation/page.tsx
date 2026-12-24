@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { requireCan } from "@/lib/authz";
 import { Card, CardContent } from "@/components/ui/card";
 import { Stethoscope, Pill, FlaskConical, FileText, ChevronRight } from "lucide-react";
 
@@ -25,7 +26,8 @@ const WORKSTATION_FORMS = [
   },
 ] as const;
 
-export default function DoctorsWorkstationPage() {
+export default async function DoctorsWorkstationPage() {
+  await requireCan("workstation");
   return (
     <div className="flex flex-col gap-6">
       <div>

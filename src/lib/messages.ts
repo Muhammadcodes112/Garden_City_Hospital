@@ -171,7 +171,7 @@ export async function listMessagePeople(meId: string): Promise<PersonSummary[]> 
       deletedAt: user.deletedAt,
     })
     .from(user)
-    .where(and(ne(user.id, meId), inArray(user.role, [...STAFF_ROLES, "cashier"])));
+    .where(and(ne(user.id, meId), inArray(user.role, [...STAFF_ROLES])));
 
   const myParticipantRows = await db
     .select({
@@ -207,8 +207,6 @@ export async function listMessagePeople(meId: string): Promise<PersonSummary[]> 
     const removed = Boolean(u.banned) || Boolean(u.deletedAt);
     const conversationId = convIdByOtherUser.get(u.id) ?? null;
     if (removed && !conversationId) continue;
-    // Cashiers aren't messaging participants; one appears only when they've sent a shift report.
-    if (u.role === "cashier" && !conversationId) continue;
 
     const last = conversationId ? lastMsgByConv.get(conversationId) : undefined;
     results.push({

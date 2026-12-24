@@ -3,14 +3,14 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { patients, patientVitals } from "@/db/schema";
-import { requireStaff } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { logEvent, type ActorRole } from "@/lib/activity";
 import { recordVitalsSchema, type RecordVitalsInput } from "@/lib/validators/vitals";
 
 export async function recordVitals(
   input: RecordVitalsInput,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  const session = await requireStaff();
+  const session = await requireCan("vitals.record");
   const parsed = recordVitalsSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid vitals" };
   const v = parsed.data;

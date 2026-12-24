@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import { db } from "@/db";
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { getFinanceComparison, logFinanceView } from "@/lib/finance";
 import { resolvePeriod } from "@/lib/finance-period";
 import { FinanceView } from "@/components/admin/finance-view";
@@ -15,7 +15,7 @@ const plexMono = IBM_Plex_Mono({ subsets: ["latin"], weight: ["400"], variable: 
 
 /** Step 34: money in and out. Super admin only (403 otherwise), and every view is logged with its period. */
 export default async function FinancePage(props: { searchParams: Promise<{ period?: string; from?: string; to?: string }> }) {
-  const session = await requireSuperAdmin();
+  const session = await requireCan("finance");
   const q = await props.searchParams;
   const period = resolvePeriod(q.period, q.from, q.to);
   const cmp = await getFinanceComparison(db, period);

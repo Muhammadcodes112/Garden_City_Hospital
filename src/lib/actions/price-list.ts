@@ -4,7 +4,7 @@ import { asc, desc, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { serviceCategories, servicePriceHistory, services, user } from "@/db/schema";
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { logEvent, type ActorRole } from "@/lib/activity";
 import { MAX_PRICE_KOBO, formatKobo, parseNairaToKobo } from "@/lib/money";
 
@@ -36,7 +36,7 @@ export type PriceHistoryEntry = {
 
 type Result = { success: true } | { success: false; error: string };
 
-function actorOf(session: Awaited<ReturnType<typeof requireSuperAdmin>>) {
+function actorOf(session: Awaited<ReturnType<typeof requireCan>>) {
   return {
     actorId: session.user.id,
     actorLabel: session.user.name,
@@ -45,7 +45,7 @@ function actorOf(session: Awaited<ReturnType<typeof requireSuperAdmin>>) {
 }
 
 export async function getPriceList(): Promise<PriceListCategory[]> {
-  await requireSuperAdmin();
+  await requireCan("priceList.view");
   const [cats, rows] = await Promise.all([
     db.select().from(serviceCategories).orderBy(asc(serviceCategories.sortOrder), asc(serviceCategories.name)),
     db.select().from(services).orderBy(asc(services.sortOrder), asc(services.name)),
@@ -69,7 +69,7 @@ export async function getPriceList(): Promise<PriceListCategory[]> {
 }
 
 export async function updateServicePrice(input: { serviceId: string; price: string; reason: string }): Promise<Result> {
-  const session = await requireSuperAdmin();
+  const session = await requireCan("priceList.edit");
   const newPriceKobo = parseNairaToKobo(input.price);
   if (newPriceKobo === null) return { success: false, error: "Enter a valid amount, e.g. 12000 or 12,000.50" };
   if (newPriceKobo > MAX_PRICE_KOBO) return { success: false, error: `Price can't exceed ${formatKobo(MAX_PRICE_KOBO)}` };
@@ -110,7 +110,7 @@ export async function updateServicePrice(input: { serviceId: string; price: stri
 }
 
 export async function setServiceActive(serviceId: string, active: boolean): Promise<Result> {
-  const session = await requireSuperAdmin();
+  const session = await requireCan("priceList.edit");
   const [service] = await db.select({ name: services.name }).from(services).where(eq(services.id, serviceId));
   if (!service) return { success: false, error: "Service not found" };
 
@@ -134,7 +134,7 @@ export async function setServiceActive(serviceId: string, active: boolean): Prom
 
 /** Moves a service one place up/down within its category (renumbering the category so orders stay contiguous). */
 export async function moveService(serviceId: string, direction: "up" | "down"): Promise<Result> {
-  await requireSuperAdmin();
+  await requireCan("priceList.edit");
   const [target] = await db.select({ categoryId: services.categoryId }).from(services).where(eq(services.id, serviceId));
   if (!target) return { success: false, error: "Service not found" };
 
@@ -159,7 +159,7 @@ export async function moveService(serviceId: string, direction: "up" | "down"): 
 }
 
 export async function getPriceHistory(serviceId: string): Promise<PriceHistoryEntry[]> {
-  await requireSuperAdmin();
+  await requireCan("priceList.edit");
   const rows = await db
     .select({
       id: servicePriceHistory.id,

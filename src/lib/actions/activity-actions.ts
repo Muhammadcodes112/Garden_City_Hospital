@@ -1,6 +1,6 @@
 "use server";
 
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { activityEvents } from "@/db/schema";
 import { type ActivityCategory, type ActorRole } from "@/lib/activity";
 import postgres from "postgres";
@@ -85,7 +85,7 @@ export {
  * - after-hours access (22:00–06:00 Africa/Lagos) (warning)
  */
 export async function getActivitySignals(): Promise<SignalsData> {
-  await requireSuperAdmin();
+  await requireCan("management");
   const sql = getSql();
 
   try {
@@ -128,7 +128,7 @@ export async function getActivityFilterMeta(): Promise<{
   totalEvents: number;
   actors: ActorOption[];
 }> {
-  await requireSuperAdmin();
+  await requireCan("management");
   const sql = getSql();
 
   try {
@@ -190,7 +190,7 @@ export async function getActivityEvents(
   cursor?: string | null,
   limit: number = 50,
 ): Promise<ActivityEventsResponse> {
-  await requireSuperAdmin();
+  await requireCan("management");
   const sql = getSql();
 
   try {

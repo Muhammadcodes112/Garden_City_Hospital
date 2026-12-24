@@ -1,5 +1,6 @@
 import "server-only";
 import { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { allows } from "@/lib/permissions";
 import { db } from "@/db";
 import { accountEntries, accounts, admissions, billingSettings, cashierShifts, formAutopostSettings, inventoryItems, patients, receipts, services, user } from "@/db/schema";
 import { logEvent, type ActorRole } from "@/lib/activity";
@@ -996,7 +997,7 @@ export async function changeAccountArrangement(
   accountId: string,
   input: { arrangement: PaymentArrangement; allowBillingBalance: boolean; reason: string },
 ): Promise<LedgerResult<{ warning: string | null }>> {
-  if (actor.role !== "admin" && actor.role !== "super_admin") return fail(403, "Changing an account's payment arrangement is an admin action");
+  if (!allows(actor.role, "billing.arrangement")) return fail(403, "Reception, the cashier or a super admin changes an account's payment arrangement");
   const why = input.reason.trim();
   if (why.length < 3) return fail(400, "Give a reason for the change");
   const blocked = await billingApprovalError(client, actor, input.arrangement);

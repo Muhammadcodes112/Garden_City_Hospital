@@ -1,5 +1,6 @@
 import "server-only";
 import { and, asc, desc, eq, inArray, isNull, lte, ne, sql } from "drizzle-orm";
+import { allows } from "@/lib/permissions";
 import { alias } from "drizzle-orm/pg-core";
 import {
   accountEntries,
@@ -80,6 +81,7 @@ export async function admitPatient(
   actor: LedgerActor,
   input: { patientId: string; ward: string; bed?: string | null; admittedAt?: string | null },
 ): Promise<LedgerResult<{ admissionId: string }>> {
+  if (!allows(actor.role, "admissions.manage")) return fail(403, "A doctor, a nurse or a super admin admits patients");
   const ward = input.ward?.trim();
   if (!ward) return fail(400, "Choose the ward");
   const admittedAt = input.admittedAt || lagosToday();
@@ -164,7 +166,7 @@ export async function prepareBill(
   admissionId: string,
   dischargeDate?: string | null,
 ): Promise<LedgerResult<{ billId: string; billNo: string; revised: boolean }>> {
-  if (actor.role === "patient") return fail(403, "Not allowed");
+  if (!allows(actor.role, "admissions.billing")) return fail(403, "The cashier or a super admin prepares the bill");
   const preparer = alias(user, "preparer");
   const [a] = await client
     .select({
@@ -331,7 +333,7 @@ async function closeStay(tx: Tx, actor: LedgerActor, admissionId: string, how: s
  * Refused until the current bill is approved and still matches the charges.
  */
 export async function dischargeAdmission(client: Client, actor: LedgerActor, admissionId: string): Promise<LedgerResult<{ discharged: true }>> {
-  if (actor.role !== "admin" && actor.role !== "super_admin") return fail(403, "Clinical staff discharge patients");
+  if (!allows(actor.role, "admissions.manage")) return fail(403, "A doctor, a nurse or a super admin discharges patients");
   const blocker = await dischargeBlocker(client, admissionId);
   if (blocker) return fail(409, blocker);
   await client.transaction((tx) => closeStay(tx, actor, admissionId, "balance left on the account"));

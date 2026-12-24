@@ -18,7 +18,8 @@
  *   receipts        SELECT, INSERT; UPDATE (status, voided_by, voided_at, void_reason) only.
  *   receipt_lines, receipt_prints         SELECT, INSERT.
  *   receipt_no_seq  USAGE (nextval) — numbers come from the sequence only.
- *   accounts        SELECT (Step 29: the sponsor account a sale is posted to).
+ *   accounts        SELECT (Step 29: the sponsor account a sale is posted to); UPDATE (registration_paid,
+ *                   registration_receipt_id): the folder fee (Step 37).
  *   account_entries SELECT, INSERT; UPDATE (voided_at, voided_by, void_reason) only (DB trigger: append-only).
  *   admissions      SELECT, INSERT; UPDATE (status, discharged_at, discharge_bill_id) (Step 30).
  *   discharge_bills SELECT, INSERT; UPDATE (status, approved_by, approved_at) only (DB trigger freezes the rest).
@@ -69,6 +70,7 @@ const GRANTS = `
   GRANT USAGE ON SEQUENCE "receipt_no_seq" TO "${ROLE}";
 
   GRANT SELECT ON "accounts" TO "${ROLE}";
+  GRANT UPDATE ("registration_paid", "registration_receipt_id") ON "accounts" TO "${ROLE}";
   GRANT SELECT, INSERT ON "account_entries" TO "${ROLE}";
   GRANT UPDATE ("voided_at", "voided_by", "void_reason") ON "account_entries" TO "${ROLE}";
 

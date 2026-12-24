@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { getFinanceComparison, logFinanceView } from "@/lib/finance";
 import { financePdfHtml } from "@/lib/finance-export";
 import { resolvePeriod } from "@/lib/finance-period";
@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 /** The one-page board summary for a period, as a PDF (Step 34). Super admin only: 403 for anyone else. */
 export async function GET(req: Request) {
-  const session = await requireSuperAdmin();
+  const session = await requireCan("finance");
   const q = new URL(req.url).searchParams;
   const period = resolvePeriod(q.get("period"), q.get("from"), q.get("to"));
   const html = financePdfHtml(await getFinanceComparison(db, period));

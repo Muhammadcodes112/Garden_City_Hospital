@@ -3,7 +3,7 @@
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { accountEntries, accounts } from "@/db/schema";
-import { requireSuperAdmin } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { lagosToday } from "@/lib/accounts";
 import { PAYMENT_ARRANGEMENTS, type PaymentArrangement } from "@/lib/payment-arrangement";
 
@@ -39,7 +39,7 @@ function daysBetween(from: string, to: string): number {
 }
 
 export async function getBillingMetrics(): Promise<BillingMetrics> {
-  await requireSuperAdmin();
+  await requireCan("management");
   const balances = await db
     .select({
       id: accounts.id,

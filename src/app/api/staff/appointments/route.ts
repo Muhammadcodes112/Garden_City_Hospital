@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, desc, eq, gte, lte } from "drizzle-orm";
-import { requireStaff } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 import { db } from "@/db";
 import { appointments, doctors } from "@/db/schema";
 import { lagosTimeToUtc, getLagosDateString } from "@/lib/appointments/availability";
@@ -9,8 +9,8 @@ import { bookStaffAppointment } from "@/lib/appointments/booking";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  await requireCan("appointments.view");
   try {
-    await requireStaff();
 
     const { searchParams } = new URL(req.url);
     const dateStr = searchParams.get("date") || getLagosDateString();
@@ -60,8 +60,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const session = await requireCan("appointments.manage");
   try {
-    const session = await requireStaff();
     const body = await req.json();
     const { doctorId, startsAt, patientName, patientPhone, patientEmail, reason, note } = body;
 

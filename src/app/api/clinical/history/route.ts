@@ -2,13 +2,13 @@ import { NextResponse } from "next/server";
 import { desc, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { formRecords } from "@/db/schema";
-import { requireStaff } from "@/lib/authz";
+import { requireCan } from "@/lib/authz";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  await requireCan("clinical.read");
   try {
-    await requireStaff();
 
     // Query recent form records to harvest past clinical notes & diagnoses
     const recent = await db
