@@ -402,17 +402,18 @@ export function AccessCodeCard() {
       <DialogPrimitive.Root open={regenOpen} onOpenChange={setRegenOpen}>
         <DialogPrimitive.Portal>
           <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm" />
-          <DialogPrimitive.Content className="fixed left-1/2 top-1/2 z-50 w-[min(440px,95vw)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border border-border bg-card p-6 shadow-xl outline-none">
-            <div className="flex items-center gap-3 text-destructive mb-3">
+          {/* docs/UI.md rule 18: the dialog shell. */}
+          <DialogPrimitive.Content className="dialog fixed left-1/2 top-1/2 z-50 w-[min(440px,95vw)] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-card p-6 shadow-xl outline-none">
+            <div className="dialog-header flex items-center gap-3 text-destructive mb-3">
               <AlertTriangle className="h-6 w-6" />
               <DialogPrimitive.Title className="text-base font-bold text-foreground">
                 Regenerate Access Code Immediately?
               </DialogPrimitive.Title>
             </div>
-            <p className="text-xs text-muted-foreground leading-relaxed mb-6">
+            <p className="dialog-body text-xs text-muted-foreground leading-relaxed mb-6">
               This will increment the code version and reset the anchor timestamp. The current access code will be <strong>voided immediately</strong> and cannot be used for any new admin sign-ups.
             </p>
-            <div className="flex items-center justify-end gap-2">
+            <div className="dialog-footer flex items-center justify-end gap-2">
               <Button type="button" variant="outline" size="sm" onClick={() => setRegenOpen(false)}>
                 Cancel
               </Button>

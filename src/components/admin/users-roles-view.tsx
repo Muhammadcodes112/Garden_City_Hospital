@@ -21,7 +21,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { AccessCodeCard } from "@/components/admin/access-code-card";
 import { formatDate } from "@/lib/date";
 import { toast } from "sonner";
-import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 import { ROLE_LABELS, ROLES, type Role } from "@/lib/permissions";
 
@@ -135,13 +135,14 @@ export function UsersRolesView() {
   }
 
   const [roleTarget, setRoleTarget] = useState<AdminUser | null>(null);
-  const [newRole, setNewRole] = useState<Role>("doctor");
+  // Step 44: nothing is chosen until the admin picks; the current role can't be picked.
+  const [newRole, setNewRole] = useState<Role | "">("");
   const [reason, setReason] = useState("");
   const [updatingRole, setUpdatingRole] = useState(false);
 
   function openRoleDialog(u: AdminUser) {
     setRoleTarget(u);
-    setNewRole(u.role);
+    setNewRole("");
     setReason("");
   }
 
@@ -170,7 +171,7 @@ export function UsersRolesView() {
   async function handleRoleConfirm() {
     if (!roleTarget) return;
     const isRestoring = roleTarget.status === "deleted" || roleTarget.status === "banned";
-    if (!isRestoring && newRole === roleTarget.role) {
+    if (!newRole || (!isRestoring && newRole === roleTarget.role)) {
       toast.error("Pick a different role, or close this dialog");
       return;
     }
@@ -395,143 +396,136 @@ export function UsersRolesView() {
         )}
       </div>
 
-      {/* CHANGE ROLE DIALOG */}
-      <DialogPrimitive.Root open={Boolean(roleTarget)} onOpenChange={(open: boolean) => !open && setRoleTarget(null)}>
-        <DialogPrimitive.Portal>
-          <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm" />
-          <DialogPrimitive.Content className="fixed left-1/2 top-1/2 z-50 w-[min(480px,95vw)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border border-border bg-card p-6 shadow-xl outline-none">
-            <div className="flex items-center gap-3 text-foreground mb-3">
-              <ShieldCheck className="h-6 w-6 text-primary" />
-              <DialogPrimitive.Title className="text-base font-bold text-foreground">
-                Change role — {roleTarget?.name}
-              </DialogPrimitive.Title>
-            </div>
-            {roleTarget && (roleTarget.status === "deleted" || roleTarget.status === "banned") ? (
-              <div className="rounded-md bg-amber-500/10 border border-amber-500/30 p-2.5 mb-4 text-[11px] text-amber-700 dark:text-amber-300 leading-relaxed">
-                <strong>Account is currently {roleTarget.status}.</strong> Confirming this role change will also <strong>restore and unban</strong> the account so the user can immediately sign in.
-              </div>
-            ) : null}
-
-            <p className="text-xs text-muted-foreground mb-4">
+      {/* CHANGE ROLE DIALOG (Step 44: a select, the chosen role's line below it; on the rule-18 shell) */}
+      <Dialog open={Boolean(roleTarget)} onOpenChange={(open: boolean) => !open && setRoleTarget(null)}>
+        <DialogContent className="w-[min(480px,95vw)] max-w-none">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2.5 text-base font-bold">
+              <ShieldCheck className="h-5 w-5 text-primary" /> Change role — {roleTarget?.name}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
               <span className="font-mono text-foreground">{roleTarget?.email}</span> is currently{" "}
-              <strong>{roleTarget ? ROLE_LABEL[roleTarget.role] : ""}</strong>.
+              <strong className="text-foreground">{roleTarget ? ROLE_LABEL[roleTarget.role] : ""}</strong>.
+            </DialogDescription>
+          </DialogHeader>
+
+          {roleTarget && (roleTarget.status === "deleted" || roleTarget.status === "banned") ? (
+            <p className="rounded-[10px] border border-[#EBDDB6] bg-[#FDF9EF] p-2.5 text-[12px] leading-relaxed text-[#4A524E] dark:border-amber-500/30 dark:bg-amber-500/5 dark:text-muted-foreground">
+              <strong className="text-[#141917] dark:text-foreground">This account is {roleTarget.status}.</strong> Changing its role also restores it, so the person can sign in straight away.
             </p>
+          ) : null}
 
-            <div className="space-y-3">
-              {roleTarget?.roleReview.length ? (
-                <div className="rounded-[10px] border border-[#EBDDB6] bg-[#FDF9EF] p-2.5 text-[12px] text-[#4A524E] dark:border-amber-500/30 dark:bg-amber-500/5 dark:text-muted-foreground">
-                  <p className="flex items-center gap-1.5 font-semibold text-[#141917] dark:text-foreground">
-                    <AlertTriangle className="h-3.5 w-3.5 text-[#8A5A00] dark:text-amber-300" aria-hidden /> Why this account is flagged
-                  </p>
-                  <ul className="mt-1 list-disc space-y-0.5 pl-4">
-                    {roleTarget.roleReview.map((r) => <li key={r}>{r}</li>)}
-                  </ul>
-                </div>
-              ) : null}
-              {/* docs/UI.md rule 12: seven roles go in a list, each with what it can do. */}
-              <fieldset className="space-y-1.5">
-                <legend className="mb-1.5 text-xs font-semibold">New role</legend>
-                <div className="max-h-[300px] divide-y divide-[#EEF0EF] overflow-y-auto rounded-[10px] border border-[#E3E6E4] dark:divide-border dark:border-border">
-                  {(["doctor", "nurse", "reception", "cashier", "pharmacist", "super_admin", "patient"] as const).map((r) => (
-                    <label key={r} className={`flex cursor-pointer items-start gap-2.5 px-3 py-2 ${newRole === r ? "bg-[#E6F1EA] dark:bg-emerald-500/10" : "hover:bg-[#F7F8F7] dark:hover:bg-muted/40"}`}>
-                      <input type="radio" name="new-role" value={r} checked={newRole === r} onChange={() => setNewRole(r)} className="mt-0.5 accent-[#086639]" />
-                      <span className="min-w-0">
-                        <span className="block text-[13px] font-semibold text-foreground">
-                          {ROLE_LABEL[r]}
-                          {roleTarget?.role === r ? <span className="font-normal text-muted-foreground"> · current</span> : null}
-                        </span>
-                        <span className="block text-[12px] text-muted-foreground">{ROLE_LINE[r]}</span>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="reason" className="text-xs font-semibold">
-                  Reason <span className="text-destructive">*</span>
-                </Label>
-                <Textarea
-                  id="reason"
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  placeholder="Why is this role changing?"
-                  className="text-xs"
-                  rows={2}
-                />
-              </div>
+          {roleTarget?.roleReview.length ? (
+            <div className="rounded-[10px] border border-[#EBDDB6] bg-[#FDF9EF] p-2.5 text-[12px] text-[#4A524E] dark:border-amber-500/30 dark:bg-amber-500/5 dark:text-muted-foreground">
+              <p className="flex items-center gap-1.5 font-semibold text-[#141917] dark:text-foreground">
+                <AlertTriangle className="h-3.5 w-3.5 text-[#8A5A00] dark:text-amber-300" aria-hidden /> Why this account is flagged
+              </p>
+              <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                {roleTarget.roleReview.map((r) => <li key={r}>{r}</li>)}
+              </ul>
             </div>
+          ) : null}
 
-            <div className="flex items-center justify-end gap-2 mt-4">
-              <Button type="button" variant="outline" size="sm" onClick={() => setRoleTarget(null)}>
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="bg-[#086639] text-white hover:bg-[#053B22] disabled:bg-[#E3E6E4] disabled:text-[#A7AFAB] disabled:opacity-100"
-                disabled={
-                  updatingRole ||
-                  (!(roleTarget?.status === "deleted" || roleTarget?.status === "banned") && newRole === roleTarget?.role) ||
-                  !reason.trim()
-                }
-                onClick={handleRoleConfirm}
-              >
-                {updatingRole
-                  ? "Updating..."
-                  : roleTarget?.status === "deleted" || roleTarget?.status === "banned"
-                  ? "Restore & Update Role"
-                  : "Confirm role change"}
-              </Button>
-            </div>
-          </DialogPrimitive.Content>
-        </DialogPrimitive.Portal>
-      </DialogPrimitive.Root>
+          <div className="space-y-1.5">
+            <Label htmlFor="new-role" className="text-xs font-semibold">New role</Label>
+            <select
+              id="new-role"
+              value={newRole}
+              onChange={(e) => setNewRole(e.target.value as Role)}
+              className="h-9 w-full rounded-md border border-input bg-background px-3 text-[13px] text-foreground"
+            >
+              <option value="" disabled>
+                Choose a role
+              </option>
+              {(["doctor", "nurse", "reception", "cashier", "pharmacist", "super_admin", "patient"] as const).map((r) => (
+                <option key={r} value={r} disabled={roleTarget?.role === r}>
+                  {roleTarget?.role === r ? `${ROLE_LABEL[r]} — current role` : ROLE_LABEL[r]}
+                </option>
+              ))}
+            </select>
+            {newRole ? (
+              <p className="rounded-[7px] bg-[#F4F7F5] px-2.5 py-2 text-[12px] text-[#4A524E] dark:bg-muted/50 dark:text-muted-foreground">{ROLE_LINE[newRole]}</p>
+            ) : (
+              <p className="text-[12px] text-[#767E7A] dark:text-muted-foreground">Pick a role to see what it changes</p>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="reason" className="text-xs font-semibold">
+              Reason <span className="text-destructive">*</span>
+            </Label>
+            <Textarea
+              id="reason"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Why is this role changing?"
+              className="text-xs"
+              rows={2}
+            />
+            <p className="text-[12px] text-[#767E7A] dark:text-muted-foreground">This change is recorded in the activity log with your name.</p>
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={() => setRoleTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="bg-[#086639] text-white hover:bg-[#053B22] disabled:bg-[#E3E6E4] disabled:text-[#A7AFAB] disabled:opacity-100"
+              disabled={updatingRole || !newRole || !reason.trim()}
+              onClick={handleRoleConfirm}
+            >
+              {updatingRole
+                ? "Updating..."
+                : roleTarget?.status === "deleted" || roleTarget?.status === "banned"
+                ? "Restore & Update Role"
+                : "Confirm role change"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* DELETE CONFIRMATION DIALOG */}
-      <DialogPrimitive.Root open={Boolean(deleteTarget)} onOpenChange={(open: boolean) => !open && setDeleteTarget(null)}>
-        <DialogPrimitive.Portal>
-          <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm" />
-          <DialogPrimitive.Content className="fixed left-1/2 top-1/2 z-50 w-[min(480px,95vw)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border border-border bg-card p-6 shadow-xl outline-none">
-            <div className="flex items-center gap-3 text-destructive mb-3">
-              <AlertTriangle className="h-6 w-6" />
-              <DialogPrimitive.Title className="text-base font-bold text-foreground">
-                Delete Account
-              </DialogPrimitive.Title>
-            </div>
-            <p className="text-xs text-muted-foreground leading-relaxed mb-4">
-              This action will <strong>revoke all active sessions</strong> for <strong>{deleteTarget?.name}</strong> immediately and soft-delete the account. Medical records created by them (if any) will be <strong>retained for compliance</strong>.
-            </p>
-            <div className="space-y-2 mb-6">
-              <Label htmlFor="confirmEmail" className="text-xs font-semibold text-foreground">
-                Type <span className="font-mono font-bold text-destructive">{deleteTarget?.email}</span> to confirm:
-              </Label>
-              <Input
-                id="confirmEmail"
-                type="email"
-                placeholder={deleteTarget?.email}
-                value={confirmEmailInput}
-                onChange={(e) => setConfirmEmailInput(e.target.value)}
-                className="text-xs font-mono"
-              />
-            </div>
-            <div className="flex items-center justify-end gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => setDeleteTarget(null)}>
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                disabled={deleting || confirmEmailInput.trim().toLowerCase() !== deleteTarget?.email.toLowerCase()}
-                onClick={handleDeleteConfirm}
-              >
-                {deleting ? "Deleting Account..." : "Confirm Account Deletion"}
-              </Button>
-            </div>
-          </DialogPrimitive.Content>
-        </DialogPrimitive.Portal>
-      </DialogPrimitive.Root>
+      <Dialog open={Boolean(deleteTarget)} onOpenChange={(open: boolean) => !open && setDeleteTarget(null)}>
+        <DialogContent className="w-[min(480px,95vw)] max-w-none">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2.5 text-base font-bold">
+              <AlertTriangle className="h-5 w-5 text-destructive" /> Delete Account
+            </DialogTitle>
+          </DialogHeader>
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            This action will <strong>revoke all active sessions</strong> for <strong>{deleteTarget?.name}</strong> immediately and soft-delete the account. Medical records created by them (if any) will be <strong>retained for compliance</strong>.
+          </p>
+          <div className="space-y-2">
+            <Label htmlFor="confirmEmail" className="text-xs font-semibold text-foreground">
+              Type <span className="font-mono font-bold text-destructive">{deleteTarget?.email}</span> to confirm:
+            </Label>
+            <Input
+              id="confirmEmail"
+              type="email"
+              placeholder={deleteTarget?.email}
+              value={confirmEmailInput}
+              onChange={(e) => setConfirmEmailInput(e.target.value)}
+              className="text-xs font-mono"
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={deleting || confirmEmailInput.trim().toLowerCase() !== deleteTarget?.email.toLowerCase()}
+              onClick={handleDeleteConfirm}
+            >
+              {deleting ? "Deleting Account..." : "Confirm Account Deletion"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

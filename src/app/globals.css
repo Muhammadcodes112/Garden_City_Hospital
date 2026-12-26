@@ -5,6 +5,21 @@
    colour on a light page: washed-out role chips, pale amber tags. */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* docs/UI.md rule 18: the one dialog shell. A dialog never grows past the
+   window; header and footer are pinned and only the body scrolls. Unlayered on
+   purpose: it beats any max-h-* or grid utility a caller passes, so no dialog
+   can opt out of the ceiling. ui/dialog.tsx puts every DialogContent on it. */
+.dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: min(90vh, 640px);
+}
+.dialog-header { flex: none; }
+.dialog-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.dialog-footer { flex: none; }
+/* A <form> (or other wrapper) that holds the body and footer joins the column. */
+.dialog-wrap { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; gap: 0; }
+
 :root {
   /* Raw brand hex values — sampled directly from the supplied logo/wordmark
      artwork. Kept alongside the semantic tokens below because server-rendered

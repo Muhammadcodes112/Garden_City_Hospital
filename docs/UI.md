@@ -20,6 +20,9 @@ numbers, emails and timestamps. Never money in Plex Mono — ₦ renders badly i
 4. Lists of records are TABLES, not stacked cards. 44px rows, 13px text, 9px padding.
    A card per record wastes 150px each and shows three where twelve fit.
 5. Section spacing 16px. Panel padding 14–18px. Not 24–32px.
+18. A dialog never grows past the window. max-height: min(90vh, 640px), header and
+    footer pinned with flex:none, body scrolls. Test every dialog at 768px window
+    height — if a button is off-screen there, it is broken.
 
 ## Numbers and empty states
 6. Thousands separators, two decimals, negatives in brackets, right-aligned,

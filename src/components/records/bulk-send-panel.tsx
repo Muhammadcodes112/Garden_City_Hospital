@@ -120,7 +120,8 @@ export function BulkSendToColleaguePanel({
         />
       </div>
 
-      <Button type="button" className="w-full gap-2" disabled={selected.size === 0 || sending} onClick={handleSend}>
+      {/* docs/UI.md rule 18: the only action; it sticks to the bottom of a dialog body that scrolls. */}
+      <Button type="button" className="sticky bottom-0 w-full gap-2" disabled={selected.size === 0 || sending} onClick={handleSend}>
         <Send className="h-4 w-4" />
         {sending ? "Sending..." : `Send${selected.size > 0 ? ` to ${selected.size}` : ""}`}
       </Button>

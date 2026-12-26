@@ -90,11 +90,11 @@ export function GlobalSearch() {
 
       {/* Search Command Palette Modal */}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="p-0 gap-0 max-w-2xl overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
+        <DialogContent layout="custom" className="p-0 gap-0 max-w-2xl overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
           <DialogTitle className="sr-only">Search Medical Records</DialogTitle>
           
           {/* Search Input Bar */}
-          <div className="flex items-center border-b border-border px-4 py-3 gap-3 bg-muted/20">
+          <div className="dialog-header flex items-center border-b border-border px-4 py-3 gap-3 bg-muted/20">
             <Search className="h-4 w-4 text-muted-foreground shrink-0" />
             <Input
               value={query}
@@ -112,7 +112,7 @@ export function GlobalSearch() {
           </div>
 
           {/* Results List */}
-          <div className="max-h-[60vh] overflow-y-auto p-4 space-y-4">
+          <div className="dialog-body max-h-[60vh] overflow-y-auto p-4 space-y-4">
             {results.length === 0 && !isLoading && (
               <div className="py-12 text-center text-sm text-muted-foreground">
                 <p className="font-medium text-foreground">No records found</p>

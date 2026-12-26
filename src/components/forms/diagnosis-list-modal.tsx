@@ -201,7 +201,7 @@ export function DiagnosisListModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[92vh] w-[95vw] max-w-xl flex-col p-0 overflow-hidden sm:rounded-2xl">
+      <DialogContent layout="custom" className="flex max-h-[92vh] w-[95vw] max-w-xl flex-col p-0 overflow-hidden sm:rounded-2xl">
         {/* HEADER: Filter diagnosis List style */}
         <DialogHeader className="border-b border-border bg-muted/40 px-5 py-3.5">
           <div className="flex items-center gap-2.5">
@@ -333,7 +333,7 @@ export function DiagnosisListModal({
         </div>
 
         {/* LIST OF DIAGNOSES */}
-        <div className="flex-1 overflow-y-auto divide-y divide-border/60">
+        <div className="dialog-body flex-1 overflow-y-auto divide-y divide-border/60">
           {filteredItems.length === 0 ? (
             <div className="py-12 text-center text-sm text-muted-foreground">
               <p>No diagnosis matching &quot;{search}&quot;</p>
@@ -413,7 +413,7 @@ export function DiagnosisListModal({
         </div>
 
         {/* BOTTOM ACTION BAR (from screenshots: "Delete Item" left, "Save & Back" right) */}
-        <div className="grid grid-cols-2 divide-x divide-border border-t border-border bg-card">
+        <div className="dialog-footer grid grid-cols-2 divide-x divide-border border-t border-border bg-card">
           <button
             type="button"
             onClick={handleClearSelection}

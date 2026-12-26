@@ -185,10 +185,11 @@ export function ShareDialog({
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60" />
         <DialogPrimitive.Content
           className={cn(
-            "fixed left-1/2 top-1/2 z-50 flex w-[min(520px,95vw)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border border-border bg-card p-6 shadow-xl outline-none text-foreground",
+            // docs/UI.md rule 18: the dialog shell.
+            "dialog fixed left-1/2 top-1/2 z-50 w-[min(520px,95vw)] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-card p-6 shadow-xl outline-none text-foreground",
           )}
         >
-          <div className="flex items-center justify-between pb-3 border-b border-border">
+          <div className="dialog-header flex items-center justify-between pb-3 border-b border-border">
             <DialogPrimitive.Title className="text-base font-bold flex items-center gap-2">
               <Share2 className="h-5 w-5 text-primary" /> Share Document
             </DialogPrimitive.Title>
@@ -199,7 +200,7 @@ export function ShareDialog({
             </DialogPrimitive.Close>
           </div>
 
-          <div className="space-y-5 pt-4 max-h-[75vh] overflow-y-auto pr-1">
+          <div className="dialog-body space-y-5 pt-4 pr-1">
             {/* Destination picker */}
             <div className="grid grid-cols-2 gap-2">
               <button

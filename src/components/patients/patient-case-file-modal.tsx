@@ -344,7 +344,7 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated, a
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-5xl max-h-[92vh] overflow-y-auto p-0 bg-white text-slate-900 border border-pink-300 shadow-2xl">
+      <DialogContent layout="custom" className="max-w-5xl max-h-[92vh] overflow-y-auto p-0 bg-white text-slate-900 border border-pink-300 shadow-2xl">
         {/* Pink Folder Header Bar */}
         <div className="bg-pink-100 border-b border-pink-300 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sticky top-0 z-20">
           <div className="flex items-center gap-3">
