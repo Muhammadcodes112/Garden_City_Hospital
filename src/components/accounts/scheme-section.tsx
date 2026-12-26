@@ -1,12 +1,12 @@
 import Link from "next/link";
 import type { SchemeSection } from "@/lib/scheme-account";
-import { formatKobo } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { formatDate } from "@/lib/date";
 
 /** Step 38: the scheme behind an NHIS, KACHMA or Corporate account. Read-only; claims are made from the Claims report. */
 export function SchemeSectionCard({ scheme, showClaimsLink = false }: { scheme: SchemeSection; showClaimsLink?: boolean }) {
   return (
-    <section className="rounded-xl border border-border bg-card p-4" aria-label="Scheme">
+    <section className="rounded-[10px] border border-border bg-card p-4" aria-label="Scheme">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-sm font-bold text-foreground">Scheme: {scheme.name}</h2>
         {showClaimsLink ? (
@@ -36,7 +36,7 @@ export function SchemeSectionCard({ scheme, showClaimsLink = false }: { scheme: 
         <div>
           <dt className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Charges not yet claimed</dt>
           <dd className="mt-1">
-            <span className="font-mono text-lg font-semibold tabular-nums">{formatKobo(scheme.coveredKobo)}</span>
+            <span className={`text-lg tabular-nums ${scheme.coveredKobo === 0 ? "font-normal text-muted-foreground" : "font-semibold"}`}>{formatMoney(scheme.coveredKobo)}</span>
             <span className="block text-xs text-muted-foreground">
               {scheme.coveredLines} covered line{scheme.coveredLines === 1 ? "" : "s"} on receipts
               {scheme.oldestCovered ? `, since ${formatDate(scheme.oldestCovered)}` : ""}. Nothing yet marks a line as claimed, so this is every covered line on record.

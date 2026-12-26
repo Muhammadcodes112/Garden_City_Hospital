@@ -45,6 +45,14 @@ export function parseNairaToKobo(input: string): number | null {
  * separators and always two decimals, no ₦ sign, negatives in brackets.
  * 35140000 -> "351,400.00"; -15000000 -> "(150,000.00)".
  */
+/**
+ * On screen (docs/UI.md rule 6): ₦, thousands separators, always two
+ * decimals, negatives in brackets. -334950 -> "(₦3,349.50)".
+ */
+export function formatMoney(kobo: number): string {
+  return kobo < 0 ? `(₦${formatAmount(-kobo)})` : `₦${formatAmount(kobo)}`;
+}
+
 export function formatAmount(kobo: number): string {
   const abs = Math.abs(kobo);
   const whole = Math.floor(abs / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");

@@ -132,6 +132,7 @@
 }
 
 @theme inline {
+  --font-mono: var(--font-plex-mono), ui-monospace, monospace;
   --color-brand-black: var(--brand-black);
   --color-brand-red: var(--brand-red);
   --color-brand-green: var(--brand-green);
@@ -178,6 +179,14 @@ body {
   html {
     font-size: 90%;
   }
+}
+
+/* docs/UI.md rule 13: filter chips scroll sideways, scrollbar hidden. */
+.scrollbar-none {
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
 }
 
 /*
