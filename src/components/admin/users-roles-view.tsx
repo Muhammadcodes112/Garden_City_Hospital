@@ -282,22 +282,25 @@ export function UsersRolesView() {
                 aria-pressed={on}
                 className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
                   on
-                    ? r === "review" ? "border-[#8A5A00] bg-[#8A5A00] text-white" : "border-[#086639] bg-[#086639] text-white"
+                    ? r === "review" ? "border-[#E8D6A8] bg-[#FBF2DF] text-[#6E4700]" : "border-[#086639] bg-[#086639] text-white"
                     : r === "review"
-                      ? "border-[#8A5A00] bg-[#FBF1DD] text-[#8A5A00]"
+                      ? "border-[#E8D6A8] bg-white text-[#8A5A00] hover:bg-[#FDF9EF] dark:bg-card dark:text-amber-300"
                       : "border-[#E3E6E4] bg-white text-[#4A524E] hover:bg-[#F7F8F7] dark:border-border dark:bg-card dark:text-muted-foreground"
                 }`}
               >
-                {r === "all" ? "All" : r === "review" ? `Review this role (${reviewCount})` : ROLE_LABEL[r]}
+                {r === "all" ? "All" : r === "review" ? `Review (${reviewCount})` : ROLE_LABEL[r]}
               </button>
             );
           })}
         </div>
 
         {reviewCount > 0 ? (
-          <p className="flex items-center gap-1.5 text-[13px] text-[#8A5A00] dark:text-amber-300">
-            <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
-            {reviewCount} account{reviewCount === 1 ? "" : "s"} may have the wrong role. Nothing has been changed: check each one and change it only if it is wrong.
+          // Step 43: the text is ink; only the icon is amber (a sentence in amber is harder to read than what it warns about).
+          <p className="flex items-center gap-2 rounded-[10px] border border-[#EBDDB6] bg-[#FDF9EF] px-3 py-2 text-[13px] text-[#4A524E] dark:border-amber-500/30 dark:bg-amber-500/5 dark:text-muted-foreground">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-[#8A5A00] dark:text-amber-300" aria-hidden />
+            <span>
+              <b className="font-semibold text-[#141917] dark:text-foreground">{reviewCount} account{reviewCount === 1 ? "" : "s"}</b> may have the wrong role. Nothing has been changed: check each one and change it only if it is wrong.
+            </span>
           </p>
         ) : null}
 
@@ -307,43 +310,40 @@ export function UsersRolesView() {
         ) : filteredUsers.length === 0 ? (
           <p className="py-2 text-[13px] text-muted-foreground">No account matches.</p>
         ) : (
-          <div className="overflow-x-auto rounded-[10px] border border-[#E3E6E4] dark:border-border">
-            <table className="w-full min-w-[900px] text-left text-[13px]">
-              <thead className="bg-[#F7F8F7] text-[11px] font-semibold uppercase tracking-wide text-[#767E7A] dark:bg-muted/60 dark:text-muted-foreground">
+          // Step 43: the table fits its container (no min-width, no sideways scroll). The account
+          // column takes what is left and truncates; Forms, Joined and Last seen go below 820px
+          // before the actions do. Not overflow-hidden, so the REVIEW tooltip can leave the box.
+          <div className="@container rounded-[10px] border border-[#E3E6E4] dark:border-border">
+            <table className="w-full text-left text-[13px]">
+              <thead className="whitespace-nowrap bg-[#F7F8F7] text-[11px] font-semibold uppercase tracking-wide text-[#767E7A] dark:bg-muted/60 dark:text-muted-foreground">
                 <tr>
-                  <th className="px-[9px] py-2 pl-3">Account</th>
+                  <th className="rounded-tl-[10px] px-[9px] py-2 pl-3">Account</th>
                   <th className="px-[9px] py-2">Role</th>
                   <th className="px-[9px] py-2">Status</th>
-                  <th className="px-[9px] py-2">Joined</th>
-                  <th className="px-[9px] py-2">Last sign-in</th>
-                  <th className="px-[9px] py-2 text-right">Forms</th>
-                  <th className="px-[9px] py-2 pr-3 text-right"><span className="sr-only">Actions</span></th>
+                  <th className="px-[9px] py-2 @max-[819px]:hidden">Joined</th>
+                  <th className="px-[9px] py-2 @max-[819px]:hidden">Last seen</th>
+                  <th className="px-[9px] py-2 text-right @max-[819px]:hidden">Forms</th>
+                  <th className="rounded-tr-[10px] px-[9px] py-2 pr-3 text-right"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EEF0EF] dark:divide-border">
                 {filteredUsers.map((u) => (
-                  <tr key={u.id} className={`h-11 align-middle ${u.roleReview.length ? "bg-[#FBF1DD]/40 dark:bg-amber-500/5" : "hover:bg-[#F7F8F7] dark:hover:bg-muted/30"}`}>
-                    <td className="px-[9px] py-[9px] pl-3">
-                      <div className="font-semibold text-foreground">{u.name}</div>
-                      <div className="font-mono text-[12px] text-muted-foreground">{u.email}</div>
+                  // Step 43: no tint on a flagged row; the REVIEW tag is the one signal.
+                  <tr key={u.id} className="align-middle hover:bg-[#F7F8F7] dark:hover:bg-muted/30">
+                    <td className="w-full max-w-0 px-[9px] py-[9px] pl-3">
+                      <div className="truncate font-semibold text-foreground" title={u.name}>{u.name}</div>
+                      <div className="truncate font-mono text-[12px] text-muted-foreground" title={u.email}>{u.email}</div>
                     </td>
-                    <td className="px-[9px] py-[9px]">
-                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${ROLE_BADGE[u.role]}`}>
-                        {u.role === "super_admin" && <Shield className="h-3 w-3" />}
-                        {ROLE_LABEL[u.role].toUpperCase()}
+                    <td className="whitespace-nowrap px-[9px] py-[9px]">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${ROLE_BADGE[u.role]}`}>
+                          {u.role === "super_admin" && <Shield className="h-3 w-3" />}
+                          {ROLE_LABEL[u.role].toUpperCase()}
+                        </span>
+                        {u.roleReview.length ? <ReviewTag reasons={u.roleReview} /> : null}
                       </span>
-                      {u.roleReview.length ? (
-                        <div className="mt-1 max-w-[320px]">
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-[#8A5A00] dark:text-amber-300">
-                            <AlertTriangle className="h-3 w-3" aria-hidden /> Review this role
-                          </span>
-                          <ul className="mt-0.5 space-y-0.5 text-[12px] leading-snug text-[#4A524E] dark:text-muted-foreground">
-                            {u.roleReview.map((r) => <li key={r}>{r}</li>)}
-                          </ul>
-                        </div>
-                      ) : null}
                     </td>
-                    <td className="px-[9px] py-[9px]">
+                    <td className="whitespace-nowrap px-[9px] py-[9px]">
                       {u.status === "deleted" ? (
                         <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#B12121]">
                           <XCircle className="h-3.5 w-3.5" /> Deleted
@@ -358,11 +358,11 @@ export function UsersRolesView() {
                         </span>
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-[9px] py-[9px] text-muted-foreground">{formatDate(u.createdAt)}</td>
-                    <td className="whitespace-nowrap px-[9px] py-[9px] text-muted-foreground">{u.lastSignInAt ? formatDate(u.lastSignInAt) : "Never"}</td>
+                    <td className="whitespace-nowrap px-[9px] py-[9px] text-muted-foreground @max-[819px]:hidden">{formatDate(u.createdAt)}</td>
+                    <td className="whitespace-nowrap px-[9px] py-[9px] text-muted-foreground @max-[819px]:hidden">{u.lastSignInAt ? formatDate(u.lastSignInAt) : "Never"}</td>
                     {/* Rule 8: a zero is grey and lighter. */}
-                    <td className={`px-[9px] py-[9px] text-right tabular-nums ${u.formsCount === 0 ? "text-[#767E7A]" : "font-semibold text-foreground"}`}>{u.formsCount}</td>
-                    <td className="px-[9px] py-[9px] pr-3">
+                    <td className={`px-[9px] py-[9px] text-right tabular-nums @max-[819px]:hidden ${u.formsCount === 0 ? "text-[#767E7A]" : "font-semibold text-foreground"}`}>{u.formsCount}</td>
+                    <td className="whitespace-nowrap px-[9px] py-[9px] pr-3">
                       <div className="flex items-center justify-end gap-1">
                         {u.status === "deleted" || u.status === "banned" ? (
                           <Button type="button" size="sm" variant="outline" className="h-8 text-xs" disabled={restoringId === u.id} onClick={() => handleRestore(u)}>
@@ -419,8 +419,10 @@ export function UsersRolesView() {
 
             <div className="space-y-3">
               {roleTarget?.roleReview.length ? (
-                <div className="rounded-[10px] border border-[#8A5A00]/40 bg-[#FBF1DD] p-2.5 text-[12px] text-[#5c3d00] dark:bg-amber-500/10 dark:text-amber-200">
-                  <p className="font-bold">Why this account is flagged</p>
+                <div className="rounded-[10px] border border-[#EBDDB6] bg-[#FDF9EF] p-2.5 text-[12px] text-[#4A524E] dark:border-amber-500/30 dark:bg-amber-500/5 dark:text-muted-foreground">
+                  <p className="flex items-center gap-1.5 font-semibold text-[#141917] dark:text-foreground">
+                    <AlertTriangle className="h-3.5 w-3.5 text-[#8A5A00] dark:text-amber-300" aria-hidden /> Why this account is flagged
+                  </p>
                   <ul className="mt-1 list-disc space-y-0.5 pl-4">
                     {roleTarget.roleReview.map((r) => <li key={r}>{r}</li>)}
                   </ul>
@@ -531,6 +533,35 @@ export function UsersRolesView() {
         </DialogPrimitive.Portal>
       </DialogPrimitive.Root>
     </div>
+  );
+}
+
+/**
+ * Step 43: the REVIEW tag beside the role chip. Hover, focus or tap shows the
+ * reason in a dark tooltip; the Change role dialog shows it in full.
+ */
+function ReviewTag({ reasons }: { reasons: string[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="group relative inline-flex">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        onBlur={() => setOpen(false)}
+        aria-label={`Review this role: ${reasons.join(" ")}`}
+        className="cursor-help rounded-[4px] border border-[#E8D6A8] bg-[#FBF2DF] px-[7px] py-[2px] text-[10.5px] font-bold uppercase leading-[14px] tracking-wide text-[#8A5A00] outline-none focus-visible:ring-2 focus-visible:ring-[#8A5A00]/30 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+      >
+        Review
+      </button>
+      <span
+        role="tooltip"
+        className={`pointer-events-none absolute left-0 top-[calc(100%+6px)] z-30 w-[230px] whitespace-normal rounded-[8px] bg-[#053B22] px-2.5 py-2 text-[11.5px] font-normal normal-case leading-snug tracking-normal text-white shadow-lg ${
+          open ? "block" : "hidden group-hover:block group-focus-within:block"
+        }`}
+      >
+        {reasons.join(" ")}
+      </span>
+    </span>
   );
 }
 
