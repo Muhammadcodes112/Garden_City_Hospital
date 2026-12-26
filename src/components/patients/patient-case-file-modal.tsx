@@ -21,6 +21,7 @@ import { saveToClinicalHistory } from "@/lib/clinical-history-storage";
 import type { PatientScheme } from "@/lib/patient-scheme";
 import type { PaymentArrangement } from "@/lib/payment-arrangement";
 import { SchemeChip } from "@/components/patients/scheme-chip";
+import { AwaitingPaymentChip } from "@/components/accounts/awaiting-payment-chip";
 import { AccountLink } from "@/components/accounts/account-link";
 import { PatientPaymentsPanel } from "@/components/accounts/patient-payments";
 import { SchemeFields, schemeFormError, type SchemeFormValue } from "@/components/patients/scheme-fields";
@@ -361,6 +362,7 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated, a
               <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-pink-950">
                 <span>{patient.firstNames} {patient.surname}</span>
                 <SchemeChip scheme={patient.scheme} arrangement={arrangement} companyName={patient.companyName} schemeValidTo={patient.schemeValidTo} />
+                {patient.registrationPaid === false ? <AwaitingPaymentChip /> : null}
                 {!patient.schemeSetAt ? (
                   <span className="text-[11px] font-semibold text-pink-800">Arrangement not confirmed</span>
                 ) : patient.paymentArrangement ? (

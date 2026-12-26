@@ -8,9 +8,7 @@ import {
   Filter,
   Trash2,
   Eye,
-  Download,
   Share2,
-  ExternalLink,
   ChevronLeft,
   ChevronRight,
   FlaskConical,
@@ -25,7 +23,6 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -42,7 +39,6 @@ import { softDeleteRecord, bulkSoftDeleteRecords } from "@/lib/actions/records-a
 import { PdfPreviewDialog } from "@/components/forms/pdf-preview-dialog";
 import { ShareDialog } from "@/components/forms/share-dialog";
 import { BulkSendToColleaguePanel } from "@/components/records/bulk-send-panel";
-import { SchemeChip } from "@/components/patients/scheme-chip";
 import { toast } from "sonner";
 
 type Props = {
@@ -204,465 +200,189 @@ export function RecordsView({ isSuperAdmin, currentUserId, adminUsers }: Props) 
   const isFiltered =
     query || formType !== "all" || status !== "all" || startDate || endDate || createdBy;
 
-  return (
-    <div className="space-y-6 max-w-7xl mx-auto">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-3">
-            Medical Records
-            <Badge variant="secondary" className="text-xs font-semibold">
-              {total} Total
-            </Badge>
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Search, filter, preview, download, and manage patient medical records.
-          </p>
-        </div>
+  const FIELD = "h-9 shrink-0 rounded-md border border-[#E3E6E4] bg-white px-2.5 text-[13px] text-[#141917] focus:outline-none focus:ring-2 focus:ring-[#086639]/15 dark:border-border dark:bg-background dark:text-foreground";
+  const ICON_BTN = "inline-flex h-8 w-8 items-center justify-center rounded-md text-[#767E7A] hover:bg-[#F7F8F7] hover:text-[#141917] dark:hover:bg-muted dark:hover:text-foreground";
+  const allSelected = selectedIds.length === records.length && records.length > 0;
 
+  // Step 45 (docs/UI.md rules 1, 2, 4): header on one row, no description line, filters on one row
+  // without labels above them, and records as ~50px table rows at every width.
+  return (
+    <div className="mx-auto max-w-7xl space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="flex items-center gap-2 whitespace-nowrap text-[22px] font-bold tracking-tight text-[#141917] dark:text-foreground">
+          Medical records
+          <span className="rounded-full bg-[#EEF0EF] px-2 py-0.5 text-[12px] font-semibold tabular-nums text-[#4A524E] dark:bg-muted dark:text-muted-foreground">{total}</span>
+        </h1>
         {isSuperAdmin && (
-          <Button asChild variant="outline" size="sm" className="gap-2 shrink-0">
+          <Button asChild variant="outline" size="sm" className="shrink-0 gap-1.5">
             <Link href="/records/trash">
-              <Trash2 className="h-4 w-4 text-rose-500" />
-              <span>Trash Bin</span>
+              <Trash2 className="h-4 w-4" /> Trash bin
             </Link>
           </Button>
         )}
       </div>
 
-      {/* Search & Filters Section */}
-      <div className="rounded-xl border border-border bg-card p-4 space-y-4 shadow-xs">
-        {/* Search Bar */}
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search by patient surname, first names, hospital no., prescriber, drugs, diagnosis..."
-            className="pl-9 h-10 text-sm"
-          />
+      <section className="@container overflow-hidden rounded-[10px] border border-[#E3E6E4] bg-white dark:border-border dark:bg-card">
+        <div className="flex items-center gap-2 border-b border-[#EEF0EF] p-3 dark:border-border">
+          <label className="relative min-w-[180px] flex-1">
+            <span className="sr-only">Search records</span>
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#767E7A]" aria-hidden />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Patient, hospital no., prescriber, drug, diagnosis"
+              className="h-9 pl-8 text-[13px]"
+            />
+          </label>
+          <select aria-label="Form type" value={formType} onChange={(e) => { setFormType(e.target.value); setPage(1); }} className={FIELD}>
+            <option value="all">All form types</option>
+            <option value="lab">Lab requests</option>
+            <option value="prescription">Prescriptions</option>
+            <option value="medical_report">Medical reports</option>
+          </select>
+          <select aria-label="Status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className={FIELD}>
+            <option value="all">All statuses</option>
+            <option value="draft">Drafts</option>
+            <option value="completed">Completed</option>
+          </select>
+          <input type="date" aria-label="From date" title="From" value={startDate} onChange={(e) => { setStartDate(e.target.value); setPage(1); }} className={`${FIELD} w-[132px]`} />
+          <span className="text-[#767E7A]" aria-hidden>–</span>
+          <input type="date" aria-label="To date" title="To" value={endDate} onChange={(e) => { setEndDate(e.target.value); setPage(1); }} className={`${FIELD} w-[132px]`} />
+          <select aria-label="Created by" value={createdBy} onChange={(e) => { setCreatedBy(e.target.value); setPage(1); }} className={`${FIELD} max-w-[160px]`}>
+            <option value="">Created by anyone</option>
+            {adminUsers.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.name || u.email}
+              </option>
+            ))}
+          </select>
+          {isFiltered ? (
+            <button type="button" onClick={handleResetFilters} className={ICON_BTN} title="Clear filters" aria-label="Clear filters">
+              <RotateCcw className="h-4 w-4" />
+            </button>
+          ) : null}
         </div>
 
-        {/* Filter Bar */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          {/* Form Type Filter */}
-          <div>
-            <label className="text-[11px] font-semibold text-muted-foreground block mb-1 uppercase tracking-wider">
-              Form Type
-            </label>
-            <select
-              value={formType}
-              onChange={(e) => {
-                setFormType(e.target.value);
-                setPage(1);
-              }}
-              className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-            >
-              <option value="all">All Form Types</option>
-              <option value="lab">Laboratory Requests</option>
-              <option value="prescription">Prescriptions</option>
-              <option value="medical_report">Medical Reports</option>
-            </select>
-          </div>
-
-          {/* Status Filter */}
-          <div>
-            <label className="text-[11px] font-semibold text-muted-foreground block mb-1 uppercase tracking-wider">
-              Status
-            </label>
-            <select
-              value={status}
-              onChange={(e) => {
-                setStatus(e.target.value);
-                setPage(1);
-              }}
-              className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-            >
-              <option value="all">All Statuses</option>
-              <option value="draft">Drafts Only</option>
-              <option value="completed">Completed Only</option>
-            </select>
-          </div>
-
-          {/* Start Date Filter */}
-          <div>
-            <label className="text-[11px] font-semibold text-muted-foreground block mb-1 uppercase tracking-wider">
-              From Date
-            </label>
-            <Input
-              type="date"
-              value={startDate}
-              onChange={(e) => {
-                setStartDate(e.target.value);
-                setPage(1);
-              }}
-              className="h-9 text-xs"
-            />
-          </div>
-
-          {/* End Date Filter */}
-          <div>
-            <label className="text-[11px] font-semibold text-muted-foreground block mb-1 uppercase tracking-wider">
-              To Date
-            </label>
-            <Input
-              type="date"
-              value={endDate}
-              onChange={(e) => {
-                setEndDate(e.target.value);
-                setPage(1);
-              }}
-              className="h-9 text-xs"
-            />
-          </div>
-
-          {/* Created By Filter */}
-          <div>
-            <label className="text-[11px] font-semibold text-muted-foreground block mb-1 uppercase tracking-wider">
-              Created By
-            </label>
-            <select
-              value={createdBy}
-              onChange={(e) => {
-                setCreatedBy(e.target.value);
-                setPage(1);
-              }}
-              className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-            >
-              <option value="">All Admins</option>
-              {adminUsers.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name || u.email}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Filter Reset Indicator */}
-        {isFiltered && (
-          <div className="flex items-center justify-between pt-2 border-t border-border text-xs">
-            <span className="text-muted-foreground">Active filters applied</span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={handleResetFilters}
-              className="h-7 text-xs text-muted-foreground hover:text-foreground gap-1"
-            >
-              <RotateCcw className="h-3 w-3" /> Reset Filters
-            </Button>
+        {selectedIds.length > 0 && (
+          <div className="flex items-center justify-between gap-3 border-b border-[#EEF0EF] bg-[#F7F8F7] px-3 py-2 text-[13px] dark:border-border dark:bg-muted/40">
+            <span className="font-semibold text-[#141917] dark:text-foreground">
+              {selectedIds.length} record{selectedIds.length === 1 ? "" : "s"} selected
+            </span>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="outline" onClick={() => setShowBulkSendModal(true)} className="h-8 gap-1.5">
+                <Send className="h-3.5 w-3.5" /> Send to colleagues
+              </Button>
+              {isSuperAdmin && (
+                <Button size="sm" variant="outline" onClick={() => setShowBulkDeleteModal(true)} className="h-8 gap-1.5 text-[#B12121]">
+                  <Trash2 className="h-3.5 w-3.5" /> Move to trash
+                </Button>
+              )}
+            </div>
           </div>
         )}
-      </div>
 
-      {/* Bulk Selection Action Bar */}
-      {selectedIds.length > 0 && (
-        <div className="rounded-lg border border-border bg-muted/30 p-3 flex items-center justify-between gap-4 text-xs">
-          <span className="font-semibold text-foreground">
-            {selectedIds.length} record{selectedIds.length === 1 ? "" : "s"} selected
-          </span>
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setShowBulkSendModal(true)}
-              className="gap-2"
-            >
-              <Send className="h-3.5 w-3.5" /> Send to Colleague(s)
-            </Button>
-            {isSuperAdmin && (
-              <Button
-                size="sm"
-                variant="destructive"
-                onClick={() => setShowBulkDeleteModal(true)}
-                className="gap-2"
-              >
-                <Trash2 className="h-3.5 w-3.5" /> Move Selected to Trash
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Records Table / Cards */}
-      <div className="rounded-xl border border-border bg-card shadow-xs overflow-hidden">
         {loading ? (
-          <div className="p-12 text-center text-sm text-muted-foreground flex items-center justify-center gap-2">
-            <Loader2 className="h-5 w-5 animate-spin text-brand-green" />
-            <span>Loading medical records...</span>
-          </div>
+          <p className="flex items-center gap-2 px-[14px] py-3 text-[13px] text-[#767E7A]">
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading records…
+          </p>
         ) : records.length === 0 ? (
-          <div className="p-12 text-center text-sm text-muted-foreground">
-            <p className="font-semibold text-foreground">No records found</p>
-            <p className="text-xs mt-1">Try adjusting your search query or filters.</p>
-          </div>
+          <p className="px-[14px] py-3 text-[13px] text-[#767E7A]">{isFiltered ? "No record matches these filters." : "No medical records yet."}</p>
         ) : (
           <>
-            {/* Desktop Table View */}
-            <div className="hidden xl:block overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-muted/40 border-b border-border font-semibold text-muted-foreground uppercase tracking-wider">
-                  <tr>
-                    <th className="p-3 w-10 text-center">
-                      <Checkbox
-                        checked={selectedIds.length === records.length && records.length > 0}
-                        onCheckedChange={(checked) => handleSelectAll(Boolean(checked))}
-                        aria-label="Select all"
-                      />
-                    </th>
-                    <th className="p-3">Patient Name &amp; Hosp No</th>
-                    <th className="p-3">Form Type</th>
-                    <th className="p-3">Status</th>
-                    <th className="p-3">Details / Doctor</th>
-                    <th className="p-3">Created By</th>
-                    <th className="p-3">Updated Date</th>
-                    <th className="p-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {records.map((record) => {
-                    const isSelected = selectedIds.includes(record.id);
-                    const typeLabel = FORM_TYPE_LABELS[record.type] || record.type;
-                    const filename = `${typeLabel.replace(/\s+/g, "_")}_${record.patient.surname}_${record.patient.hospitalNumber.replace(/\//g, "-")}.pdf`;
-
-                    return (
-                      <tr
-                        key={record.id}
-                        className={`hover:bg-muted/30 transition-colors ${isSelected ? "bg-muted/50" : ""}`}
-                      >
-                        <td className="p-3 text-center">
-                          <Checkbox
-                            checked={isSelected}
-                            onCheckedChange={() => handleToggleSelect(record.id)}
-                            aria-label={`Select record for ${record.patient.surname}`}
-                          />
-                        </td>
-                        <td className="p-3">
-                          <div className="font-semibold text-foreground flex flex-wrap items-center gap-1.5">
-                            <span>{record.patient.surname}, {record.patient.firstNames}</span>
-                            <SchemeChip scheme={record.patient.scheme} companyName={record.patient.companyName} schemeValidTo={record.patient.schemeValidTo} />
-                          </div>
-                          <div className="text-[11px] text-muted-foreground font-mono">
-                            {record.patient.hospitalNumber}
-                          </div>
-                        </td>
-                        <td className="p-3">
-                          <div className="flex items-center gap-1.5 font-medium text-foreground">
-                            {getFormIcon(record.type)}
-                            <span>{typeLabel}</span>
-                          </div>
-                        </td>
-                        <td className="p-3">
-                          <Badge
-                            variant={record.status === "completed" ? "default" : "secondary"}
-                            className={record.status === "completed" ? "bg-emerald-600 text-white text-[10px]" : "text-[10px]"}
-                          >
-                            {record.status}
-                          </Badge>
-                        </td>
-                        <td className="p-3 text-muted-foreground truncate max-w-xs">
-                          {record.summarySnippet}
-                        </td>
-                        <td className="p-3 text-muted-foreground">
-                          {record.createdByName}
-                        </td>
-                        <td className="p-3 text-muted-foreground whitespace-nowrap">
-                          {formatDate(record.updatedAt)}
-                        </td>
-                        <td className="p-3 text-right whitespace-nowrap">
-                          <div className="flex items-center justify-end gap-1">
-                            <Button
-                              asChild
-                              size="icon"
-                              variant="ghost"
-                              className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                              title="Open Record"
-                            >
-                              <Link href={`${FORM_ROUTES[record.type]}?recordId=${record.id}`}>
-                                <ExternalLink className="h-3.5 w-3.5" />
-                              </Link>
-                            </Button>
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                              title="Preview Document"
-                              onClick={() => setPreviewTarget(record)}
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                            </Button>
-                            <Button
-                              asChild
-                              size="icon"
-                              variant="ghost"
-                              className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                              title="Download A4 PDF"
-                            >
-                              <a href={`/api/forms/${record.id}/pdf`} download={filename}>
-                                <Download className="h-3.5 w-3.5" />
-                              </a>
-                            </Button>
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                              title="Share Document"
-                              onClick={() => setShareTarget(record)}
-                            >
-                              <Share2 className="h-3.5 w-3.5" />
-                            </Button>
-                            {isSuperAdmin && (
-                              <Button
-                                size="icon"
-                                variant="ghost"
-                                className="h-7 w-7 text-rose-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                                title="Move to Trash"
-                                onClick={() => setDeleteTarget(record)}
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </Button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Mobile / Tablet Stacked Card View */}
-            <div className="block xl:hidden divide-y divide-border">
-              {records.map((record) => {
-                const typeLabel = FORM_TYPE_LABELS[record.type] || record.type;
-
-                return (
-                  <div key={record.id} className="p-4 space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-2.5">
-                        <Checkbox
-                          checked={selectedIds.includes(record.id)}
-                          onCheckedChange={() => handleToggleSelect(record.id)}
-                          aria-label={`Select record for ${record.patient.surname}`}
-                          className="mt-0.5"
-                        />
-                        <div>
-                          <div className="font-bold text-sm text-foreground flex flex-wrap items-center gap-1.5">
-                            <span>{record.patient.surname}, {record.patient.firstNames}</span>
-                            <SchemeChip scheme={record.patient.scheme} companyName={record.patient.companyName} schemeValidTo={record.patient.schemeValidTo} />
-                          </div>
-                          <div className="text-xs text-muted-foreground font-mono">
-                            {record.patient.hospitalNumber}
-                          </div>
-                        </div>
-                      </div>
-                      <Badge
-                        variant={record.status === "completed" ? "default" : "secondary"}
-                        className={record.status === "completed" ? "bg-emerald-600 text-white text-[10px]" : "text-[10px]"}
-                      >
-                        {record.status}
-                      </Badge>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      {getFormIcon(record.type)}
-                      <span className="font-semibold text-foreground">{typeLabel}</span>
-                      <span>•</span>
-                      <span>{formatDate(record.updatedAt)}</span>
-                    </div>
-
-                    <p className="text-xs text-muted-foreground line-clamp-2 bg-muted/40 p-2 rounded-md">
-                      {record.summarySnippet}
-                    </p>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border">
-                      <span className="text-[11px] text-muted-foreground">
-                        By {record.createdByName}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <Button asChild size="sm" variant="outline" className="h-8 text-xs gap-1">
-                          <Link href={`${FORM_ROUTES[record.type]}?recordId=${record.id}`}>
-                            Open
-                          </Link>
-                        </Button>
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="h-8 w-8"
-                          onClick={() => setPreviewTarget(record)}
-                        >
-                          <Eye className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="h-8 w-8"
-                          onClick={() => setShareTarget(record)}
-                        >
-                          <Share2 className="h-4 w-4" />
-                        </Button>
-                        {isSuperAdmin && (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8 text-rose-500"
-                            onClick={() => setDeleteTarget(record)}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
+            <table className="w-full table-fixed text-left text-[13px]">
+              <thead className="whitespace-nowrap bg-[#F7F8F7] text-[11px] font-semibold uppercase tracking-wide text-[#767E7A] dark:bg-muted/60 dark:text-muted-foreground">
+                <tr>
+                  <th className="h-8 w-[40px] pl-[14px]">
+                    <Checkbox checked={allSelected} onCheckedChange={(checked) => handleSelectAll(Boolean(checked))} aria-label="Select all" />
+                  </th>
+                  <th className="px-[9px]">Patient</th>
+                  <th className="w-[136px] px-[9px]">Form</th>
+                  <th className="px-[9px] @max-[1000px]:hidden">Detail</th>
+                  <th className="w-[150px] px-[9px]">Prescriber</th>
+                  <th className="w-[100px] px-[9px]">Date</th>
+                  <th className="w-[100px] px-[9px]">Status</th>
+                  <th className="w-[172px] pr-[14px]"><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EEF0EF] dark:divide-border">
+                {records.map((record) => {
+                  const isSelected = selectedIds.includes(record.id);
+                  const typeLabel = FORM_TYPE_LABELS[record.type] || record.type;
+                  const name = [record.patient.surname, record.patient.firstNames].filter(Boolean).join(", ");
+                  return (
+                    <tr key={record.id} className={isSelected ? "bg-[#E6F1EA]/60 dark:bg-emerald-500/10" : "hover:bg-[#F7F8F7] dark:hover:bg-muted/30"}>
+                      <td className="py-[7px] pl-[14px]">
+                        <Checkbox checked={isSelected} onCheckedChange={() => handleToggleSelect(record.id)} aria-label={`Select record for ${name}`} />
+                      </td>
+                      <td className="min-w-0 px-[9px] py-[7px]">
+                        <div className="truncate font-semibold text-[#141917] dark:text-foreground" title={name}>{name || <span className="font-normal text-[#A7AFAB]">No name yet</span>}</div>
+                        <div className="truncate font-mono text-[12px] text-[#767E7A]">{record.patient.hospitalNumber}</div>
+                      </td>
+                      <td className="px-[9px] py-[7px]">
+                        <span className="flex items-center gap-1.5 truncate text-[#141917] dark:text-foreground">
+                          {getFormIcon(record.type)}
+                          <span className="truncate">{typeLabel}</span>
+                        </span>
+                      </td>
+                      <td className="truncate px-[9px] py-[7px] text-[#4A524E] @max-[1000px]:hidden dark:text-muted-foreground" title={record.summarySnippet}>
+                        {record.summarySnippet}
+                      </td>
+                      <td className="truncate px-[9px] py-[7px] text-[#4A524E] dark:text-muted-foreground" title={record.prescriber || undefined}>
+                        {record.prescriber || <span className="text-[#A7AFAB]">—</span>}
+                      </td>
+                      <td className="whitespace-nowrap px-[9px] py-[7px] tabular-nums text-[#4A524E] dark:text-muted-foreground">{formatDate(record.updatedAt)}</td>
+                      <td className="px-[9px] py-[7px]">
+                        {record.status === "completed" ? (
+                          <span className="rounded-full border border-[#086639]/25 bg-[#E6F1EA] px-2 py-0.5 text-[11px] font-semibold text-[#086639] dark:bg-emerald-500/10 dark:text-emerald-300">Completed</span>
+                        ) : (
+                          <span className="rounded-full border border-[#E3E6E4] bg-[#F7F8F7] px-2 py-0.5 text-[11px] font-semibold text-[#4A524E] dark:border-border dark:bg-muted dark:text-muted-foreground">Draft</span>
                         )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                      </td>
+                      <td className="whitespace-nowrap py-[7px] pr-[14px]">
+                        <div className="flex items-center justify-end gap-0.5">
+                          <Button asChild size="sm" variant="outline" className="mr-1 h-8 px-3 text-[13px]">
+                            <Link href={`${FORM_ROUTES[record.type]}?recordId=${record.id}`}>Open</Link>
+                          </Button>
+                          <button type="button" className={ICON_BTN} title="Preview" aria-label={`Preview ${typeLabel} for ${name}`} onClick={() => setPreviewTarget(record)}>
+                            <Eye className="h-4 w-4" />
+                          </button>
+                          <button type="button" className={ICON_BTN} title="Share" aria-label={`Share ${typeLabel} for ${name}`} onClick={() => setShareTarget(record)}>
+                            <Share2 className="h-4 w-4" />
+                          </button>
+                          {isSuperAdmin ? (
+                            <button type="button" className={`${ICON_BTN} hover:text-[#B12121]`} title="Move to trash" aria-label={`Move ${typeLabel} for ${name} to trash`} onClick={() => setDeleteTarget(record)}>
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          ) : null}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
 
-            {/* Pagination Controls */}
-            <div className="p-4 border-t border-border bg-muted/20 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-muted-foreground">
-              <div>
-                Showing {records.length > 0 ? (page - 1) * limit + 1 : 0} to{" "}
-                {Math.min(page * limit, total)} of {total} records
-              </div>
-
+            <div className="flex items-center justify-between gap-3 border-t border-[#EEF0EF] px-[14px] py-2 text-[12px] text-[#767E7A] dark:border-border">
+              <span className="tabular-nums">
+                Showing {(page - 1) * limit + 1}–{Math.min(page * limit, total)} of {total}
+              </span>
               <div className="flex items-center gap-3">
-                <div className="flex items-center gap-1">
-                  <span>Per page:</span>
-                  <select
-                    value={limit}
-                    onChange={(e) => {
-                      setLimit(Number(e.target.value));
-                      setPage(1);
-                    }}
-                    className="h-7 rounded border border-input bg-background px-1.5 text-xs text-foreground focus:outline-none"
-                  >
+                <label className="flex items-center gap-1.5">
+                  Per page
+                  <select value={limit} onChange={(e) => { setLimit(Number(e.target.value)); setPage(1); }} className="h-7 rounded border border-[#E3E6E4] bg-white px-1.5 text-[12px] text-[#141917] dark:border-border dark:bg-background dark:text-foreground">
                     <option value={10}>10</option>
                     <option value={20}>20</option>
                     <option value={50}>50</option>
                   </select>
-                </div>
-
+                </label>
                 <div className="flex items-center gap-1">
-                  <Button
-                    size="icon"
-                    variant="outline"
-                    className="h-7 w-7"
-                    disabled={page <= 1}
-                    onClick={() => setPage((p) => p - 1)}
-                  >
+                  <Button size="icon" variant="outline" className="h-7 w-7" disabled={page <= 1} onClick={() => setPage((p) => p - 1)} aria-label="Previous page">
                     <ChevronLeft className="h-3.5 w-3.5" />
                   </Button>
-                  <span className="font-semibold text-foreground px-2">
+                  <span className="px-1.5 font-semibold tabular-nums text-[#141917] dark:text-foreground">
                     {page} / {totalPages}
                   </span>
-                  <Button
-                    size="icon"
-                    variant="outline"
-                    className="h-7 w-7"
-                    disabled={page >= totalPages}
-                    onClick={() => setPage((p) => p + 1)}
-                  >
+                  <Button size="icon" variant="outline" className="h-7 w-7" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)} aria-label="Next page">
                     <ChevronRight className="h-3.5 w-3.5" />
                   </Button>
                 </div>
@@ -670,7 +390,7 @@ export function RecordsView({ isSuperAdmin, currentUserId, adminUsers }: Props) 
             </div>
           </>
         )}
-      </div>
+      </section>
 
       {/* Single Soft-Delete Confirmation Dialog */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(open: boolean) => !open && setDeleteTarget(null)}>

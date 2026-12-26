@@ -1,4 +1,5 @@
 import { and, count, desc, eq, gte, ilike, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { withDoctorTitle } from "@/lib/doctor-title";
 import { db } from "@/db";
 import { formRecords, patients, user } from "@/db/schema";
 import type { FormType } from "@/lib/validators/form-data";
@@ -93,6 +94,8 @@ export type SearchResultRecord = {
     schemeValidTo: string | null;
   };
   summarySnippet: string;
+  /** Step 45: who wrote it (prescriber, referring or reporting doctor), titled once. Empty when not filled in. */
+  prescriber: string;
 };
 
 export async function searchFormRecords(params: SearchRecordsParams) {
@@ -199,7 +202,7 @@ export async function searchFormRecords(params: SearchRecordsParams) {
       snippet = d.provisionalDiagnosis ? `Diagnosis: ${d.provisionalDiagnosis}` : "Lab Request";
     } else if (row.type === "prescription") {
       const itemCount = Array.isArray(d.items) ? d.items.length : 0;
-      snippet = `${itemCount} medication item${itemCount === 1 ? "" : "s"}${d.prescriberName ? ` • Dr. ${d.prescriberName}` : ""}`;
+      snippet = `${itemCount} medication item${itemCount === 1 ? "" : "s"}`;
     } else if (row.type === "medical_report") {
       snippet = d.refNo ? `Ref: ${d.refNo}` : "Medical Report";
     }
@@ -227,6 +230,7 @@ export async function searchFormRecords(params: SearchRecordsParams) {
         schemeValidTo: row.schemeValidTo,
       },
       summarySnippet: snippet,
+      prescriber: withDoctorTitle(row.type === "prescription" ? d.prescriberName : row.type === "lab" ? d.referringDoctor : d.doctorName),
     };
   });
 

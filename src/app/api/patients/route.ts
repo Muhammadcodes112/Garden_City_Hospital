@@ -56,8 +56,15 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    // Step 45: the tab counts follow the search but not the tab itself.
+    const searchConditions = [...conditions];
+
     if (statusFilter !== "all") {
-      if (statusFilter === "inpatient") {
+      if (statusFilter === "awaiting") {
+        conditions.push(eq(accounts.registrationPaid, false));
+      } else if (statusFilter === "unset") {
+        conditions.push(isNull(patients.schemeSetAt));
+      } else if (statusFilter === "inpatient") {
         conditions.push(or(ilike(patients.status, "%Inpatient%"), ilike(patients.status, "%Admitted%")));
       } else if (statusFilter === "outpatient") {
         conditions.push(ilike(patients.status, "%Outpatient%"));
@@ -84,19 +91,28 @@ export async function GET(req: NextRequest) {
     const [totalCountObj] = await db
       .select({ count: sql<number>`count(*)` })
       .from(patients)
+      .innerJoin(accounts, eq(patients.accountId, accounts.id))
       .where(conditions.length > 0 ? sql.join(conditions, sql` AND `) : undefined);
 
     const total = Number(totalCountObj?.count || 0);
 
-    const [schemeUnset] = await db
-      .select({ count: sql<number>`count(*)` })
+    const [c] = await db
+      .select({
+        all: sql<number>`count(*)`,
+        outpatient: sql<number>`count(*) filter (where ${patients.status} ilike '%Outpatient%')`,
+        inpatient: sql<number>`count(*) filter (where ${patients.status} ilike '%Inpatient%' or ${patients.status} ilike '%Admitted%')`,
+        awaiting: sql<number>`count(*) filter (where ${accounts.registrationPaid} = false)`,
+        unset: sql<number>`count(*) filter (where ${patients.schemeSetAt} is null)`,
+      })
       .from(patients)
-      .where(isNull(patients.schemeSetAt));
+      .innerJoin(accounts, eq(patients.accountId, accounts.id))
+      .where(searchConditions.length > 0 ? sql.join(searchConditions, sql` AND `) : undefined);
+    const counts = Object.fromEntries(Object.entries(c ?? {}).map(([k, v]) => [k, Number(v || 0)]));
 
     return NextResponse.json({
       items: patientSummaries(role, await withAccountMoney(db, role, patientList)),
       total,
-      schemeUnsetCount: Number(schemeUnset?.count || 0),
+      counts,
       page,
       limit,
       totalPages: Math.ceil(total / limit) || 1,

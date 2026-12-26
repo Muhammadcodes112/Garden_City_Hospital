@@ -6,12 +6,10 @@ import {
   Check,
   MessageCircle,
   RefreshCw,
-  Clock,
   AlertTriangle,
   ShieldAlert,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
 import { formatDate } from "@/lib/date";
 import { toast } from "sonner";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
@@ -149,225 +147,135 @@ export function AccessCodeCard() {
     }
   }
 
-  // Circular progress calculation
   const totalPeriod = data?.periodSeconds || 2592000;
   const progressPercent = Math.min(100, Math.max(0, (secondsLeft / totalPeriod) * 100));
-  const strokeDashoffset = 283 - (283 * progressPercent) / 100;
+  const left =
+    secondsLeft >= 86400
+      ? `${Math.floor(secondsLeft / 86400)}d ${Math.floor((secondsLeft % 86400) / 3600)}h`
+      : `${Math.floor(secondsLeft / 3600)}h ${Math.floor((secondsLeft % 3600) / 60)}m`;
+  const PERIODS = [
+    { seconds: 86400, label: "1 day" },
+    { seconds: 604800, label: "7 days" },
+    { seconds: 1209600, label: "14 days" },
+    { seconds: 2592000, label: "30 days" },
+  ];
+  const chip = (on: boolean) =>
+    `h-7 rounded-md border px-2.5 text-[12px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+      on
+        ? "border-[#053B22] bg-[#053B22] text-white"
+        : "border-[#E3E6E4] bg-white text-[#4A524E] hover:bg-[#F7F8F7] dark:border-border dark:bg-transparent dark:text-muted-foreground dark:hover:bg-muted"
+    }`;
 
   if (loading) {
-    return (
-      <div className="rounded-xl border border-border bg-card p-6 shadow-sm animate-pulse space-y-4">
-        <div className="h-5 w-48 bg-muted rounded" />
-        <div className="h-16 w-full bg-muted rounded" />
-      </div>
-    );
+    return <div className="h-[150px] animate-pulse rounded-[10px] border border-border bg-card" />;
   }
 
   if (!data) return null;
 
+  // Step 45: three thin rows (title + actions, the code + its renewal, the rotation period).
   return (
-    <div className="rounded-xl border border-border bg-card p-6 shadow-sm space-y-6 text-foreground">
-      {/* HEADER */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-4">
-        <div>
-          <h3 className="text-base sm:text-lg font-bold flex items-center gap-2">
-            <Clock className="h-5 w-5 text-primary shrink-0" /> Rotating Admin Access Code
-          </h3>
-          <p className="text-xs text-muted-foreground">
-            Gates new admin sign-ups. Only visible to Super Admin.
-          </p>
+    <div className="rounded-[10px] border border-[#E3E6E4] bg-white text-[#141917] dark:border-border dark:bg-card dark:text-foreground" data-access-code>
+      <div className="flex items-center justify-between gap-3 border-b border-[#EEF0EF] px-4 py-2.5 dark:border-border">
+        <div className="min-w-0">
+          <h3 className="inline text-[14px] font-semibold">Admin access code</h3>
+          <span className="ml-2 text-[12px] text-[#767E7A]">gates new sign-ups · super admin only</span>
         </div>
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="text-xs gap-1.5 flex-1 sm:flex-none"
-            onClick={handleCopy}
-          >
-            {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-            {copied ? "Copied" : "Copy Code"}
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button type="button" size="sm" variant="outline" className="h-8 gap-1.5 text-[12px]" onClick={handleCopy}>
+            {copied ? <Check className="h-3.5 w-3.5 text-[#086639]" /> : <Copy className="h-3.5 w-3.5" />}
+            {copied ? "Copied" : "Copy"}
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="text-xs gap-1.5 flex-1 sm:flex-none text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
-            onClick={handleWhatsAppShare}
-          >
-            <MessageCircle className="h-3.5 w-3.5" /> Share WhatsApp
+          <Button type="button" size="sm" variant="outline" className="h-8 gap-1.5 text-[12px]" onClick={handleWhatsAppShare} title="Share on WhatsApp">
+            <MessageCircle className="h-3.5 w-3.5" /> Share
           </Button>
         </div>
       </div>
 
-      {/* CODE DISPLAY & CIRCULAR COUNTDOWN RING */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center rounded-lg border border-border bg-muted/30 p-4 sm:p-5">
-        {/* Monospace Code */}
-        <div className="md:col-span-2 flex flex-col items-center md:items-start space-y-2 min-w-0 w-full">
-          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-            Current Access Code
-          </span>
-          <div className="text-xl sm:text-3xl md:text-4xl font-mono font-extrabold tracking-wider sm:tracking-widest text-primary bg-background px-3 sm:px-5 py-2.5 rounded-lg border border-border shadow-inner text-center md:text-left break-all max-w-full">
-            {data.code}
+      <div className="flex items-center gap-4 border-b border-[#EEF0EF] px-4 py-2.5 dark:border-border">
+        <span className="font-mono text-[19px] font-bold tracking-[0.12em] text-[#053B22] dark:text-emerald-300">{data.code}</span>
+        <span className="whitespace-nowrap font-mono text-[12px] text-[#767E7A]">
+          v{data.version} · set {new Date(data.updatedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}
+        </span>
+        <div className="ml-auto flex min-w-[180px] max-w-[320px] flex-1 flex-col gap-1">
+          <div className="h-[5px] overflow-hidden rounded-full bg-[#EEF0EF] dark:bg-muted" role="progressbar" aria-label="Time until the code renews" aria-valuenow={Math.round(progressPercent)} aria-valuemin={0} aria-valuemax={100}>
+            <div className={`h-full rounded-full ${data.isUnder24Hours ? "bg-[#C2600C]" : "bg-[#086639]"}`} style={{ width: `${progressPercent}%` }} />
           </div>
-          <div className="text-xs text-muted-foreground flex flex-wrap items-center justify-center md:justify-start gap-2 pt-1 text-center md:text-left">
-            <span>Version: #{data.version}</span>
-            <span>·</span>
-            <span>Last Updated: {formatDate(data.updatedAt)}</span>
-          </div>
-        </div>
-
-        {/* Circular Countdown Ring */}
-        <div className="flex flex-col items-center justify-center space-y-2">
-          <div className="relative w-24 h-24 flex items-center justify-center">
-            <svg className="w-full h-full transform -rotate-90" viewBox="0 0 100 100">
-              <circle
-                cx="50"
-                cy="50"
-                r="45"
-                className="stroke-muted"
-                strokeWidth="7"
-                fill="transparent"
-              />
-              <circle
-                cx="50"
-                cy="50"
-                r="45"
-                className="stroke-primary transition-all duration-1000 ease-linear"
-                strokeWidth="7"
-                strokeDasharray="283"
-                strokeDashoffset={strokeDashoffset}
-                strokeLinecap="round"
-                fill="transparent"
-              />
-            </svg>
-            <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-1">
-              <span className="text-[11px] font-bold text-foreground leading-tight">
-                {data.isUnder24Hours ? `${Math.floor(secondsLeft / 3600)}h ${Math.floor((secondsLeft % 3600) / 60)}m` : `${Math.floor(secondsLeft / 86400)}d`}
-              </span>
-              <span className="text-[9px] text-muted-foreground">left</span>
-            </div>
-          </div>
-          <span className="text-xs font-medium text-muted-foreground text-center">
-            {data.formattedCountdown}
+          <span className="text-right text-[12px] text-[#4A524E] dark:text-muted-foreground">
+            Renews automatically in <span className="font-mono font-semibold tabular-nums text-[#141917] dark:text-foreground">{left}</span>
           </span>
         </div>
       </div>
 
-      {/* ROTATION SETTINGS & REGENERATE BUTTON */}
-      <div className="space-y-3 pt-2">
-        <Label className="text-xs font-semibold text-foreground">
-          Rotation Period &amp; Manual Override
-        </Label>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
+      <div className="flex flex-wrap items-center gap-1.5 px-4 py-2.5">
+        <span className="mr-1 text-[12px] text-[#767E7A]">Rotate every</span>
+        {PERIODS.map((p) => (
+          <button
+            key={p.seconds}
             type="button"
-            size="sm"
-            variant={selectedPeriod === 86400 && !showCustomInput ? "default" : "outline"}
-            className="text-xs flex-1 sm:flex-none"
+            className={chip(selectedPeriod === p.seconds && !showCustomInput)}
             disabled={updating}
+            aria-pressed={selectedPeriod === p.seconds && !showCustomInput}
             onClick={() => {
               setShowCustomInput(false);
-              handlePeriodChange(86400);
+              handlePeriodChange(p.seconds);
             }}
           >
-            1 Day
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={selectedPeriod === 604800 && !showCustomInput ? "default" : "outline"}
-            className="text-xs flex-1 sm:flex-none"
-            disabled={updating}
-            onClick={() => {
-              setShowCustomInput(false);
-              handlePeriodChange(604800);
-            }}
-          >
-            7 Days
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={selectedPeriod === 1209600 && !showCustomInput ? "default" : "outline"}
-            className="text-xs flex-1 sm:flex-none"
-            disabled={updating}
-            onClick={() => {
-              setShowCustomInput(false);
-              handlePeriodChange(1209600);
-            }}
-          >
-            14 Days
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={selectedPeriod === 2592000 && !showCustomInput ? "default" : "outline"}
-            className="text-xs flex-1 sm:flex-none"
-            disabled={updating}
-            onClick={() => {
-              setShowCustomInput(false);
-              handlePeriodChange(2592000);
-            }}
-          >
-            30 Days (Default)
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={showCustomInput ? "default" : "outline"}
-            className="text-xs flex-1 sm:flex-none"
-            onClick={() => setShowCustomInput(!showCustomInput)}
-          >
-            Custom...
-          </Button>
-
-          {/* Regenerate Button */}
-          <Button
-            type="button"
-            size="sm"
-            variant="destructive"
-            className="w-full sm:w-auto sm:ml-auto text-xs gap-1.5 mt-2 sm:mt-0"
-            disabled={updating}
-            onClick={() => setRegenOpen(true)}
-          >
-            <RefreshCw className="h-3.5 w-3.5" /> Regenerate Now
-          </Button>
-        </div>
-
-        {/* Custom Days Input */}
+            {p.label}
+          </button>
+        ))}
+        <button
+          type="button"
+          className={chip(showCustomInput || !PERIODS.some((p) => p.seconds === selectedPeriod))}
+          onClick={() => setShowCustomInput(!showCustomInput)}
+        >
+          {!showCustomInput && !PERIODS.some((p) => p.seconds === selectedPeriod) ? `${Math.round(selectedPeriod / 86400)} days` : "Custom"}
+        </button>
         {showCustomInput ? (
-          <div className="flex items-center gap-2 pt-2">
+          <>
             <input
               type="number"
               min="1"
               max="90"
-              placeholder="Days (1 - 90)"
+              aria-label="Days between rotations (1 to 90)"
+              placeholder="1–90 days"
               value={customDays}
               onChange={(e) => setCustomDays(e.target.value)}
-              className="rounded-md border border-input bg-background px-3 py-1 text-xs w-36"
+              className="h-7 w-24 rounded-md border border-[#E3E6E4] bg-white px-2 text-[12px] dark:border-border dark:bg-background"
             />
             <Button
               type="button"
               size="sm"
+              variant="outline"
+              className="h-7 text-[12px]"
+              disabled={updating}
               onClick={() => {
                 const days = parseInt(customDays, 10);
                 if (days >= 1 && days <= 90) {
                   handlePeriodChange(days * 86400);
                 } else {
-                  toast.error("Please enter days between 1 and 90");
+                  toast.error("Enter between 1 and 90 days");
                 }
               }}
             >
-              Apply Custom
+              Apply
             </Button>
-          </div>
+          </>
         ) : null}
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="ml-auto h-7 gap-1.5 text-[12px] text-[#B12121] hover:text-[#B12121]"
+          disabled={updating}
+          onClick={() => setRegenOpen(true)}
+        >
+          <RefreshCw className="h-3.5 w-3.5" /> Regenerate now
+        </Button>
       </div>
 
       {/* FAILED SIGN-UP ATTEMPTS LOG TABLE */}
       {failures.length > 0 ? (
-        <div className="space-y-2 border-t border-border pt-4">
+        <div className="space-y-2 border-t border-border px-4 py-3">
           <h4 className="text-xs font-bold text-destructive flex items-center gap-1.5">
             <ShieldAlert className="h-4 w-4" /> Failed Sign-Up Attempts (Last 7 Days)
           </h4>

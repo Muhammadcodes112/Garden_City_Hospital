@@ -7,7 +7,6 @@ import {
   Search,
   Filter,
   Plus,
-  Users,
   Download,
   FileText,
   FlaskConical,
@@ -26,7 +25,6 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -61,9 +59,8 @@ export function PatientsView({ access }: { access: PatientAccess }) {
   // Step 41: the reception dashboard's search lands here with ?q=.
   const [query, setQuery] = useState(() => searchParams.get("q") ?? "");
   const [activeTab, setActiveTab] = useState<string>("all");
-  // Front-desk backlog: records whose payment scheme hasn't been confirmed since Step 25.
-  const [schemeUnsetOnly, setSchemeUnsetOnly] = useState(false);
-  const [schemeUnsetCount, setSchemeUnsetCount] = useState(0);
+  // Step 45: per-tab counts from the server ("unset" is the Step 25 front-desk backlog).
+  const [counts, setCounts] = useState<Partial<Record<"all" | "outpatient" | "inpatient" | "awaiting" | "unset", number>>>({});
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -91,7 +88,6 @@ export function PatientsView({ access }: { access: PatientAccess }) {
       const params = new URLSearchParams();
       if (query) params.set("q", query);
       if (activeTab !== "all") params.set("status", activeTab);
-      if (schemeUnsetOnly) params.set("scheme", "unset");
       params.set("page", page.toString());
       params.set("limit", "15");
 
@@ -101,7 +97,7 @@ export function PatientsView({ access }: { access: PatientAccess }) {
         setPatients(data.items || []);
         setTotal(data.total || 0);
         setTotalPages(data.totalPages || 1);
-        setSchemeUnsetCount(data.schemeUnsetCount || 0);
+        setCounts(data.counts || {});
 
         // Auto-select first patient if none selected
         if (data.items && data.items.length > 0 && !selectedPatient) {
@@ -192,7 +188,7 @@ export function PatientsView({ access }: { access: PatientAccess }) {
 
   useEffect(() => {
     fetchPatients();
-  }, [query, activeTab, schemeUnsetOnly, page]);
+  }, [query, activeTab, page]);
 
   useEffect(() => {
     if (searchParams.get("register") === "1") router.replace("/patients");
@@ -222,340 +218,197 @@ export function PatientsView({ access }: { access: PatientAccess }) {
     })();
   }, [searchParams, router]);
 
-  // Counts for tabs
-  const outpatientCount = patients.filter((p) => p.status?.includes("Outpatient")).length;
-  const inpatientCount = patients.filter((p) => p.status?.includes("Admitted") || p.status?.includes("Inpatient")).length;
-  const dischargedCount = patients.filter((p) => p.status?.includes("Discharged")).length;
-
   const getInitials = (surname: string, firstNames: string) => {
     const s = surname ? surname[0] : "";
     const f = firstNames ? firstNames[0] : "";
     return `${f}${s}`.toUpperCase() || "PT";
   };
 
+  const CHIP = "inline-flex shrink-0 items-center whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[10.5px] font-semibold uppercase tracking-wide";
   const getStatusBadge = (status?: string) => {
     const st = status || "Outpatient";
-    if (st.includes("Maternity") || st.includes("Admitted")) {
-      return (
-        <Badge className="bg-indigo-100 text-indigo-800 hover:bg-indigo-200 border-indigo-200 dark:bg-indigo-950 dark:text-indigo-300 font-bold text-[11px] whitespace-nowrap px-2.5 py-0.5 shadow-2xs">
-          {st}
-        </Badge>
-      );
-    }
-    if (st.includes("ICU")) {
-      return (
-        <Badge className="bg-rose-100 text-rose-800 hover:bg-rose-200 border-rose-200 dark:bg-rose-950 dark:text-rose-300 font-bold text-[11px] whitespace-nowrap px-2.5 py-0.5 shadow-2xs">
-          {st}
-        </Badge>
-      );
+    if (st.includes("Maternity") || st.includes("Admitted") || st.includes("Inpatient") || st.includes("ICU")) {
+      return <span className={`${CHIP} border-[#086639]/30 bg-[#E6F1EA] text-[#053B22] dark:bg-emerald-500/10 dark:text-emerald-300`}>{st}</span>;
     }
     if (st.includes("Discharged")) {
-      return (
-        <Badge className="bg-slate-100 text-slate-700 hover:bg-slate-200 border-slate-200 dark:bg-slate-800 dark:text-slate-300 font-bold text-[11px] whitespace-nowrap px-2.5 py-0.5 shadow-2xs">
-          Discharged
-        </Badge>
-      );
+      return <span className={`${CHIP} border-[#E3E6E4] bg-[#F7F8F7] text-[#767E7A] dark:border-border dark:bg-muted dark:text-muted-foreground`}>Discharged</span>;
     }
-    return (
-      <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-200 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 font-bold text-[11px] whitespace-nowrap px-2.5 py-0.5 shadow-2xs">
-        Outpatient
-      </Badge>
-    );
+    return <span className={`${CHIP} border-[#E3E6E4] bg-white text-[#4A524E] dark:border-border dark:bg-transparent dark:text-muted-foreground`}>Outpatient</span>;
   };
+  const shortSex = (sex?: string) => (sex ? (sex.length === 1 ? sex : sex[0].toUpperCase()) : "—");
+  // The nurse's summary carries no cover fields (Step 37); show nothing rather than a guessed "cash".
+  const coverChip = (p: PatientRecord, className?: string) =>
+    p.scheme === undefined && p.paymentArrangement === undefined && p.accountArrangement === undefined ? null : (
+      <SchemeChip scheme={p.scheme} arrangement={p.paymentArrangement ?? p.accountArrangement} companyName={p.companyName} schemeValidTo={p.schemeValidTo} className={className} />
+    );
 
+  const TABS: { id: string; label: string; count?: number }[] = [
+    { id: "all", label: "All", count: counts.all },
+    { id: "outpatient", label: "Outpatient", count: counts.outpatient },
+    { id: "inpatient", label: "Inpatient", count: counts.inpatient },
+    { id: "awaiting", label: "Awaiting payment", count: counts.awaiting },
+    { id: "unset", label: "Scheme not set", count: counts.unset },
+  ];
+
+  // Step 45 (docs/UI.md rules 1–4): header on one row, one tab strip with its own counts and no
+  // scrollbar track, ~50px rows with chips inline, and a 308px panel that fits without scrolling.
   return (
-    <div className="max-w-7xl mx-auto">
-      {/* Desktop: left 2/3 = title, filters & list; right 1/3 = patient panel from the very top */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-      <div className="lg:col-span-2 space-y-6 min-w-0">
-      {/* HEADER BAR */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-8 border-b border-border pb-4">
-        <div>
-          <span className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">Clinical Records</span>
-          <h1 className="text-2xl font-black tracking-tight text-foreground flex items-center gap-3">
-            Patients
-          </h1>
-        </div>
-
-        <div className="flex items-center gap-2.5">
+    <div className="mx-auto max-w-7xl">
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_308px]">
+      <div className="min-w-0 space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="flex items-center gap-2 whitespace-nowrap text-[22px] font-bold tracking-tight text-[#141917] dark:text-foreground">
+          Patients
+          <span className="rounded-full bg-[#EEF0EF] px-2 py-0.5 text-[12px] font-semibold tabular-nums text-[#4A524E] dark:bg-muted dark:text-muted-foreground">{counts.all ?? total}</span>
+        </h1>
+        <div className="flex min-w-0 items-center gap-2">
+          <label className="relative w-[220px] min-w-[140px] shrink">
+          <span className="sr-only">Search patients</span>
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#767E7A]" aria-hidden />
+          <Input value={query} onChange={(e) => { setQuery(e.target.value); setPage(1); }} placeholder="Name, hospital no., phone" className="h-9 pl-8 text-[13px]" />
+        </label>
           {access.export ? (
-            <Button variant="outline" size="sm" onClick={() => setShowExportModal(true)} className="gap-2 text-xs font-semibold shadow-2xs">
-              <Download className="h-3.5 w-3.5" /> Export Records
+            <Button variant="outline" size="sm" onClick={() => setShowExportModal(true)} className="shrink-0 gap-1.5">
+              <Download className="h-4 w-4" /> Export
             </Button>
           ) : null}
           {access.register ? (
-            <Button
-              size="sm"
-              onClick={() => setShowRegisterModal(true)}
-              className="gap-2 bg-brand-green hover:bg-emerald-700 text-white font-bold text-xs shadow-xs"
-            >
-              <Plus className="h-4 w-4" /> Register Patient
+            <Button size="sm" onClick={() => setShowRegisterModal(true)} className="shrink-0 gap-1.5 bg-[#086639] text-white hover:bg-[#053B22]">
+              <Plus className="h-4 w-4" /> Register patient
             </Button>
           ) : null}
         </div>
       </div>
 
-      {/* FILTER CONTROLS TOOLBAR */}
-      <div className="space-y-3">
-        {/* Tier 1: Clinical Status Tabs + Search Bar */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          {/* Clinical Filter Tabs */}
-          <div className="flex items-center gap-1 bg-muted/70 p-1 rounded-xl text-xs font-bold overflow-x-auto border border-border/60">
-            <button
-              type="button"
-              onClick={() => { setActiveTab("all"); setPage(1); }}
-              className={`px-3.5 py-1.5 rounded-lg transition-all whitespace-nowrap ${
-                activeTab === "all"
-                  ? "bg-background text-foreground shadow-xs font-black"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              All <span className="ml-1 text-[11px] font-semibold opacity-70">{total}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => { setActiveTab("outpatient"); setPage(1); }}
-              className={`px-3.5 py-1.5 rounded-lg transition-all whitespace-nowrap ${
-                activeTab === "outpatient"
-                  ? "bg-background text-foreground shadow-xs font-black"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Outpatient <span className="ml-1 text-[11px] font-semibold opacity-70">{outpatientCount}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => { setActiveTab("inpatient"); setPage(1); }}
-              className={`px-3.5 py-1.5 rounded-lg transition-all whitespace-nowrap ${
-                activeTab === "inpatient"
-                  ? "bg-background text-foreground shadow-xs font-black"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Inpatient <span className="ml-1 text-[11px] font-semibold opacity-70">{inpatientCount}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => { setActiveTab("discharged"); setPage(1); }}
-              className={`px-3.5 py-1.5 rounded-lg transition-all whitespace-nowrap ${
-                activeTab === "discharged"
-                  ? "bg-background text-foreground shadow-xs font-black"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Discharged <span className="ml-1 text-[11px] font-semibold opacity-70">{dischargedCount}</span>
-            </button>
-          </div>
-
-          {/* Search Box */}
-          <div className="relative w-full md:max-w-xs">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search by name, MRN, phone..."
-              className="pl-9 h-9 text-xs rounded-xl border-border/80 bg-background shadow-2xs"
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
-          <button
-            type="button"
-            aria-pressed={schemeUnsetOnly}
-            onClick={() => { setSchemeUnsetOnly((v) => !v); setPage(1); }}
-            className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
-              schemeUnsetOnly
-                ? "border-foreground bg-foreground text-background"
-                : "border-border bg-background text-foreground hover:bg-muted"
-            }`}
-          >
-            Scheme not set <span className="ml-1 text-[11px] font-semibold opacity-70">{schemeUnsetCount}</span>
-          </button>
-          <div className="text-[11px] font-semibold text-muted-foreground">
-            Showing <strong className="text-foreground">{patients.length}</strong> active patient records
-          </div>
+      <div className="flex items-center">
+        <div role="tablist" aria-label="Filter patients" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {TABS.map((t) => {
+            const on = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                onClick={() => { setActiveTab(t.id); setPage(1); }}
+                className={`shrink-0 whitespace-nowrap rounded-md px-2 py-1.5 text-[13px] font-semibold transition-colors ${
+                  on ? "bg-[#053B22] text-white" : "text-[#4A524E] hover:bg-[#EEF0EF] hover:text-[#141917] dark:text-muted-foreground dark:hover:bg-muted dark:hover:text-foreground"
+                }`}
+              >
+                {t.label}
+                <span className={`ml-1 tabular-nums ${on ? "text-white/75" : t.count ? "text-[#767E7A]" : "text-[#A7AFAB]"}`}>{t.count ?? "–"}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* BULK SELECTION ACTION BAR */}
       {selectedIds.size > 0 && (
-        <div className="rounded-lg border border-border bg-muted/30 p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <span className="font-semibold text-foreground">
+        <div className="flex items-center justify-between gap-3 rounded-[10px] border border-[#E3E6E4] bg-[#F7F8F7] px-3 py-2 text-[13px] dark:border-border dark:bg-muted/40">
+          <span className="font-semibold text-[#141917] dark:text-foreground">
             {selectedIds.size} patient file{selectedIds.size === 1 ? "" : "s"} selected
           </span>
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="outline" onClick={() => setShowBulkSendModal(true)} className="gap-2">
-              <Send className="h-3.5 w-3.5" /> Send to Colleague(s)
+            <Button size="sm" variant="outline" onClick={() => setShowBulkSendModal(true)} className="h-8 gap-1.5">
+              <Send className="h-3.5 w-3.5" /> Send to colleagues
             </Button>
             {isSuperAdmin && (
-              <Button size="sm" variant="destructive" onClick={() => setShowBulkDeleteModal(true)} className="gap-2">
-                <Trash2 className="h-3.5 w-3.5" /> Delete Selected
+              <Button size="sm" variant="outline" onClick={() => setShowBulkDeleteModal(true)} className="h-8 gap-1.5 text-[#B12121]">
+                <Trash2 className="h-3.5 w-3.5" /> Delete selected
               </Button>
             )}
           </div>
         </div>
       )}
 
-        {/* LEFT COLUMN: PATIENTS TABLE */}
-        <div className="rounded-2xl border border-border bg-card overflow-hidden shadow-xs">
+        <div className="@container overflow-hidden rounded-[10px] border border-[#E3E6E4] bg-white dark:border-border dark:bg-card">
           {loading ? (
-            <div className="p-16 text-center text-xs text-muted-foreground flex flex-col items-center justify-center gap-2">
-              <Loader2 className="h-6 w-6 animate-spin text-brand-green" />
-              <span className="font-semibold text-foreground">Loading patient records...</span>
-            </div>
+            <p className="flex items-center gap-2 px-[14px] py-3 text-[13px] text-[#767E7A]">
+              <Loader2 className="h-4 w-4 animate-spin" /> Loading patients…
+            </p>
           ) : patients.length === 0 ? (
-            <div className="p-16 text-center text-xs text-muted-foreground">
-              <Users className="h-10 w-10 mx-auto mb-3 opacity-40 text-brand-green" />
-              <p className="font-bold text-base text-foreground">No matching patients found</p>
-              <p className="mt-1 text-xs">Try adjusting your filters or click &quot;Register Patient&quot; above.</p>
-            </div>
+            <p className="px-[14px] py-3 text-[13px] text-[#767E7A]">{query ? "No patient matches this search." : "No patients in this list."}</p>
           ) : (
-            <>
-              {/* DESKTOP TABLE */}
-              <div className="hidden overflow-x-auto md:block">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-muted/50 border-b border-border font-bold text-muted-foreground uppercase text-[10px] tracking-wider">
-                    <tr>
-                      <th className="py-3.5 px-3 w-10 text-center">
-                        <Checkbox
-                          checked={patients.length > 0 && selectedIds.size === patients.length}
-                          onCheckedChange={(checked) => toggleSelectAll(Boolean(checked))}
-                          aria-label="Select all patients on this page"
-                        />
-                      </th>
-                      <th className="py-3.5 px-3">PATIENT</th>
-                      <th className="py-3.5 px-3">DOCTOR / LAST VISIT</th>
-                      <th className="py-3.5 px-3">STATUS</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {patients.map((p) => {
-                      const isSelected = selectedPatient?.id === p.id;
-                      const isChecked = selectedIds.has(p.id);
-                      const initials = getInitials(p.surname, p.firstNames);
-
-                      return (
-                        <tr
-                          key={p.id}
-                          onClick={() => setSelectedPatient(p)}
-                          className={`cursor-pointer transition-colors hover:bg-muted/40 ${
-                            isSelected ? "bg-muted/60 font-medium" : ""
-                          }`}
-                        >
-                          <td className="py-3.5 px-3 text-center" onClick={(e) => e.stopPropagation()}>
-                            <Checkbox
-                              checked={isChecked}
-                              onCheckedChange={() => toggleSelect(p.id)}
-                              aria-label={`Select patient file for ${p.surname}`}
-                            />
-                          </td>
-                          {/* PATIENT INFO */}
-                          <td className="py-3.5 px-3">
-                            <div className="flex items-center gap-2.5">
-                              <div className="h-9 w-9 rounded-full bg-gradient-to-br from-emerald-600 to-teal-800 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-2xs ring-1 ring-emerald-500/20">
-                                {initials}
-                              </div>
-                              <div className="min-w-0">
-                                <div className="font-bold text-foreground text-xs break-words flex flex-wrap items-center gap-1.5">
-                                  <span>{p.firstNames} {p.surname}</span>
-                                  <SchemeChip scheme={p.scheme} arrangement={p.paymentArrangement ?? p.accountArrangement} companyName={p.companyName} schemeValidTo={p.schemeValidTo} />
-                                  {p.registrationPaid === false ? <AwaitingPaymentChip /> : null}
-                                </div>
-                                <div className="text-[11px] text-muted-foreground font-mono">
-                                  {p.hospitalNumber || "MRN-PENDING"}
-                                </div>
-                                <div className="text-[11px] text-muted-foreground font-semibold">
-                                  {p.age || "—"} · {p.sex ? (p.sex.length === 1 ? p.sex : p.sex[0].toUpperCase()) : "—"}
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-
-                          {/* DOCTOR / LAST VISIT */}
-                          <td className="py-3.5 px-3 text-muted-foreground">
-                            <div className="font-medium text-foreground break-words">{p.doctor || "—"}</div>
-                            <div className="text-[11px] whitespace-nowrap">{p.lastVisit || "—"}</div>
-                          </td>
-
-                          {/* STATUS BADGE */}
-                          <td className="py-3.5 px-3">
-                            {getStatusBadge(p.status)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* MOBILE CARD LIST */}
-              <ul className="flex flex-col gap-2.5 p-3 md:hidden">
+            <table className="w-full table-fixed text-left text-[13px]">
+              <thead className="whitespace-nowrap bg-[#F7F8F7] text-[11px] font-semibold uppercase tracking-wide text-[#767E7A] dark:bg-muted/60 dark:text-muted-foreground">
+                <tr>
+                  <th className="h-8 w-[40px] pl-[14px]">
+                    <Checkbox
+                      checked={patients.length > 0 && selectedIds.size === patients.length}
+                      onCheckedChange={(checked) => toggleSelectAll(Boolean(checked))}
+                      aria-label="Select all patients on this page"
+                    />
+                  </th>
+                  <th className="px-[9px]">Patient</th>
+                  <th className="w-[150px] px-[9px] @max-[560px]:hidden">Cover</th>
+                  <th className="w-[130px] px-[9px] @max-[720px]:hidden">Doctor</th>
+                  <th className="w-[96px] px-[9px] @max-[640px]:hidden">Last visit</th>
+                  <th className="w-[112px] px-[9px]">Status</th>
+                  <th className="w-[76px] pr-[14px]"><span className="sr-only">Open</span></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EEF0EF] dark:divide-border">
                 {patients.map((p) => {
                   const isSelected = selectedPatient?.id === p.id;
                   const isChecked = selectedIds.has(p.id);
-                  const initials = getInitials(p.surname, p.firstNames);
-
+                  const name = [p.firstNames, p.surname].filter(Boolean).join(" ");
                   return (
-                    <li key={p.id}>
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => setSelectedPatient(p)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") setSelectedPatient(p);
-                        }}
-                        className={`w-full rounded-xl border border-border p-3.5 text-left transition-colors shadow-2xs cursor-pointer ${
-                          isSelected ? "bg-muted/60 ring-2 ring-brand-green/30" : "bg-background hover:bg-muted/30"
-                        }`}
-                      >
-                        <div className="flex items-center gap-3">
-                          <div onClick={(e) => e.stopPropagation()} className="shrink-0">
-                            <Checkbox
-                              checked={isChecked}
-                              onCheckedChange={() => toggleSelect(p.id)}
-                              aria-label={`Select patient file for ${p.surname}`}
-                            />
-                          </div>
-                          <div className="h-10 w-10 rounded-full bg-gradient-to-br from-emerald-600 to-teal-800 text-white font-bold text-xs flex items-center justify-center shrink-0">
-                            {initials}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="font-bold text-foreground text-xs truncate">
-                              {p.firstNames} {p.surname}
-                            </div>
-                            <SchemeChip scheme={p.scheme} arrangement={p.paymentArrangement ?? p.accountArrangement} companyName={p.companyName} schemeValidTo={p.schemeValidTo} />
-                            <div className="text-[11px] text-muted-foreground font-mono">
-                              {p.hospitalNumber || "MRN-PENDING"}
-                            </div>
-                            {p.registrationPaid === false ? <AwaitingPaymentChip className="mt-1" /> : null}
-                          </div>
-                          <div className="shrink-0 flex items-center gap-1.5">
-                            {getStatusBadge(p.status)}
-                          </div>
+                    <tr
+                      key={p.id}
+                      onClick={() => setSelectedPatient(p)}
+                      aria-selected={isSelected}
+                      className={`cursor-pointer ${isSelected ? "bg-[#E6F1EA]/60 dark:bg-emerald-500/10" : "hover:bg-[#F7F8F7] dark:hover:bg-muted/30"}`}
+                    >
+                      <td className="py-[7px] pl-[14px]" onClick={(e) => e.stopPropagation()}>
+                        <Checkbox checked={isChecked} onCheckedChange={() => toggleSelect(p.id)} aria-label={`Select patient file for ${name}`} />
+                      </td>
+                      <td className="min-w-0 px-[9px] py-[7px]">
+                        <div className="truncate font-semibold text-[#141917] dark:text-foreground" title={name}>{name || <span className="font-normal text-[#A7AFAB]">No name yet</span>}</div>
+                        <div className="truncate font-mono text-[12px] text-[#767E7A]">
+                          {p.hospitalNumber || "—"} · {p.age || "—"} · {shortSex(p.sex)}
                         </div>
-                        <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground border-t border-border pt-2 font-medium">
-                          <span>{p.age || "—"} · {p.sex ? (p.sex.length === 1 ? p.sex : p.sex[0].toUpperCase()) : "—"}</span>
-                          <span className="truncate">{p.doctor || "—"}</span>
-                          <span className="whitespace-nowrap">{p.lastVisit || "—"}</span>
+                      </td>
+                      <td className="px-[9px] py-[7px] @max-[560px]:hidden">
+                        <div className="flex min-w-0 items-center gap-1 overflow-hidden">
+                          {coverChip(p, "max-w-full truncate")}
+                          {p.registrationPaid === false ? <AwaitingPaymentChip className="hidden @min-[900px]:inline-flex" /> : null}
                         </div>
-                      </div>
-                    </li>
+                      </td>
+                      <td className="truncate px-[9px] py-[7px] text-[#4A524E] @max-[720px]:hidden dark:text-muted-foreground" title={p.doctor || undefined}>
+                        {p.doctor || <span className="text-[#A7AFAB]">—</span>}
+                      </td>
+                      <td className="whitespace-nowrap px-[9px] py-[7px] tabular-nums text-[#4A524E] @max-[640px]:hidden dark:text-muted-foreground">
+                        {p.lastVisit ? formatDate(p.lastVisit) : <span className="text-[#A7AFAB]">—</span>}
+                      </td>
+                      <td className="px-[9px] py-[7px]">{getStatusBadge(p.status)}</td>
+                      <td className="py-[7px] pr-[14px] text-right" onClick={(e) => e.stopPropagation()}>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-8 px-3 text-[13px]"
+                          onClick={() => { setSelectedPatient(p); setShowCaseFileModal(true); }}
+                          aria-label={`Open case file for ${name}`}
+                        >
+                          Open
+                        </Button>
+                      </td>
+                    </tr>
                   );
                 })}
-              </ul>
-            </>
+              </tbody>
+            </table>
           )}
 
-          {/* Pagination */}
-          <div className="p-3.5 border-t border-border bg-muted/20 flex items-center justify-between text-xs text-muted-foreground">
-            <span>Showing <strong className="text-foreground">{patients.length}</strong> of <strong className="text-foreground">{total}</strong> patients</span>
-            <div className="flex items-center gap-1.5">
-              <Button size="icon" variant="outline" className="h-7 w-7 rounded-lg" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>
+          <div className="flex items-center justify-between gap-3 border-t border-[#EEF0EF] px-[14px] py-2 text-[12px] text-[#767E7A] dark:border-border">
+            <span className="tabular-nums">
+              {total === 0 ? "No patients" : `Showing ${(page - 1) * 15 + 1}–${(page - 1) * 15 + patients.length} of ${total}`}
+            </span>
+            <div className="flex items-center gap-1">
+              <Button size="icon" variant="outline" className="h-7 w-7" disabled={page <= 1} onClick={() => setPage((n) => n - 1)} aria-label="Previous page">
                 <ChevronLeft className="h-3.5 w-3.5" />
               </Button>
-              <span className="font-bold text-foreground px-2">{page} / {totalPages}</span>
-              <Button size="icon" variant="outline" className="h-7 w-7 rounded-lg" disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}>
+              <span className="px-1.5 font-semibold tabular-nums text-[#141917] dark:text-foreground">{page} / {totalPages}</span>
+              <Button size="icon" variant="outline" className="h-7 w-7" disabled={page >= totalPages} onClick={() => setPage((n) => n + 1)} aria-label="Next page">
                 <ChevronRight className="h-3.5 w-3.5" />
               </Button>
             </div>
@@ -564,138 +417,93 @@ export function PatientsView({ access }: { access: PatientAccess }) {
 
       </div>
 
-        {/* RIGHT COLUMN: SELECTED PATIENT SUMMARY PANEL (~20px below the top bar on desktop) */}
+        {/* Selected patient: the summary card stays under 500px; history follows in its own card. */}
         {selectedPatient ? (
-          <div className="rounded-2xl border border-border bg-card p-5 space-y-4.5 shadow-xs lg:-mt-3 lg:sticky lg:top-20 lg:self-start lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
-            {/* Header Avatar & Name */}
-            <div className="flex items-start gap-3.5">
-              <div className="h-13 w-13 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-800 text-white font-extrabold text-lg flex items-center justify-center shrink-0 shadow-sm ring-4 ring-emerald-500/10">
+          <div className="space-y-3 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
+          <div className="space-y-3 rounded-[10px] border border-[#E3E6E4] bg-white p-4 dark:border-border dark:bg-card" data-patient-panel>
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#086639] text-[13px] font-bold text-white">
                 {getInitials(selectedPatient.surname, selectedPatient.firstNames)}
               </div>
               <div className="min-w-0 flex-1">
-                <h2 className="font-black text-base sm:text-lg text-foreground tracking-tight break-words">
+                <h2 className="truncate text-[15px] font-bold text-[#141917] dark:text-foreground" title={`${selectedPatient.firstNames} ${selectedPatient.surname}`}>
                   {selectedPatient.firstNames} {selectedPatient.surname}
                 </h2>
-                <p className="text-xs text-muted-foreground font-mono font-medium mt-0.5">
+                <p className="truncate font-mono text-[12px] text-[#767E7A]">
                   {selectedPatient.hospitalNumber} · {selectedPatient.age ? `${selectedPatient.age} yrs` : "Age —"} · {selectedPatient.sex || "Sex —"}
                 </p>
-                <div className="flex flex-wrap gap-1.5 mt-2.5">
-                  <SchemeChip
-                    scheme={selectedPatient.scheme}
-                    arrangement={selectedPatient.paymentArrangement ?? selectedPatient.accountArrangement}
-                    companyName={selectedPatient.companyName}
-                    schemeValidTo={selectedPatient.schemeValidTo}
-                    className="text-[11px] px-2 py-0.5"
-                  />
-                  {getStatusBadge(selectedPatient.status)}
-                  {selectedPatient.registrationPaid === false ? <AwaitingPaymentChip /> : null}
-                  {access.clinical ? (
-                    <>
-                      <Badge variant="secondary" className="text-[10px] font-bold text-rose-800 bg-rose-50 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300">
-                        Blood {selectedPatient.bloodGroup || "—"}
-                      </Badge>
-                      <Badge variant="secondary" className="text-[10px] font-bold text-purple-800 bg-purple-50 border border-purple-200 dark:bg-purple-950/60 dark:text-purple-300">
-                        Genotype {selectedPatient.genotype || "—"}
-                      </Badge>
-                    </>
-                  ) : null}
-                </div>
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {coverChip(selectedPatient)}
+              {getStatusBadge(selectedPatient.status)}
+              {selectedPatient.registrationPaid === false ? <AwaitingPaymentChip /> : null}
+              {access.clinical ? (
+                <>
+                  <span className={`${CHIP} border-[#E3E6E4] bg-white text-[#4A524E] dark:border-border dark:bg-transparent dark:text-muted-foreground`}>
+                    Blood {selectedPatient.bloodGroup || "—"}
+                  </span>
+                  <span className={`${CHIP} border-[#E3E6E4] bg-white text-[#4A524E] dark:border-border dark:bg-transparent dark:text-muted-foreground`}>
+                    Genotype {selectedPatient.genotype || "—"}
+                  </span>
+                </>
+              ) : null}
             </div>
 
             <AccountLink patientId={selectedPatient.id} />
 
-            {/* ACTIONS: everything clickable grouped at the top for quick access */}
-            <div className="space-y-2.5">
-              <Button
-                onClick={() => setShowCaseFileModal(true)}
-                className="w-full bg-brand-green hover:bg-emerald-700 text-white font-bold h-10 gap-2 shadow-xs text-xs rounded-xl"
-              >
-                <FolderOpen className="h-4 w-4" /> Open Full Record / Case File
-              </Button>
-              {/* Quick Form Actions for This Patient */}
-              {access.clinicalWrite ? (
-              <div className="space-y-2">
-                <span className="text-[10px] font-bold text-muted-foreground block uppercase tracking-wider">
-                  New Form for this Patient
-                </span>
-                <div className="grid grid-cols-3 gap-2">
-                  <Button asChild variant="outline" size="sm" className="h-8 text-[11px] rounded-lg font-semibold shadow-2xs">
-                    <Link href={`/lab?patientId=${selectedPatient.id}`}>
-                      <FlaskConical className="h-3.5 w-3.5 mr-1 text-emerald-600" /> Lab request
-                    </Link>
-                  </Button>
-                  <Button asChild variant="outline" size="sm" className="h-8 text-[11px] rounded-lg font-semibold shadow-2xs">
-                    <Link href={`/prescription?patientId=${selectedPatient.id}`}>
-                      <Pill className="h-3.5 w-3.5 mr-1 text-blue-600" /> Rx
-                    </Link>
-                  </Button>
-                  <Button asChild variant="outline" size="sm" className="h-8 text-[11px] rounded-lg font-semibold shadow-2xs">
-                    <Link href={`/medical-report?patientId=${selectedPatient.id}`}>
-                      <FileText className="h-3.5 w-3.5 mr-1 text-amber-600" /> Report
-                    </Link>
-                  </Button>
-                </div>
+            <Button onClick={() => setShowCaseFileModal(true)} className="h-9 w-full gap-1.5 bg-[#086639] text-white hover:bg-[#053B22]">
+              <FolderOpen className="h-4 w-4" /> Open case file
+            </Button>
+
+            {access.clinicalWrite ? (
+              <div className="flex items-center gap-1.5">
+                <span className="mr-0.5 text-[12px] text-[#767E7A]">New</span>
+                <Button asChild variant="outline" size="sm" className="h-8 flex-1 gap-1 px-2 text-[12px]">
+                  <Link href={`/lab?patientId=${selectedPatient.id}`}><FlaskConical className="h-3.5 w-3.5" /> Lab</Link>
+                </Button>
+                <Button asChild variant="outline" size="sm" className="h-8 flex-1 gap-1 px-2 text-[12px]">
+                  <Link href={`/prescription?patientId=${selectedPatient.id}`}><Pill className="h-3.5 w-3.5" /> Rx</Link>
+                </Button>
+                <Button asChild variant="outline" size="sm" className="h-8 flex-1 gap-1 px-2 text-[12px]">
+                  <Link href={`/medical-report?patientId=${selectedPatient.id}`}><FileText className="h-3.5 w-3.5" /> Report</Link>
+                </Button>
               </div>
+            ) : null}
+
+            {access.clinical ? <AllergyLine allergies={selectedPatient.allergies} /> : null}
+          </div>
+
+          {access.ledger || access.clinical || isSuperAdmin ? (
+            <div className="space-y-4 rounded-[10px] border border-[#E3E6E4] bg-white p-4 text-[13px] dark:border-border dark:bg-card">
+              {access.ledger ? <PatientReceipts patientId={selectedPatient.id} /> : null}
+              {access.clinical ? (
+                <>
+                  <PatientVitals patientId={selectedPatient.id} />
+                  <div className="space-y-2 text-xs">
+                    <span className="font-bold text-foreground">Recent Records</span>
+                    <RecentRecordsList patientId={selectedPatient.id} />
+                  </div>
+                </>
               ) : null}
-            </div>
-
-            {/* Allergy Warning Banner (Clean Clinical Alert) */}
-            {access.clinical ? (
-            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 dark:bg-rose-950/30 p-3 shadow-2xs flex items-center gap-3">
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-rose-500 to-red-600 text-white shrink-0 shadow-2xs">
-                <AlertTriangle className="h-4 w-4" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
-                  Clinical Allergy Alert
-                </div>
-                <div className="text-xs font-bold text-foreground break-words">
-                  Allergies: {selectedPatient.allergies || "Not recorded"}
-                </div>
-              </div>
-            </div>
-
-            ) : null}
-
-            {/* Payments: the patient's receipts from the cashier desk */}
-            {access.ledger ? <PatientReceipts patientId={selectedPatient.id} /> : null}
-
-            {access.clinical ? (
-              <>
-                {/* Latest Vitals (recorded readings) */}
-                <PatientVitals patientId={selectedPatient.id} />
-
-                {/* Treatment Records (real data, newest first) */}
-                <div className="space-y-2 text-xs">
-                  <span className="font-bold text-foreground">Recent Records</span>
-                  <RecentRecordsList patientId={selectedPatient.id} />
-                </div>
-              </>
-            ) : null}
-
-            {/* Destructive action kept apart from the everyday buttons at the top */}
-            <div className="space-y-2 pt-2 border-t border-border">
               {isSuperAdmin ? (
                 <Button
                   variant="outline"
                   size="sm"
                   onClick={() => setDeletingPatient(selectedPatient)}
-                  className="w-full border-rose-200 text-rose-700 hover:bg-rose-50 hover:text-rose-800 dark:border-rose-900/50 dark:text-rose-400 dark:hover:bg-rose-950 text-xs gap-1.5 h-9 font-semibold rounded-xl"
+                  className="h-8 w-full gap-1.5 text-[12px] text-[#B12121]"
                 >
-                  <Trash2 className="h-3.5 w-3.5" /> Delete Patient File (Super Admin)
+                  <Trash2 className="h-3.5 w-3.5" /> Delete patient file
                 </Button>
-              ) : (
-                <p className="text-[11px] text-center text-muted-foreground/70 italic pt-1">
-                  🔒 Patient file deletion is restricted to Super Admin accounts.
-                </p>
-              )}
+              ) : null}
             </div>
+          ) : null}
           </div>
         ) : (
-          <div className="rounded-2xl border border-border bg-card p-10 text-center text-xs text-muted-foreground lg:-mt-3 lg:sticky lg:top-20 lg:self-start">
-            Select a patient from the list to view their summary and case file.
-          </div>
+          <p className="rounded-[10px] border border-[#E3E6E4] bg-white p-4 text-[13px] text-[#767E7A] lg:sticky lg:top-20 dark:border-border dark:bg-card">
+            Select a patient to see their summary.
+          </p>
         )}
       </div>
 
@@ -816,5 +624,35 @@ export function PatientsView({ access }: { access: PatientAccess }) {
       </Dialog>
 
     </div>
+  );
+}
+
+/**
+ * Step 45: "not recorded" and "none known" are different facts. Nothing written means nobody
+ * asked; "None"/"NKDA" means someone asked and the answer was no. Only a real allergy is red.
+ */
+function AllergyLine({ allergies }: { allergies?: string }) {
+  const a = (allergies ?? "").trim();
+  if (!a) {
+    return (
+      <p className="flex items-center gap-2 rounded-md border border-[#E8D6A8] bg-[#FBF2DF] px-2.5 py-1.5 text-[12px] text-[#8A5A00]">
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        <span><strong className="font-semibold">Allergies not recorded</strong> · ask before prescribing</span>
+      </p>
+    );
+  }
+  if (/^(none|nil|no\b|nkda|nka|n\/a\b)/i.test(a)) {
+    return (
+      <p className="flex items-center gap-2 rounded-md border border-[#E3E6E4] bg-[#F7F8F7] px-2.5 py-1.5 text-[12px] text-[#4A524E] dark:border-border dark:bg-muted dark:text-muted-foreground">
+        <span className="font-semibold">No known allergies</span>
+        <span className="truncate text-[#767E7A]" title={a}>· recorded as “{a}”</span>
+      </p>
+    );
+  }
+  return (
+    <p className="flex items-start gap-2 rounded-md border border-[#B12121]/30 bg-[#FBEAEA] px-2.5 py-1.5 text-[12px] text-[#B12121] dark:bg-rose-950/40 dark:text-rose-300">
+      <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span className="min-w-0 break-words"><strong className="font-semibold">Allergic to</strong> {a}</span>
+    </p>
   );
 }
