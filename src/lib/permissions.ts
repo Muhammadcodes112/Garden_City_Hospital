@@ -77,7 +77,8 @@ export const PERMISSIONS = {
   /** Prescriptions as the pharmacy sees them: drugs, doses, allergies. */
   "prescriptions.dispensary": ["super_admin", "pharmacist"],
 
-  "priceList.view": ["super_admin", "cashier", "pharmacist"],
+  /** Read-only: reception and the cashier quote prices; only a super admin sets them (priceList.edit). */
+  "priceList.view": ["super_admin", "reception", "cashier", "pharmacist"],
   "priceList.edit": SUPER,
 
   finance: SUPER,

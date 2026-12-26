@@ -94,7 +94,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
  * the order is all this adds. A super admin gets every group, in NAV_GROUPS order.
  */
 export const ROLE_TABS: Record<Exclude<StaffRole, "super_admin">, readonly string[]> = {
-  reception: ["/dashboard", "/patients", "/appointments", "/admissions", "/messages"],
+  reception: ["/dashboard", "/patients", "/appointments", "/admissions", "/price-list", "/messages"],
   doctor: ["/dashboard", "/doctors-workstation", "/records", "/patients", "/appointments", "/admissions", "/inventory", "/messages"],
   nurse: ["/dashboard", "/admissions", "/vitals", "/medication", "/records", "/patients", "/messages"],
   cashier: ["/dashboard", "/cashier", "/billing", "/price-list", "/patients", "/messages"],

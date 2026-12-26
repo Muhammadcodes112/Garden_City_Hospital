@@ -23,7 +23,8 @@ import {
   type RegistrationFolder,
 } from "@/lib/actions/accounts";
 import { ACCOUNT_TYPES, ACCOUNT_TYPE_LABELS, type AccountType } from "@/lib/account-labels";
-import { formatKobo } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
+import { FOLDER_SWATCH } from "@/lib/folder-colours";
 import { cn } from "@/lib/utils";
 
 /** Step 29: a patient is registered on a new account, or added under an existing hospital number. */
@@ -50,12 +51,13 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
   const [lookupMiss, setLookupMiss] = useState(false);
   const [label, setLabel] = useState("");
 
+  // Read fresh from the price list every time the form opens (Step 41): a price changed today shows today.
   useEffect(() => {
-    if (!open || folders.length) return;
+    if (!open) return;
     getRegistrationFolders()
       .then(setFolders)
       .catch((err) => console.error("Folders failed:", err));
-  }, [open, folders.length]);
+  }, [open]);
 
   async function lookUp() {
     const no = lookupNo.trim();
@@ -259,21 +261,39 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
                     ))}
                   </select>
                 </div>
-                <div>
-                  <Label className="text-xs font-semibold">Folder</Label>
-                  <select
-                    value={newAccount.folderServiceId}
-                    onChange={(e) => setNewAccount({ ...newAccount, folderServiceId: e.target.value })}
-                    className="mt-1 w-full h-9 rounded-md border border-input bg-background px-3 text-xs"
-                  >
-                    <option value="">Not recorded</option>
-                    {folders.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.name}{f.priceKobo > 0 ? ` · ${formatKobo(f.priceKobo)}` : ""}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                {/* Step 41: each folder with its price, live from the price list, so the attendant can quote it. */}
+                <fieldset className="sm:col-span-2">
+                  <legend className="text-xs font-semibold">Folder</legend>
+                  <div role="radiogroup" className="mt-1 divide-y divide-[#EEF0EF] overflow-hidden rounded-md border border-input">
+                    {[{ id: "", name: "Not recorded", priceKobo: -1, folderColour: null as string | null }, ...folders].map((f) => {
+                      const picked = newAccount.folderServiceId === f.id;
+                      return (
+                        <label
+                          key={f.id || "none"}
+                          className={`flex h-9 cursor-pointer items-center gap-2.5 px-3 text-xs ${picked ? "bg-[#086639]/[.06]" : "hover:bg-muted/50"}`}
+                        >
+                          <input
+                            type="radio"
+                            name="folder"
+                            value={f.id}
+                            checked={picked}
+                            onChange={() => setNewAccount({ ...newAccount, folderServiceId: f.id })}
+                            className="h-3.5 w-3.5 accent-[#086639]"
+                          />
+                          {f.folderColour && FOLDER_SWATCH[f.folderColour] ? (
+                            <span aria-hidden className={`h-3 w-3 shrink-0 rounded-sm border ${FOLDER_SWATCH[f.folderColour]}`} />
+                          ) : null}
+                          <span className={`min-w-0 flex-1 truncate ${picked ? "font-semibold" : ""}`}>{f.name}</span>
+                          {f.priceKobo > 0 ? (
+                            <span className="shrink-0 tabular-nums font-semibold">{formatMoney(f.priceKobo)}</span>
+                          ) : f.priceKobo === 0 ? (
+                            <span className="shrink-0 text-[#767E7A]">Price not set</span>
+                          ) : null}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
                 <div>
                   <Label className="text-xs font-semibold">Hospital File No (Optional)</Label>
                   <Input

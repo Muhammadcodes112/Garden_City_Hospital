@@ -132,6 +132,19 @@ for (const role of Object.keys(ROLE_TABS) as (keyof typeof ROLE_TABS)[]) {
 }
 check("a patient sees no staff link", navHrefsFor("patient").length === 0);
 
+// The price list: reception and the cashier read it, only a super admin writes it.
+const priceSrc = readFileSync(join(__dirname, "..", "src", "lib", "actions", "price-list.ts"), "utf8");
+const writers = priceSrc
+  .split("export async function ")
+  .slice(1)
+  .map((chunk) => [chunk, chunk.match(/^(\w+)/)![1]!, chunk.match(/requireCan\("([^"]+)"\)/)?.[1] ?? "none"] as const);
+for (const [, fn, action] of writers) {
+  if (fn === "getPriceList") continue;
+  for (const role of ["reception", "cashier"] as const) check(`${role} is refused the price-list write ${fn}`, !(PERMISSIONS[action as Action] as readonly string[]).includes(role), action);
+}
+check("every price-list action was read", writers.length >= 5, String(writers.length));
+check("only a super admin edits prices", JSON.stringify(PERMISSIONS["priceList.edit"]) === JSON.stringify(["super_admin"]));
+
 // ---------------------------------------------------------------------------
 // 3. Patient JSON per role
 // ---------------------------------------------------------------------------
