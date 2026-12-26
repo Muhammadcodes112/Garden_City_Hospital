@@ -70,6 +70,8 @@ export function AccountView({ data, filter }: { data: AccountPageData; filter: {
   const [pending, start] = useTransition();
   const isSuper = viewer.role === "super_admin";
   const isStaff = viewer.role !== "cashier";
+  // Step 42: reception reads the ledger and payments. Nothing that moves money is shown, and the server refuses it anyway.
+  const canWrite = viewer.canWrite;
   const filtered = Boolean(filter.member || filter.from || filter.to);
   const hasOpening = ledger.some((r) => r.kind === "balance_bf" && !r.voidedAt);
 
@@ -98,7 +100,7 @@ export function AccountView({ data, filter }: { data: AccountPageData; filter: {
   }
 
   const canVoid = (r: LedgerRow) =>
-    !r.voidedAt && !r.receiptId && (isSuper || r.postedBy === viewer.id);
+    canWrite && !r.voidedAt && !r.receiptId && (isSuper || r.postedBy === viewer.id);
   const memberName = members.find((m) => m.id === filter.member)?.name;
 
   return (
@@ -136,10 +138,12 @@ export function AccountView({ data, filter }: { data: AccountPageData; filter: {
           </div>
         </div>
         <div className="mt-4 flex flex-wrap gap-2 print:hidden">
-          <Button type="button" className="gap-1.5" onClick={() => setDialog({ kind: "post" })} disabled={account.status !== "open"}>
-            <Plus className="h-4 w-4" /> Post a charge
-          </Button>
-          {viewer.role === "cashier" ? (
+          {canWrite ? (
+            <Button type="button" className="gap-1.5" onClick={() => setDialog({ kind: "post" })} disabled={account.status !== "open"}>
+              <Plus className="h-4 w-4" /> Post a charge
+            </Button>
+          ) : null}
+          {!canWrite ? null : viewer.role === "cashier" ? (
             <Button asChild variant="outline" className="gap-1.5">
               <Link href={`/cashier?account=${account.id}`}>
                 <Banknote className="h-4 w-4" /> Take payment
@@ -155,7 +159,7 @@ export function AccountView({ data, filter }: { data: AccountPageData; filter: {
               Payment arrangement…
             </Button>
           ) : null}
-          {isSuper && !hasOpening ? (
+          {isSuper && canWrite && !hasOpening ? (
             <Button type="button" variant="outline" onClick={() => setDialog({ kind: "bf" })}>
               Opening balance
             </Button>
@@ -247,7 +251,7 @@ export function AccountView({ data, filter }: { data: AccountPageData; filter: {
                   Now: <BalanceFigure kobo={account.balanceKobo} className="text-lg" />
                 </p>
               </div>
-              <AccountPaymentsTable accountId={account.id} payments={payments} />
+              <AccountPaymentsTable accountId={account.id} payments={payments} canReprint={canWrite} />
             </>
           ) : (
           <>

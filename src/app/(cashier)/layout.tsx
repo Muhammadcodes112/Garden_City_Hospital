@@ -5,6 +5,8 @@ import { requireCan } from "@/lib/authz";
 import { UserMenu } from "@/components/layout/user-menu";
 import { HOSPITAL_NAME } from "@/lib/brand";
 import { isCashierDbConfigured } from "@/db/cashier";
+import { MessagesPollProvider } from "@/hooks/use-messages-poll";
+import { CashierMessagesLink } from "@/components/cashier/messages-link";
 
 /**
  * In production the cashier area must run on the restricted cashier_app login
@@ -52,6 +54,7 @@ export default async function CashierLayout({ children }: { children: React.Reac
   // The page itself never scrolls: the shell is pinned to the viewport and
   // only <main> (or the desk's own lists inside it) scrolls.
   return (
+    <MessagesPollProvider>
     <div className="flex h-dvh flex-col overflow-hidden bg-background">
       <header className="shrink-0 bg-brand-black text-white">
         <div className="flex h-14 items-center gap-3 px-3 sm:px-5">
@@ -65,9 +68,8 @@ export default async function CashierLayout({ children }: { children: React.Reac
           {/* The cashier desk portals its shift fields and actions in here. */}
           <div id="cashier-bar" className="flex min-w-0 flex-1 items-center" />
           <div className="flex shrink-0 items-center gap-3">
-            <Link href="/admissions" className="text-xs font-semibold text-white/80 hover:text-white underline-offset-2 hover:underline">
-              Admissions
-            </Link>
+            {/* Step 42: a cashier never admits anyone; messages is what she needs one click away. */}
+            <CashierMessagesLink />
             <Link href="/dashboard" className="text-xs font-semibold text-white/80 hover:text-white underline-offset-2 hover:underline">
               Dashboard
             </Link>
@@ -82,5 +84,6 @@ export default async function CashierLayout({ children }: { children: React.Reac
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto p-2 sm:p-3">{notConfigured ? <SetupNotice isSuperAdmin={role === "super_admin"} /> : children}</main>
     </div>
+    </MessagesPollProvider>
   );
 }

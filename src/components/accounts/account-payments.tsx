@@ -63,11 +63,14 @@ export function AccountPaymentsTable({
   payments,
   showMember = true,
   emptyText = "No payments yet.",
+  canReprint = true,
 }: {
   accountId: string;
   payments: AccountPayment[];
   showMember?: boolean;
   emptyText?: string;
+  /** Step 42: reception opens a receipt but does not reprint (a reprint is recorded against the cashier's record). */
+  canReprint?: boolean;
 }) {
   if (payments.length === 0) return <p className="py-6 text-center text-sm text-muted-foreground">{emptyText}</p>;
   return (
@@ -110,9 +113,11 @@ export function AccountPaymentsTable({
                     <span className="sr-only">Open receipt {p.receiptNo}</span>
                   </a>
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className="h-8 gap-1 px-2 text-xs" onClick={() => reprintAccountReceipt(accountId, p.receiptId)}>
-                  <Printer className="h-3.5 w-3.5" /> Reprint
-                </Button>
+                {canReprint ? (
+                  <Button type="button" variant="ghost" size="sm" className="h-8 gap-1 px-2 text-xs" onClick={() => reprintAccountReceipt(accountId, p.receiptId)}>
+                    <Printer className="h-3.5 w-3.5" /> Reprint
+                  </Button>
+                ) : null}
               </td>
             </tr>
           ))}

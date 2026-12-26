@@ -6,7 +6,7 @@ import { SchemeChip } from "@/components/patients/scheme-chip";
 import { SLOT_HOURS, isFebrile } from "@/lib/ward-schedule";
 import { OBSERVATIONS_DUE_HOURS } from "@/lib/ward";
 import type { RoleDashboard, TodayAppointment, WardDose } from "@/lib/role-dashboards";
-import { BUTTON, Cell, Chip, DashHeader, Empty, FigureBand, MUTED, Name, OVERDUE, ATTENTION, PRIMARY, Panel, Row, Table, TwoColumns, n } from "./dash-ui";
+import { BUTTON, Cell, Chip, DashHeader, Empty, FigureBand, MUTED, Name, OVERDUE, ATTENTION, PANEL, PRIMARY, Panel, Row, Table, TwoColumns, n } from "./dash-ui";
 import { StartConsultation } from "./start-consultation";
 
 /** Step 41: one dashboard per role, each opening on the question that role asks first. */
@@ -65,37 +65,43 @@ function Reception({ d, date }: { d: Of<"reception">; date: string }) {
   return (
     <Page>
       <DashHeader title="Reception" date={date} />
-      <form action="/patients" method="get" className="flex items-center gap-3" role="search">
-        <label className="relative min-w-0 flex-1">
-          <span className="sr-only">Find a patient</span>
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#767E7A]" aria-hidden />
-          <input
-            name="q"
-            type="search"
-            autoFocus
-            autoComplete="off"
-            placeholder="Find a patient — name, hospital number or phone"
-            className="w-full rounded-[10px] border border-[#E3E6E4] bg-white py-[11px] pl-10 pr-3 text-[15px] text-[#141917] outline-none placeholder:text-[#767E7A] focus:border-[#086639] focus:ring-2 focus:ring-[#086639]/15 dark:border-border dark:bg-card dark:text-foreground"
+      {/* Step 42: search and figures in ONE card, under 185px, so the lists start high. */}
+      <section className={`${PANEL} overflow-hidden`} data-testid="reception-header">
+        <form action="/patients" method="get" className="flex items-center gap-2.5 p-3" role="search">
+          <label className="relative min-w-0 flex-1">
+            <span className="sr-only">Find a patient</span>
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#767E7A]" aria-hidden />
+            <input
+              name="q"
+              type="search"
+              autoFocus
+              autoComplete="off"
+              placeholder="Find a patient — name, hospital number or phone"
+              className="w-full rounded-[8px] border border-[#E3E6E4] bg-white py-2 pl-9 pr-3 text-[14px] text-[#141917] outline-none placeholder:text-[#767E7A] focus:border-[#086639] focus:ring-2 focus:ring-[#086639]/15 dark:border-border dark:bg-card dark:text-foreground"
+            />
+          </label>
+          <Link href="/patients?register=1" className={PRIMARY}>
+            Register patient
+          </Link>
+        </form>
+        <div className="border-t border-[#EEF0EF] dark:border-border">
+          <FigureBand
+            bare
+            figures={[
+              { label: "Registered today", value: n(d.registeredToday), n: d.registeredToday },
+              { label: "Appointments today", value: n(d.appointmentsToday), n: d.appointmentsToday },
+              { label: "Awaiting folder payment", value: n(d.awaitingFolders), n: d.awaitingFolders, tone: "attention", note: d.awaitingFolders ? "at the cashier" : undefined },
+              { label: "Currently admitted", value: n(d.admitted), n: d.admitted },
+            ]}
           />
-        </label>
-        <Link href="/patients?register=1" className={`${PRIMARY} h-[45px] px-5`}>
-          Register patient
-        </Link>
-      </form>
-      <FigureBand
-        figures={[
-          { label: "Registered today", value: n(d.registeredToday), n: d.registeredToday },
-          { label: "Appointments today", value: n(d.appointmentsToday), n: d.appointmentsToday },
-          { label: "Awaiting folder payment", value: n(d.awaitingFolders), n: d.awaitingFolders, tone: "attention", note: d.awaitingFolders ? "sent to the cashier" : undefined },
-          { label: "Currently admitted", value: n(d.admitted), n: d.admitted },
-        ]}
-      />
+        </div>
+      </section>
       <TwoColumns>
         <Panel title="Recently registered" href="/patients" linkText="Patients">
           {d.recent.length === 0 ? (
             <Empty>No one has been registered yet.</Empty>
           ) : (
-            <Table head={[{ label: "Name" }, { label: "Hospital no", width: "118px" }, { label: "Cover", width: "128px" }, { label: "When", width: "92px" }, { label: "", width: "72px" }]}>
+            <Table head={[{ label: "Name" }, { label: "Hospital no", width: "118px" }, { label: "Cover", width: "128px" }, { label: "When", width: "92px" }, { label: "", width: "84px" }]}>
               {d.recent.map((p) => (
                 <Row key={p.id}>
                   <Cell>
@@ -465,6 +471,19 @@ function Super({ d, date }: { d: Of<"super_admin">; date: string }) {
   return (
     <Page>
       <DashHeader title="Hospital today" date={date} />
+      {d.unpriced.length ? (
+        <Link
+          href="/price-list"
+          className="flex items-center gap-2 truncate rounded-[10px] border border-[#C2600C]/40 bg-[#C2600C]/[.07] px-[14px] py-2 text-[13px] text-[#141917] hover:bg-[#C2600C]/[.11] dark:text-foreground"
+          title={d.unpriced.join(", ")}
+        >
+          <span className="font-semibold" style={{ color: ATTENTION }}>
+            {d.unpriced.length} service{d.unpriced.length === 1 ? " has" : "s have"} no price:
+          </span>
+          <span className="truncate">{d.unpriced.join(", ")}.</span>
+          <span className={`shrink-0 ${MUTED}`}>The cashier types these from memory. Set prices →</span>
+        </Link>
+      ) : null}
       <FigureBand
         figures={[
           { label: "Cash received today", value: formatMoney(d.cashTodayKobo), n: d.cashTodayKobo },

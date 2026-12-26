@@ -12,7 +12,8 @@ export default async function PatientsPage() {
     editIdentity: allows(role, "patients.editIdentity"),
     clinical: allows(role, "clinical.read"),
     clinicalWrite: allows(role, "clinical.write"),
-    ledger: allows(role, "billing.ledger"),
+    // Step 42: the Payments tab and receipts, read-only for reception.
+    ledger: allows(role, "billing.history"),
     export: allows(role, "patients.export"),
     delete: allows(role, "patients.delete"),
   };

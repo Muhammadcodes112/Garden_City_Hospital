@@ -59,7 +59,7 @@ export function PatientPaymentsPanel({ patientId }: { patientId: string }) {
         ) : null}
       </div>
       <h3 className="text-sm font-bold">Payments attributed to this patient</h3>
-      <AccountPaymentsTable accountId={a.id} payments={d.payments} showMember={false} emptyText="No payments have been attributed to this patient." />
+      <AccountPaymentsTable accountId={a.id} payments={d.payments} showMember={false} canReprint={d.canReprint} emptyText="No payments have been attributed to this patient." />
     </div>
   );
 }

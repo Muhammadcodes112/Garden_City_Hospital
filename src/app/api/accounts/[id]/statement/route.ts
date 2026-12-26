@@ -13,7 +13,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** The Statement of Account for ?from=&to= (default: everything up to today). */
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
-  await requireCan("billing.ledger");
+  await requireCan("billing.history"); // Step 42: reading, so reception too
   const { id } = await ctx.params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const url = new URL(req.url);

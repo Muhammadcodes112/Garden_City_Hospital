@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, desc, eq, gte, isNull, lt, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { getCashierDb } from "@/db/cashier";
-import { accounts, activityEvents, admissions, appointments, cashierShifts, dischargeBills, doctors, formRecords, patients, receipts, stockMovements, user } from "@/db/schema";
+import { accounts, activityEvents, admissions, appointments, cashierShifts, dischargeBills, doctors, formRecords, patients, receipts, serviceCategories, services, stockMovements, user } from "@/db/schema";
 import { lagosToday } from "@/lib/accounts";
 import { lagosTimeToUtc } from "@/lib/appointments/types";
 import { awaitingFolderCount, awaitingFolderPayment, type AwaitingFolder } from "@/lib/registration";
@@ -83,6 +83,8 @@ export type RoleDashboard =
       patientsSeen: number;
       onWard: number;
       owedKobo: number;
+      /** Step 42: desk services with no price, so the cashier types a figure from memory. */
+      unpriced: string[];
       activity: ActivityRow[];
       decisions: Decision[];
     };
@@ -309,6 +311,7 @@ async function superAdmin(): Promise<RoleDashboard> {
     getStockOverview(db, { withCost: false }),
     getStaleShiftCount(),
   ]);
+  const unpriced = await unpricedDeskServices();
   const roleLabel = (r: string | null) => ROLE_LABELS[(r ?? "patient") as Role] ?? r;
   const decisions: Decision[] = [
     ...staff.flatMap((u) => {
@@ -327,9 +330,32 @@ async function superAdmin(): Promise<RoleDashboard> {
     patientsSeen: seen?.n ?? 0,
     onWard,
     owedKobo: summary.totalOwedKobo,
+    unpriced,
     activity: activity.map((a) => ({ id: a.id, at: a.at.toISOString(), who: a.who ?? "System", summary: a.summary })),
     decisions,
   };
+}
+
+/**
+ * Active services with no price that should have one: a fixed-price service,
+ * or any registration folder (a folder is always a set fee, even where the
+ * desk was allowed to type it). Services meant to be typed at the desk
+ * (drugs, a lab test, "Others") are left out.
+ */
+async function unpricedDeskServices(): Promise<string[]> {
+  const rows = await db
+    .select({ name: services.name })
+    .from(services)
+    .innerJoin(serviceCategories, eq(services.categoryId, serviceCategories.id))
+    .where(
+      and(
+        eq(services.active, true),
+        eq(services.priceKobo, 0),
+        sql`(${services.allowCustomAmount} = false OR ${serviceCategories.name} ILIKE 'registration%')`,
+      ),
+    )
+    .orderBy(asc(serviceCategories.sortOrder), asc(services.sortOrder));
+  return rows.map((r) => r.name);
 }
 
 export async function loadRoleDashboard(role: StaffRole, userId: string): Promise<RoleDashboard> {

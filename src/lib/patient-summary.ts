@@ -74,7 +74,7 @@ export function patientFieldsFor(role: Role | string | null | undefined): readon
   if (allows(role, "billing.cover")) fields.push(...COVER);
   if (allows(role, "billing.balance")) fields.push(...BALANCE);
   else if (allows(role, "billing.cover")) fields.push(...OVERDUE);
-  if (allows(role, "billing.ledger")) fields.push(...MONEY);
+  if (allows(role, "billing.history")) fields.push(...MONEY);
   if (allows(role, "clinical.read")) fields.push(...CLINICAL);
   return fields;
 }
@@ -103,7 +103,7 @@ export function patientDetailFor<P extends object>(
   return {
     patient: patientSummary(role, detail.patient),
     ...(allows(role, "clinical.read") ? { records: detail.records, vitals: detail.vitals } : {}),
-    ...(allows(role, "billing.ledger") ? { receipts: detail.receipts, payments: detail.payments } : {}),
+    ...(allows(role, "billing.history") ? { receipts: detail.receipts, payments: detail.payments } : {}),
   };
 }
 

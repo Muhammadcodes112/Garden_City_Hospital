@@ -40,27 +40,35 @@ export type Figure = {
   note?: string;
 };
 
-/** Four figures in ONE band, hairline dividers, no card per figure. */
-export function FigureBand({ figures }: { figures: Figure[] }) {
+/**
+ * Four figures in ONE band, hairline dividers, no card per figure (Step 42:
+ * 19px, not 25px: on a dashboard a figure supports the work below it; only the
+ * Money page, where the figure IS the content, keeps the large size). A
+ * qualifier sits inline beside the number in 11px grey. `bare` drops the
+ * band's own border, for a band inside another card (reception's header).
+ */
+export function FigureBand({ figures, bare = false }: { figures: Figure[]; bare?: boolean }) {
   return (
-    <section className={cn(PANEL, "grid h-[95px] grid-cols-4 divide-x divide-[#EEF0EF] dark:divide-border")} aria-label="Today in figures">
+    <section className={cn(!bare && PANEL, "grid grid-cols-4 divide-x divide-[#EEF0EF] dark:divide-border")} aria-label="Today in figures">
       {figures.map((f) => {
         const zero = f.n === 0;
         const color = zero ? undefined : f.tone === "overdue" ? OVERDUE : f.tone === "attention" ? ATTENTION : undefined;
         return (
-          <div key={f.label} className="flex min-w-0 flex-col justify-center px-[18px]">
-            <p className={cn(LABEL, "truncate")}>{f.label}</p>
-            <p
-              className={cn("truncate text-[26px] leading-[1.2] tabular-nums", zero ? "font-normal text-[#A7AFAB]" : "font-semibold text-[#141917] dark:text-foreground")}
-              style={color ? { color } : undefined}
-            >
-              {f.value}
+          <div key={f.label} className="min-w-0 px-3 py-[9px]">
+            <p className="truncate text-[10px] font-semibold uppercase leading-[14px] tracking-wide text-[#767E7A] dark:text-muted-foreground">{f.label}</p>
+            <p className="mt-0.5 flex min-w-0 items-baseline gap-1.5">
+              <span
+                className={cn("shrink-0 text-[19px] leading-6 tabular-nums", zero ? "font-normal text-[#A7AFAB]" : "font-semibold text-[#141917] dark:text-foreground")}
+                style={color ? { color } : undefined}
+              >
+                {f.value}
+              </span>
+              {f.note ? (
+                <span className="truncate text-[11px] text-[#767E7A] dark:text-muted-foreground" title={f.note}>
+                  {f.note}
+                </span>
+              ) : null}
             </p>
-            {f.note ? (
-              <p className="truncate text-[11.5px] text-[#767E7A] dark:text-muted-foreground" style={color ? { color } : undefined} title={f.note}>
-                {f.note}
-              </p>
-            ) : null}
           </div>
         );
       })}
@@ -72,6 +80,8 @@ export function FigureBand({ figures }: { figures: Figure[] }) {
 export function TwoColumns({ children }: { children: ReactNode }) {
   return <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)]">{children}</div>;
 }
+
+export { PANEL };
 
 /** A panel: its header is one row, title left, controls right. */
 export function Panel({ title, count, href, linkText, controls, children, footer }: { title: string; count?: number; href?: string; linkText?: string; controls?: ReactNode; children: ReactNode; footer?: ReactNode }) {

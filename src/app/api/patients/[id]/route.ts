@@ -49,7 +49,8 @@ export async function GET(
 
     // Step 37: each list below is only queried for a role that may see it.
     const clinical = allows(role, "clinical.read");
-    const ledger = allows(role, "billing.ledger");
+    // Step 42: reception reads the payment history too (billing.history); writing payment fields stays billing.ledger.
+    const ledger = allows(role, "billing.history");
 
     // Fetch patient's medical form records (Lab, Prescription, Medical Report)
     const records = !clinical ? [] : await db

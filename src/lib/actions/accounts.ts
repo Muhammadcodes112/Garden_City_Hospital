@@ -54,7 +54,8 @@ export type AccountPageData = {
   ledger: LedgerRow[];
   /** Step 31: every receipt taken against the account, most recent first. */
   payments: AccountPayment[];
-  viewer: { id: string; role: "cashier" | "super_admin" };
+  /** Step 42: reception reads the ledger and payments; canWrite (billing.ledger) is what posts, voids and reprints. */
+  viewer: { id: string; role: "cashier" | "super_admin" | "reception"; canWrite: boolean };
   /** "Billing requires approval": only a super admin may choose Billing. */
   billingRequiresApproval: boolean;
   /** Step 38: NHIS, KACHMA and Corporate accounts only. */
@@ -93,7 +94,7 @@ export async function getAccountPageData(
     const a = summary.account;
     return { view: "cover", account: await accountForDoctor(client, { ...a, registrationPaid }, summary.members) };
   }
-  if (!allows(role, "billing.ledger")) {
+  if (!allows(role, "billing.history")) {
     const { holderPhone: _phone, ...account } = summary.account;
     return { view: "balance", account: { ...account, registrationPaid }, members: summary.members, scheme: await getSchemeSection(client, summary.account) };
   }
@@ -108,7 +109,7 @@ export async function getAccountPageData(
     ...summary,
     ledger,
     payments,
-    viewer: { id: session.user.id, role: role as "cashier" | "super_admin" },
+    viewer: { id: session.user.id, role: role as "cashier" | "super_admin" | "reception", canWrite: allows(role, "billing.ledger") },
     billingRequiresApproval: settings.billingRequiresApproval,
   };
 }
@@ -362,10 +363,12 @@ export type PatientPayments = {
   account: { id: string; hospitalNo: string; displayName: string; sponsorName: string; isHolder: boolean; balanceKobo: number };
   /** Payments the cashier attributed to this member. The balance is the account's, never theirs. */
   payments: AccountPayment[];
+  /** Step 42: false for reception, which reads but never reprints. */
+  canReprint: boolean;
 };
 
 export async function getPatientPayments(patientId: string): Promise<PatientPayments | null> {
-  await requireCan("billing.ledger");
+  const { role } = await requireCan("billing.history");
   if (!/^[0-9a-f-]{36}$/i.test(patientId)) return null;
   const client = getCashierDb();
   const [p] = await client.select({ accountId: patients.accountId }).from(patients).where(eq(patients.id, patientId));
@@ -376,6 +379,7 @@ export async function getPatientPayments(patientId: string): Promise<PatientPaym
   return {
     account: { id: a.id, hospitalNo: a.hospitalNo, displayName: a.displayName, sponsorName: a.holderName, isHolder: a.holderPatientId === patientId, balanceKobo: a.balanceKobo },
     payments: await getAccountPayments(client, a.id, { patientId }),
+    canReprint: allows(role, "billing.ledger"),
   };
 }
 

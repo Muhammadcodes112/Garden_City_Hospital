@@ -58,7 +58,10 @@ export const PERMISSIONS = {
   // Money. A doctor sees the cover type and an overdue flag, never an amount;
   // reception sees the balance figure, read-only.
   "cashier.desk": ["super_admin", "cashier"],
+  /** Post charges, void, reprint: moving money. */
   "billing.ledger": ["super_admin", "cashier"],
+  /** Step 42: read a patient's and an account's payments, receipts and running balance. Reception reads; it never writes. */
+  "billing.history": ["super_admin", "cashier", "reception"],
   "billing.balance": ["super_admin", "cashier", "reception"],
   "billing.cover": ["super_admin", "cashier", "reception", "doctor"],
   /** The Billing page (Step 38): every account the hospital carries a balance on. */

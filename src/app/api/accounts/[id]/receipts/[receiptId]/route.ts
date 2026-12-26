@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
  * a reprint is recorded first by recordAccountReceiptPrint and passed as ?print=.
  */
 export async function GET(req: Request, ctx: { params: Promise<{ id: string; receiptId: string }> }) {
-  await requireCan("billing.ledger");
+  await requireCan("billing.history"); // Step 42: reading, so reception too
   const { id, receiptId } = await ctx.params;
   if (!/^[0-9a-f-]{36}$/i.test(id) || !/^[0-9a-f-]{36}$/i.test(receiptId)) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
