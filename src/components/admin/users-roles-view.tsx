@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Users,
   Shield,
@@ -8,7 +8,7 @@ import {
   Search,
   Trash2,
   AlertTriangle,
-  FileText,
+  MoreVertical,
   CheckCircle,
   XCircle,
   UserCog,
@@ -37,6 +37,8 @@ type AdminUser = {
   formsCount: number;
   lastActiveAt: string | null;
   lastSignInAt: string | null;
+  /** Step 37-fix: why this role looks wrong for what the account has done. Empty when it fits. */
+  roleReview: string[];
 };
 
 const ROLE_LABEL = ROLE_LABELS;
@@ -49,6 +51,17 @@ const ROLE_BADGE: Record<Role, string> = {
   nurse: "bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/20",
   reception: "bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/20",
   super_admin: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
+};
+
+/** One line per role for the role picker (docs/UI.md rule 12). */
+const ROLE_LINE: Record<Role, string> = {
+  doctor: "Writes lab requests, prescriptions and reports; admits and discharges.",
+  nurse: "The wards: reads the record, records vitals and medication.",
+  reception: "Registers patients and appointments; sees balances read-only. Nothing clinical.",
+  cashier: "Takes payments and folder fees, issues receipts, keeps the ledgers. Nothing clinical.",
+  pharmacist: "Dispenses prescriptions and runs stock. Sees only drugs, doses and allergies.",
+  super_admin: "Everything, including staff accounts, money and settings.",
+  patient: "Their own portal only. No staff tools.",
 };
 
 const TIER_CARDS: { role: Role; description: string }[] = [
@@ -65,7 +78,7 @@ export function UsersRolesView() {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [roleFilter, setRoleFilter] = useState<"all" | Role>("all");
+  const [roleFilter, setRoleFilter] = useState<"all" | "review" | Role>("all");
   const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null);
   const [confirmEmailInput, setConfirmEmailInput] = useState("");
   const [deleting, setDeleting] = useState(false);
@@ -199,15 +212,17 @@ export function UsersRolesView() {
     return c;
   }, [users]);
 
+  const reviewCount = users.filter((u) => u.roleReview.length > 0).length;
+
   const filteredUsers = users.filter((u) => {
     const q = search.toLowerCase().trim();
     const matchesSearch = u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
-    const matchesRole = roleFilter === "all" || u.role === roleFilter;
+    const matchesRole = roleFilter === "all" || (roleFilter === "review" ? u.roleReview.length > 0 : u.role === roleFilter);
     return matchesSearch && matchesRole;
   });
 
   return (
-    <div className="space-y-8 p-4 md:p-8 max-w-7xl mx-auto">
+    <div className="space-y-4 p-4 max-w-7xl mx-auto">
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
           <UserCog className="h-6 w-6 text-primary" /> Users &amp; Roles
@@ -218,16 +233,16 @@ export function UsersRolesView() {
       </div>
 
       {/* TIER CARDS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {TIER_CARDS.map(({ role, description }) => (
-          <div key={role} className="rounded-xl border border-border bg-card p-5 shadow-sm space-y-2">
+          <div key={role} className="rounded-[10px] border border-[#E3E6E4] bg-white p-4 space-y-2 dark:border-border dark:bg-card">
             <div className="flex items-center justify-between">
               <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${ROLE_BADGE[role]}`}>
                 {role === "super_admin" && <Shield className="h-3 w-3" />}
                 {ROLE_LABEL[role].toUpperCase()}
               </span>
-              <span className="text-2xl font-extrabold text-foreground tabular-nums">
-                {loading ? "..." : counts[role]}
+              <span className={`text-2xl tabular-nums ${!loading && counts[role] === 0 ? "font-normal text-[#767E7A]" : "font-bold text-foreground"}`}>
+                {loading ? "…" : counts[role]}
               </span>
             </div>
             <p className="text-[11px] text-muted-foreground leading-relaxed">{description}</p>
@@ -237,192 +252,147 @@ export function UsersRolesView() {
 
       <AccessCodeCard />
 
-      <div className="rounded-xl border border-border bg-card p-6 shadow-sm space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h3 className="text-lg font-bold text-foreground">All Accounts</h3>
-            <p className="text-xs text-muted-foreground">
-              Search, filter by role, and change roles with an audited reason.
-            </p>
-          </div>
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-            <div className="flex items-center gap-1 bg-muted/60 p-1 rounded-lg text-xs font-semibold overflow-x-auto">
-              {(["all", "patient", ...ROLES.filter((r) => r !== "patient")] as const).map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={() => setRoleFilter(r)}
-                  className={`px-3 py-1.5 rounded-md transition-all whitespace-nowrap ${roleFilter === r ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
-                >
-                  {r === "all" ? "All" : ROLE_LABEL[r]}
-                </button>
-              ))}
-            </div>
-            <div className="relative w-full sm:w-56">
-              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input
-                type="text"
-                placeholder="Search by name or email..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="pl-9 text-xs"
-              />
-            </div>
+      <div className="rounded-[10px] border border-[#E3E6E4] bg-white p-4 space-y-3 dark:border-border dark:bg-card">
+        {/* docs/UI.md rule 1: one row, title left, control right. */}
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="whitespace-nowrap text-base font-bold text-foreground">All accounts</h3>
+          <div className="relative w-64 min-w-0">
+            <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="text"
+              placeholder="Search by name or email"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="h-9 pl-9 text-[13px]"
+              aria-label="Search accounts"
+            />
           </div>
         </div>
 
-        {/* TABLE (DESKTOP) */}
-        <div className="hidden xl:block overflow-x-auto rounded-lg border border-border">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-muted/60 text-muted-foreground uppercase text-[10px] font-bold">
-              <tr>
-                <th className="px-4 py-3">Account</th>
-                <th className="px-4 py-3">Role</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Joined</th>
-                <th className="px-4 py-3">Last Sign-In</th>
-                <th className="px-4 py-3 text-center">Forms Created</th>
-                <th className="px-4 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {filteredUsers.map((u) => (
-                <tr key={u.id} className="hover:bg-muted/30">
-                  <td className="px-4 py-3">
-                    <div className="font-semibold text-foreground">{u.name}</div>
-                    <div className="text-muted-foreground text-[11px]">{u.email}</div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${ROLE_BADGE[u.role]}`}>
-                      {u.role === "super_admin" && <Shield className="h-3 w-3" />}
-                      {ROLE_LABEL[u.role].toUpperCase()}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    {u.status === "deleted" ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] text-destructive font-semibold">
-                        <XCircle className="h-3.5 w-3.5" /> Deleted
-                      </span>
-                    ) : u.status === "banned" ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] text-red-500 font-semibold">
-                        <XCircle className="h-3.5 w-3.5" /> Banned
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">
-                        <CheckCircle className="h-3.5 w-3.5" /> Active
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 text-muted-foreground">{formatDate(u.createdAt)}</td>
-                  <td className="px-4 py-3 text-muted-foreground">
-                    {u.lastSignInAt ? formatDate(u.lastSignInAt) : "Never"}
-                  </td>
-                  <td className="px-4 py-3 text-center font-semibold text-foreground">
-                    <span className="inline-flex items-center gap-1">
-                      <FileText className="h-3.5 w-3.5 text-muted-foreground" /> {u.formsCount}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <div className="flex items-center justify-end gap-1">
-                      {u.status === "deleted" || u.status === "banned" ? (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          className="h-8 text-xs text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 border-emerald-500/30"
-                          disabled={restoringId === u.id}
-                          onClick={() => handleRestore(u)}
-                        >
-                          <RotateCcw className="h-3.5 w-3.5 mr-1" />
-                          {restoringId === u.id ? "Restoring..." : "Restore"}
-                        </Button>
-                      ) : null}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="h-8 text-xs"
-                        onClick={() => openRoleDialog(u)}
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5 mr-1" /> Change role
-                      </Button>
-                      {u.role !== "super_admin" && u.status !== "deleted" && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="h-8 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
-                          onClick={() => {
-                            setDeleteTarget(u);
-                            setConfirmEmailInput("");
-                          }}
-                        >
-                          <Trash2 className="h-3.5 w-3.5 mr-1" /> Delete
-                        </Button>
-                      )}
-                    </div>
-                  </td>
+        {/* Rule 13: filter chips scroll sideways. */}
+        <div className="scrollbar-none flex items-center gap-1.5 overflow-x-auto">
+          {(["all", "review", "patient", ...ROLES.filter((r) => r !== "patient")] as const).map((r) => {
+            if (r === "review" && reviewCount === 0) return null;
+            const on = roleFilter === r;
+            return (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setRoleFilter(r)}
+                aria-pressed={on}
+                className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                  on
+                    ? r === "review" ? "border-[#8A5A00] bg-[#8A5A00] text-white" : "border-[#086639] bg-[#086639] text-white"
+                    : r === "review"
+                      ? "border-[#8A5A00] bg-[#FBF1DD] text-[#8A5A00]"
+                      : "border-[#E3E6E4] bg-white text-[#4A524E] hover:bg-[#F7F8F7] dark:border-border dark:bg-card dark:text-muted-foreground"
+                }`}
+              >
+                {r === "all" ? "All" : r === "review" ? `Review this role (${reviewCount})` : ROLE_LABEL[r]}
+              </button>
+            );
+          })}
+        </div>
+
+        {reviewCount > 0 ? (
+          <p className="flex items-center gap-1.5 text-[13px] text-[#8A5A00] dark:text-amber-300">
+            <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
+            {reviewCount} account{reviewCount === 1 ? "" : "s"} may have the wrong role. Nothing has been changed: check each one and change it only if it is wrong.
+          </p>
+        ) : null}
+
+        {/* Rule 4: a table at every width, 44px rows, 13px text, 9px padding. */}
+        {loading ? (
+          <p className="py-2 text-[13px] text-muted-foreground">Loading accounts…</p>
+        ) : filteredUsers.length === 0 ? (
+          <p className="py-2 text-[13px] text-muted-foreground">No account matches.</p>
+        ) : (
+          <div className="overflow-x-auto rounded-[10px] border border-[#E3E6E4] dark:border-border">
+            <table className="w-full min-w-[900px] text-left text-[13px]">
+              <thead className="bg-[#F7F8F7] text-[11px] font-semibold uppercase tracking-wide text-[#767E7A] dark:bg-muted/60 dark:text-muted-foreground">
+                <tr>
+                  <th className="px-[9px] py-2 pl-3">Account</th>
+                  <th className="px-[9px] py-2">Role</th>
+                  <th className="px-[9px] py-2">Status</th>
+                  <th className="px-[9px] py-2">Joined</th>
+                  <th className="px-[9px] py-2">Last sign-in</th>
+                  <th className="px-[9px] py-2 text-right">Forms</th>
+                  <th className="px-[9px] py-2 pr-3 text-right"><span className="sr-only">Actions</span></th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {/* STACKED CARDS (MOBILE & TABLET) */}
-        <div className="xl:hidden space-y-3">
-          {filteredUsers.map((u) => (
-            <div key={u.id} className="rounded-lg border border-border bg-card p-4 space-y-2">
-              <div className="flex items-start justify-between">
-                <div>
-                  <div className="font-bold text-sm text-foreground">{u.name}</div>
-                  <div className="text-xs text-muted-foreground">{u.email}</div>
-                </div>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${ROLE_BADGE[u.role]}`}>
-                  {ROLE_LABEL[u.role].toUpperCase()}
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-xs text-muted-foreground pt-2 border-t border-border">
-                <span>Forms: {u.formsCount}</span>
-                <span>Joined: {formatDate(u.createdAt)}</span>
-              </div>
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>Last sign-in: {u.lastSignInAt ? formatDate(u.lastSignInAt) : "Never"}</span>
-              </div>
-              <div className="pt-2 border-t border-border flex items-center justify-end gap-2 flex-wrap">
-                {u.status === "deleted" || u.status === "banned" ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="text-xs h-7 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 border-emerald-500/30"
-                    disabled={restoringId === u.id}
-                    onClick={() => handleRestore(u)}
-                  >
-                    <RotateCcw className="h-3.5 w-3.5 mr-1" />
-                    {restoringId === u.id ? "Restoring..." : "Restore"}
-                  </Button>
-                ) : null}
-                <Button type="button" size="sm" variant="outline" className="text-xs h-7" onClick={() => openRoleDialog(u)}>
-                  <ShieldCheck className="h-3.5 w-3.5 mr-1" /> Change role
-                </Button>
-                {u.role !== "super_admin" && u.status !== "deleted" && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="destructive"
-                    className="text-xs h-7"
-                    onClick={() => {
-                      setDeleteTarget(u);
-                      setConfirmEmailInput("");
-                    }}
-                  >
-                    <Trash2 className="h-3.5 w-3.5 mr-1" /> Delete
-                  </Button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
+              </thead>
+              <tbody className="divide-y divide-[#EEF0EF] dark:divide-border">
+                {filteredUsers.map((u) => (
+                  <tr key={u.id} className={`h-11 align-middle ${u.roleReview.length ? "bg-[#FBF1DD]/40 dark:bg-amber-500/5" : "hover:bg-[#F7F8F7] dark:hover:bg-muted/30"}`}>
+                    <td className="px-[9px] py-[9px] pl-3">
+                      <div className="font-semibold text-foreground">{u.name}</div>
+                      <div className="font-mono text-[12px] text-muted-foreground">{u.email}</div>
+                    </td>
+                    <td className="px-[9px] py-[9px]">
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${ROLE_BADGE[u.role]}`}>
+                        {u.role === "super_admin" && <Shield className="h-3 w-3" />}
+                        {ROLE_LABEL[u.role].toUpperCase()}
+                      </span>
+                      {u.roleReview.length ? (
+                        <div className="mt-1 max-w-[320px]">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-[#8A5A00] dark:text-amber-300">
+                            <AlertTriangle className="h-3 w-3" aria-hidden /> Review this role
+                          </span>
+                          <ul className="mt-0.5 space-y-0.5 text-[12px] leading-snug text-[#4A524E] dark:text-muted-foreground">
+                            {u.roleReview.map((r) => <li key={r}>{r}</li>)}
+                          </ul>
+                        </div>
+                      ) : null}
+                    </td>
+                    <td className="px-[9px] py-[9px]">
+                      {u.status === "deleted" ? (
+                        <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#B12121]">
+                          <XCircle className="h-3.5 w-3.5" /> Deleted
+                        </span>
+                      ) : u.status === "banned" ? (
+                        <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#B12121]">
+                          <XCircle className="h-3.5 w-3.5" /> Banned
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#086639] dark:text-emerald-400">
+                          <CheckCircle className="h-3.5 w-3.5" /> Active
+                        </span>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap px-[9px] py-[9px] text-muted-foreground">{formatDate(u.createdAt)}</td>
+                    <td className="whitespace-nowrap px-[9px] py-[9px] text-muted-foreground">{u.lastSignInAt ? formatDate(u.lastSignInAt) : "Never"}</td>
+                    {/* Rule 8: a zero is grey and lighter. */}
+                    <td className={`px-[9px] py-[9px] text-right tabular-nums ${u.formsCount === 0 ? "text-[#767E7A]" : "font-semibold text-foreground"}`}>{u.formsCount}</td>
+                    <td className="px-[9px] py-[9px] pr-3">
+                      <div className="flex items-center justify-end gap-1">
+                        {u.status === "deleted" || u.status === "banned" ? (
+                          <Button type="button" size="sm" variant="outline" className="h-8 text-xs" disabled={restoringId === u.id} onClick={() => handleRestore(u)}>
+                            <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                            {restoringId === u.id ? "Restoring..." : "Restore"}
+                          </Button>
+                        ) : null}
+                        <Button type="button" size="sm" variant="outline" className="h-8 text-xs" onClick={() => openRoleDialog(u)}>
+                          <ShieldCheck className="h-3.5 w-3.5 mr-1" /> Change role
+                        </Button>
+                        {/* Rule 10: delete lives behind the ⋮ menu, and is confirmed. */}
+                        {u.role !== "super_admin" && u.status !== "deleted" ? (
+                          <RowMenu
+                            label={`More actions for ${u.name}`}
+                            onDelete={() => {
+                              setDeleteTarget(u);
+                              setConfirmEmailInput("");
+                            }}
+                          />
+                        ) : (
+                          <span className="w-8" aria-hidden />
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* CHANGE ROLE DIALOG */}
@@ -447,22 +417,33 @@ export function UsersRolesView() {
               <strong>{roleTarget ? ROLE_LABEL[roleTarget.role] : ""}</strong>.
             </p>
 
-            <div className="space-y-4">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">New role</Label>
-                <div className="flex items-center gap-1 bg-muted/60 p-1 rounded-lg text-xs font-semibold">
-                  {(["patient", ...ROLES.filter((r) => r !== "patient")] as const).map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => setNewRole(r)}
-                      className={`flex-1 px-3 py-1.5 rounded-md transition-all ${newRole === r ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
-                    >
-                      {ROLE_LABEL[r]}
-                    </button>
+            <div className="space-y-3">
+              {roleTarget?.roleReview.length ? (
+                <div className="rounded-[10px] border border-[#8A5A00]/40 bg-[#FBF1DD] p-2.5 text-[12px] text-[#5c3d00] dark:bg-amber-500/10 dark:text-amber-200">
+                  <p className="font-bold">Why this account is flagged</p>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                    {roleTarget.roleReview.map((r) => <li key={r}>{r}</li>)}
+                  </ul>
+                </div>
+              ) : null}
+              {/* docs/UI.md rule 12: seven roles go in a list, each with what it can do. */}
+              <fieldset className="space-y-1.5">
+                <legend className="mb-1.5 text-xs font-semibold">New role</legend>
+                <div className="max-h-[300px] divide-y divide-[#EEF0EF] overflow-y-auto rounded-[10px] border border-[#E3E6E4] dark:divide-border dark:border-border">
+                  {(["doctor", "nurse", "reception", "cashier", "pharmacist", "super_admin", "patient"] as const).map((r) => (
+                    <label key={r} className={`flex cursor-pointer items-start gap-2.5 px-3 py-2 ${newRole === r ? "bg-[#E6F1EA] dark:bg-emerald-500/10" : "hover:bg-[#F7F8F7] dark:hover:bg-muted/40"}`}>
+                      <input type="radio" name="new-role" value={r} checked={newRole === r} onChange={() => setNewRole(r)} className="mt-0.5 accent-[#086639]" />
+                      <span className="min-w-0">
+                        <span className="block text-[13px] font-semibold text-foreground">
+                          {ROLE_LABEL[r]}
+                          {roleTarget?.role === r ? <span className="font-normal text-muted-foreground"> · current</span> : null}
+                        </span>
+                        <span className="block text-[12px] text-muted-foreground">{ROLE_LINE[r]}</span>
+                      </span>
+                    </label>
                   ))}
                 </div>
-              </div>
+              </fieldset>
 
               <div className="space-y-1.5">
                 <Label htmlFor="reason" className="text-xs font-semibold">
@@ -479,13 +460,14 @@ export function UsersRolesView() {
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 mt-6">
+            <div className="flex items-center justify-end gap-2 mt-4">
               <Button type="button" variant="outline" size="sm" onClick={() => setRoleTarget(null)}>
                 Cancel
               </Button>
               <Button
                 type="button"
                 size="sm"
+                className="bg-[#086639] text-white hover:bg-[#053B22] disabled:bg-[#E3E6E4] disabled:text-[#A7AFAB] disabled:opacity-100"
                 disabled={
                   updatingRole ||
                   (!(roleTarget?.status === "deleted" || roleTarget?.status === "banned") && newRole === roleTarget?.role) ||
@@ -548,6 +530,46 @@ export function UsersRolesView() {
           </DialogPrimitive.Content>
         </DialogPrimitive.Portal>
       </DialogPrimitive.Root>
+    </div>
+  );
+}
+
+/** The ⋮ menu on a row (docs/UI.md rule 10): Delete never sits on the row itself. */
+function RowMenu({ label, onDelete }: { label: string; onDelete: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <Button type="button" size="sm" variant="outline" className="h-8 w-8 p-0" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <MoreVertical className="h-4 w-4" />
+      </Button>
+      {open ? (
+        <div role="menu" className="absolute right-0 top-9 z-20 min-w-[160px] rounded-[10px] border border-[#E3E6E4] bg-white py-1 shadow-lg dark:border-border dark:bg-card">
+          <button
+            type="button"
+            role="menuitem"
+            className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-[#B12121] hover:bg-[#F7F8F7] dark:hover:bg-muted"
+            onClick={() => {
+              setOpen(false);
+              onDelete();
+            }}
+          >
+            <Trash2 className="h-3.5 w-3.5" /> Delete account…
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
