@@ -2,21 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import {
-  Calendar,
-  Clock,
-  CheckCircle2,
-  AlertCircle,
-  XCircle,
-  RotateCcw,
-  PlusCircle,
-  Stethoscope,
-  Phone,
-  ArrowRight,
-} from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -158,215 +144,148 @@ export function PatientAppointmentsView() {
     }
   }
 
-  // Categorize appointments
+  // Step 41: the next appointment, any others booked after it, and the past.
   const now = new Date();
-  const upcoming = appointments.filter(
-    (a) => new Date(a.startsAt).getTime() >= now.getTime() && a.status === "booked",
-  );
-  const pastOrCancelled = appointments.filter(
-    (a) => new Date(a.startsAt).getTime() < now.getTime() || a.status !== "booked",
-  );
+  const upcoming = appointments
+    .filter((a) => new Date(a.startsAt).getTime() >= now.getTime() && a.status === "booked")
+    .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  const past = appointments
+    .filter((a) => !upcoming.includes(a))
+    .sort((a, b) => b.startsAt.localeCompare(a.startsAt));
+  const next = upcoming[0] ?? null;
+  const later = upcoming.slice(1);
+  const canChange = next ? new Date(next.startsAt).getTime() - now.getTime() >= 2 * 60 * 60 * 1000 : false;
 
-  function getStatusBadge(status: PatientAppointment["status"]) {
-    switch (status) {
-      case "booked":
-        return <Badge className="bg-emerald-500/10 text-emerald-800 border-emerald-500/30 text-[10px] font-bold">CONFIRMED</Badge>;
-      case "arrived":
-        return <Badge className="bg-blue-500/10 text-blue-800 border-blue-500/30 text-[10px] font-bold">ARRIVED AT CLINIC</Badge>;
-      case "in_consultation":
-        return <Badge className="bg-purple-500/10 text-purple-800 border-purple-500/30 text-[10px] font-bold">IN CONSULTATION</Badge>;
-      case "completed":
-        return <Badge className="bg-slate-500/10 text-slate-800 border-slate-500/30 text-[10px] font-bold">COMPLETED</Badge>;
-      case "cancelled":
-        return <Badge className="bg-rose-500/10 text-rose-800 border-rose-500/30 text-[10px] font-bold">CANCELLED</Badge>;
-      case "no_show":
-        return <Badge className="bg-amber-500/10 text-amber-800 border-amber-500/30 text-[10px] font-bold">NO SHOW</Badge>;
-    }
-  }
+  const PAST_LABEL: Record<PatientAppointment["status"], string> = {
+    booked: "Booked",
+    arrived: "Arrived",
+    in_consultation: "In consultation",
+    completed: "Attended",
+    cancelled: "Cancelled",
+    no_show: "Missed",
+  };
+  const longDate = (iso: string) =>
+    new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lagos", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date(iso));
+  const shortDate = (iso: string) =>
+    new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lagos", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
+
+  const PANEL = "rounded-[10px] border border-[#E3E6E4] bg-white dark:border-border dark:bg-card";
+  const BUTTON =
+    "inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[#E3E6E4] bg-white px-4 text-[13px] font-medium text-[#141917] hover:bg-[#F7F8F7] disabled:bg-[#E3E6E4] disabled:text-[#A7AFAB] dark:border-border dark:bg-card dark:text-foreground";
+  const PRIMARY = "inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] bg-[#086639] px-4 text-[13px] font-semibold text-white hover:bg-[#053B22]";
+  const LABEL = "text-[11px] font-semibold uppercase tracking-wide text-[#767E7A]";
 
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-black text-foreground tracking-tight">
-            My Appointments
-          </h1>
-          <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-            View, reschedule, or cancel your consultations at Garden City Specialist Hospital.
-          </p>
-        </div>
-
-        <Button asChild className="bg-brand-green hover:bg-brand-green/90 text-white font-bold text-xs gap-1.5 shadow-xs w-fit">
-          <Link href="/book">
-            <PlusCircle className="h-4 w-4" />
-            <span>Book New Appointment</span>
-          </Link>
-        </Button>
-      </div>
+    <div className="mx-auto max-w-3xl space-y-4">
+      <h1 className="text-[20px] font-bold tracking-tight text-[#141917] dark:text-foreground">My appointments</h1>
 
       {loading ? (
-        <div className="space-y-3">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="h-28 rounded-2xl bg-muted/60 animate-pulse border border-border" />
-          ))}
-        </div>
+        <div className={`${PANEL} h-[220px] animate-pulse bg-muted/40`} />
       ) : error ? (
-        <Card className="p-6 text-center text-xs text-rose-600 font-bold border-rose-500/30">
-          {error}
-        </Card>
-      ) : appointments.length === 0 ? (
-        <Card className="rounded-2xl border border-dashed border-border p-10 text-center space-y-3">
-          <Calendar className="mx-auto h-10 w-10 text-muted-foreground/60" />
-          <h2 className="text-base font-bold text-foreground">No Appointments Found</h2>
-          <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-            You don&apos;t have any appointments booked yet. Book your first appointment online in just a few clicks.
-          </p>
-          <Button asChild className="bg-brand-green hover:bg-brand-green/90 text-white font-bold text-xs gap-1.5 mt-2">
-            <Link href="/book">
-              <PlusCircle className="h-4 w-4" />
-              <span>Book Appointment</span>
-            </Link>
-          </Button>
-        </Card>
+        <p className={`${PANEL} px-4 py-3 text-[13px] text-[#B12121]`}>{error}</p>
       ) : (
-        <div className="space-y-8">
-          {/* Upcoming Section */}
-          <section className="space-y-3">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
-              <Clock className="h-3.5 w-3.5 text-brand-green" />
-              <span>Upcoming Appointments ({upcoming.length})</span>
-            </h2>
-
-            {upcoming.length === 0 ? (
-              <p className="text-xs text-muted-foreground italic">No upcoming appointments.</p>
+        <>
+          <section className={`${PANEL} p-[18px]`} aria-label="Next appointment">
+            {next ? (
+              <>
+                <p className={LABEL}>Next appointment</p>
+                <p className="mt-1 text-[28px] font-semibold leading-tight tracking-tight text-[#141917] dark:text-foreground">{longDate(next.startsAt)}</p>
+                <p className="mt-0.5 text-[15px] text-[#141917] dark:text-foreground">
+                  <span className="font-mono">{formatLagosTime(new Date(next.startsAt))}</span> · {next.doctorName}
+                </p>
+                <p className="mt-2 text-[13px] text-[#4A524E] dark:text-muted-foreground">
+                  {next.specialty} clinic
+                  <br />
+                  Garden City Specialist Hospital, Kaduna
+                </p>
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <Link href="/book" className={PRIMARY}>
+                    Book another
+                  </Link>
+                  <button type="button" className={BUTTON} disabled={!canChange} onClick={() => handleOpenReschedule(next)}>
+                    Reschedule
+                  </button>
+                  <button
+                    type="button"
+                    className={BUTTON}
+                    disabled={!canChange}
+                    onClick={() => {
+                      setCancelModalAppointment(next);
+                      setCancelReason("");
+                      setCancelError(null);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  {!canChange ? <span className="text-[12px] text-[#4A524E]">It is less than two hours away, so it can no longer be changed here.</span> : null}
+                </div>
+              </>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {upcoming.map((app) => {
-                  const appointmentDate = new Date(app.startsAt);
-                  const isMoreThanTwoHours = appointmentDate.getTime() - now.getTime() >= 2 * 60 * 60 * 1000;
-
-                  return (
-                    <Card
-                      key={app.id}
-                      className="rounded-2xl border-2 border-emerald-500/40 bg-card p-5 space-y-4 shadow-xs hover:border-emerald-500/80 transition-colors"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-start gap-3 min-w-0 flex-1">
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-black to-brand-green text-white shadow-2xs">
-                            <Stethoscope className="h-5 w-5" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <h3 className="font-black text-sm text-foreground truncate">
-                              {app.doctorName}
-                            </h3>
-                            <p className="text-xs font-semibold text-brand-green">
-                              {app.specialty}
-                            </p>
-                          </div>
-                        </div>
-                        {getStatusBadge(app.status)}
-                      </div>
-
-                      <div className="rounded-xl bg-muted/40 p-3 space-y-1 text-xs">
-                        <div className="flex items-center justify-between">
-                          <span className="text-muted-foreground font-medium">Date & Time:</span>
-                          <span className="font-bold text-foreground">
-                            {new Intl.DateTimeFormat("en-GB", {
-                              timeZone: "Africa/Lagos",
-                              weekday: "short",
-                              day: "numeric",
-                              month: "short",
-                              year: "numeric",
-                            }).format(appointmentDate)} · {formatLagosTime(appointmentDate)}
-                          </span>
-                        </div>
-                        {app.reason && (
-                          <div className="flex items-center justify-between pt-1 border-t border-border/40">
-                            <span className="text-muted-foreground font-medium">Reason:</span>
-                            <span className="text-foreground truncate max-w-[180px]">{app.reason}</span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Action buttons (only allowed > 2 hours before appointment) */}
-                      <div className="pt-1 flex items-center justify-between gap-2 border-t border-border/60">
-                        {isMoreThanTwoHours ? (
-                          <>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => handleOpenReschedule(app)}
-                              className="text-xs font-bold gap-1 text-foreground"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                              <span>Reschedule</span>
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => {
-                                setCancelModalAppointment(app);
-                                setCancelReason("");
-                                setCancelError(null);
-                              }}
-                              className="text-xs font-bold text-rose-600 hover:bg-rose-50 hover:text-rose-700"
-                            >
-                              <XCircle className="h-3.5 w-3.5" />
-                              <span>Cancel</span>
-                            </Button>
-                          </>
-                        ) : (
-                          <div className="text-[11px] text-amber-700 dark:text-amber-400 font-semibold flex items-center gap-1.5">
-                            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                            <span>Cannot cancel or reschedule within 2 hours of appointment</span>
-                          </div>
-                        )}
-                      </div>
-                    </Card>
-                  );
-                })}
-              </div>
+              <>
+                <p className="text-[15px] text-[#141917] dark:text-foreground">You have no appointment booked.</p>
+                <div className="mt-3">
+                  <Link href="/book" className={PRIMARY}>
+                    Book an appointment
+                  </Link>
+                </div>
+              </>
             )}
           </section>
 
-          {/* Past / Cancelled Section */}
-          <section className="space-y-3 pt-4 border-t border-border">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-              Past & Cancelled Consultations ({pastOrCancelled.length})
-            </h2>
+          {later.length > 0 ? (
+            <section className={`${PANEL} overflow-hidden`}>
+              <h2 className="flex h-11 items-center border-b border-[#EEF0EF] px-[14px] text-[14px] font-semibold">Also booked</h2>
+              <table className="w-full table-fixed text-left text-[13px]">
+                <tbody className="divide-y divide-[#EEF0EF]">
+                  {later.map((a) => (
+                    <tr key={a.id} className="h-11">
+                      <td className="w-[180px] whitespace-nowrap px-[14px] font-mono text-[12px]">
+                        {shortDate(a.startsAt)} {formatLagosTime(new Date(a.startsAt))}
+                      </td>
+                      <td className="truncate whitespace-nowrap px-[9px]">{a.doctorName}</td>
+                      <td className="truncate whitespace-nowrap px-[9px] pr-[14px] text-[#4A524E]">{a.specialty}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          ) : null}
 
-            {pastOrCancelled.length === 0 ? (
-              <p className="text-xs text-muted-foreground italic">No past appointments recorded.</p>
+          <section className={`${PANEL} overflow-hidden`}>
+            <h2 className="flex h-11 items-center border-b border-[#EEF0EF] px-[14px] text-[14px] font-semibold">Past appointments</h2>
+            {past.length === 0 ? (
+              <p className="px-[14px] py-3 text-[13px] text-[#4A524E]">You have no past appointments.</p>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {pastOrCancelled.map((app) => {
-                  const appointmentDate = new Date(app.startsAt);
-                  return (
-                    <div
-                      key={app.id}
-                      className="rounded-xl border border-border bg-muted/20 p-4 space-y-2 text-xs"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-foreground">{app.doctorName}</span>
-                        {getStatusBadge(app.status)}
-                      </div>
-                      <div className="text-muted-foreground">
-                        {new Intl.DateTimeFormat("en-GB", {
-                          timeZone: "Africa/Lagos",
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                        }).format(appointmentDate)} · {formatLagosTime(appointmentDate)}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              <table className="w-full table-fixed text-left text-[13px]">
+                <tbody className="divide-y divide-[#EEF0EF]">
+                  {past.map((a) => (
+                    <tr key={a.id} className="h-11">
+                      <td className="w-[180px] whitespace-nowrap px-[14px] font-mono text-[12px]">
+                        {shortDate(a.startsAt)} {formatLagosTime(new Date(a.startsAt))}
+                      </td>
+                      <td className="truncate whitespace-nowrap px-[9px]">{a.doctorName}</td>
+                      <td className="truncate whitespace-nowrap px-[9px] text-[#4A524E]">{a.specialty}</td>
+                      <td className="w-[120px] px-[9px] pr-[14px] text-right">
+                        <span
+                          className={`inline-flex whitespace-nowrap rounded border px-1.5 py-px text-[10.5px] font-semibold leading-4 ${
+                            a.status === "completed" ? "border-[#086639]/30 bg-[#086639]/[.07] text-[#086639]" : "border-[#E3E6E4] bg-[#F7F8F7] text-[#4A524E]"
+                          }`}
+                        >
+                          {PAST_LABEL[a.status]}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
           </section>
-        </div>
+        </>
       )}
+
+      <p className="text-[13px] text-[#4A524E] dark:text-muted-foreground">
+        Booking an appointment is all this account can do. Your medical records are kept by the hospital and are not shown here.
+      </p>
 
       {/* Cancel Confirmation Dialog */}
       <Dialog open={Boolean(cancelModalAppointment)} onOpenChange={(open) => !open && setCancelModalAppointment(null)}>

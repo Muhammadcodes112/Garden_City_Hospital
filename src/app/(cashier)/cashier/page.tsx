@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { requireCan } from "@/lib/authz";
 import { getCashierDrugs, getMyOpenShift, getSaleCatalogue, listAwaitingFolderPayment, listShiftReceipts, listShifts } from "@/lib/actions/cashier";
+import { getDeskDischarges } from "@/lib/actions/admissions";
 import { CashierDesk } from "@/components/cashier/cashier-desk";
 import { CashierOverview } from "@/components/cashier/cashier-overview";
 import { isCashierDbConfigured } from "@/db/cashier";
@@ -16,11 +17,12 @@ function lagosToday(): string {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
 }
 
-export default async function CashierPage(props: { searchParams: Promise<{ account?: string; settleBill?: string }> }) {
+export default async function CashierPage(props: { searchParams: Promise<{ account?: string; settleBill?: string; folder?: string; close?: string }> }) {
   const { role } = await requireCan("cashier.desk");
   // "Take payment" on an account page links here with the account: the billing desk opens on it (Step 31).
   // "Settle at the desk" on the Admissions page links here with the bill (Step 30).
-  const { account, settleBill } = await props.searchParams;
+  // The cashier's dashboard (Step 41) links here with ?folder= (take that folder fee) and ?close=1 (close the shift).
+  const { account, settleBill, folder, close } = await props.searchParams;
   if (!isCashierDbConfigured()) return null; // the layout shows the setup notice
 
   if (role === "super_admin") {
@@ -28,11 +30,12 @@ export default async function CashierPage(props: { searchParams: Promise<{ accou
     return <CashierOverview initialDate={today} initialShifts={await listShifts(today)} />;
   }
 
-  const [shift, catalogue, drugs, awaitingFolders] = await Promise.all([
+  const [shift, catalogue, drugs, awaitingFolders, discharges] = await Promise.all([
     getMyOpenShift(),
     getSaleCatalogue(),
     getCashierDrugs(),
     listAwaitingFolderPayment(),
+    getDeskDischarges(),
   ]);
   const receipts = shift ? await listShiftReceipts(shift.id) : [];
   return (
@@ -44,6 +47,9 @@ export default async function CashierPage(props: { searchParams: Promise<{ accou
       depositAccountId={account && /^[0-9a-f-]{36}$/i.test(account) ? account : null}
       settleBillId={settleBill && /^[0-9a-f-]{36}$/i.test(settleBill) ? settleBill : null}
       initialAwaitingFolders={awaitingFolders}
+      initialDischarges={discharges}
+      folderAccountId={folder && /^[0-9a-f-]{36}$/i.test(folder) ? folder : null}
+      closeOnOpen={close === "1"}
     />
   );
 }

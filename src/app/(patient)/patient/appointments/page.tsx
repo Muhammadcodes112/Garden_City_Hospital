@@ -1,14 +1,10 @@
+import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/authz";
-import { PatientAppointmentsView } from "@/components/patient/patient-appointments-view";
-
-export const metadata = {
-  title: "My Appointments | Patient Portal | Garden City Specialist Hospital",
-};
 
 export const dynamic = "force-dynamic";
 
+/** Step 41: "My appointments" is the patient's home page now; old links land there. */
 export default async function PatientAppointmentsPage() {
   await requireRole("patient");
-
-  return <PatientAppointmentsView />;
+  redirect("/patient");
 }

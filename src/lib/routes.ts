@@ -38,6 +38,8 @@ export const PAGE_TITLES: Record<string, string> = {
   "/settings": "Settings",
   "/accounts": "Account",
   "/admissions": "Admissions",
+  "/vitals": "Vitals",
+  "/medication": "Medication",
   "/pharmacy": "Pharmacy",
   "/finance": "Money",
 };

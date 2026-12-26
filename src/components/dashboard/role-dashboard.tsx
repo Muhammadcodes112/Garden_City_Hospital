@@ -1,191 +1,519 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
-import { formatKobo } from "@/lib/money";
+import { Search } from "lucide-react";
+import { formatMoney } from "@/lib/money";
 import { formatDate } from "@/lib/date";
-import type { RoleDashboard, TodayAppointment, WardPatient } from "@/lib/role-dashboards";
-import type { AwaitingFolder } from "@/lib/registration";
-import { OBSERVATIONS_DUE_HOURS } from "@/lib/role-dashboards";
+import { SchemeChip } from "@/components/patients/scheme-chip";
+import { SLOT_HOURS, isFebrile } from "@/lib/ward-schedule";
+import { OBSERVATIONS_DUE_HOURS } from "@/lib/ward";
+import type { RoleDashboard, TodayAppointment, WardDose } from "@/lib/role-dashboards";
+import { BUTTON, Cell, Chip, DashHeader, Empty, FigureBand, MUTED, Name, OVERDUE, ATTENTION, PRIMARY, Panel, Row, Table, TwoColumns, n } from "./dash-ui";
+import { StartConsultation } from "./start-consultation";
 
-/** Step 37: the dashboard for every role but super admin. A few lists, each linking to where the work is done. */
-export function RoleDashboardView({ data, userName, todayLabel }: { data: RoleDashboard; userName: string; todayLabel: string }) {
-  return (
-    <div className="mx-auto max-w-5xl space-y-4">
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{todayLabel}</p>
-        <h1 className="text-2xl font-black tracking-tight text-foreground">Welcome, {userName}</h1>
-      </div>
-      <div className="grid gap-4 md:grid-cols-2">{panels(data)}</div>
-    </div>
-  );
-}
-
-function panels(d: RoleDashboard): ReactNode {
-  switch (d.role) {
-    case "doctor":
-      return (
-        <>
-          <Appointments rows={d.appointments} />
-          <Ward title="Admitted patients" rows={d.admitted} href="/admissions" empty="No one is admitted." />
-        </>
-      );
-    case "nurse":
-      return (
-        <>
-          <Ward title="Ward list" rows={d.ward} href="/admissions" empty="No one is admitted." />
-          <Ward
-            title={`Observations overdue (over ${OBSERVATIONS_DUE_HOURS}h)`}
-            rows={d.overdue}
-            href="/admissions"
-            empty="Everyone's observations are up to date."
-            tone="warn"
-          />
-        </>
-      );
+/** Step 41: one dashboard per role, each opening on the question that role asks first. */
+export function RoleDashboardView({ data, todayLabel }: { data: RoleDashboard; todayLabel: string }) {
+  switch (data.role) {
     case "reception":
-      return (
-        <>
-          <Appointments rows={d.appointments} manage />
-          <Awaiting rows={d.awaiting} />
-        </>
-      );
+      return <Reception d={data} date={todayLabel} />;
+    case "doctor":
+      return <Doctor d={data} date={todayLabel} />;
+    case "nurse":
+      return <Nurse d={data} date={todayLabel} />;
     case "cashier":
-      return (
-        <>
-          <Panel title="My shift" href="/cashier" action="Cashier desk">
-            {d.shift ? (
-              <dl className="grid grid-cols-2 gap-3 text-sm">
-                <Stat label="Open since" value={new Date(d.shift.openedAt).toLocaleTimeString("en-GB", { timeZone: "Africa/Lagos", hour: "2-digit", minute: "2-digit" })} />
-                <Stat label="Receipts this shift" value={String(d.shift.receiptCount)} />
-                <Stat label="Taken this shift" value={formatKobo(d.shift.totalKobo)} />
-                <Stat label={`Today (${d.todayReceipts} receipts)`} value={formatKobo(d.todayKobo)} />
-              </dl>
-            ) : (
-              <div className="space-y-2 text-sm">
-                <p className="text-muted-foreground">No shift open. Start one at the desk to take payments.</p>
-                <Stat label={`Taken today (${d.todayReceipts} receipts)`} value={formatKobo(d.todayKobo)} />
-              </div>
-            )}
-          </Panel>
-          <Awaiting rows={d.awaiting} />
-        </>
-      );
+      return <Cashier d={data} date={todayLabel} />;
     case "pharmacist":
-      return (
-        <>
-          <Panel title={`Prescriptions to dispense (${d.queue.length})`} href="/pharmacy" action="Pharmacy">
-            <List empty="Nothing waiting.">
-              {d.queue.slice(0, 10).map((q) => (
-                <Row key={q.prescriptionId} main={q.patientName} sub={`${q.hospitalNo} · ${q.items.length} item(s)`} right={formatDate(q.completedAt)} />
-              ))}
-            </List>
-          </Panel>
-          <Panel title={`Low stock (${d.low.length})`} href="/pharmacy" action="Stock">
-            <List empty="Nothing below its reorder level.">
-              {d.low.slice(0, 10).map((l) => (
-                <Row key={l.id} main={l.name} right={`${l.onHand} on hand · reorder at ${l.reorderLevel}`} tone="warn" />
-              ))}
-            </List>
-          </Panel>
-          <Panel title={`Expiring in 30 days (${d.expiring.length})`} href="/pharmacy" action="Stock">
-            <List empty="No batch expires in the next 30 days.">
-              {d.expiring.slice(0, 10).map((e) => (
-                <Row key={`${e.drugId}-${e.batchNo}`} main={e.name} sub={`Batch ${e.batchNo} · ${e.remaining} left`} right={formatDate(e.expiryDate)} tone="warn" />
-              ))}
-            </List>
-          </Panel>
-        </>
-      );
+      return <Pharmacy d={data} date={todayLabel} />;
+    case "super_admin":
+      return <Super d={data} date={todayLabel} />;
   }
 }
 
-function Appointments({ rows, manage = false }: { rows: TodayAppointment[]; manage?: boolean }) {
-  return (
-    <Panel title={`Today's appointments (${rows.length})`} href="/appointments" action={manage ? "Manage" : "Appointments"}>
-      <List empty="No appointments today.">
-        {rows.map((a) => (
-          <Row key={a.id} main={`${a.time} · ${a.patientName}`} sub={[a.doctorName, a.reason].filter(Boolean).join(" · ")} right={a.status.replace(/_/g, " ")} />
-        ))}
-      </List>
-    </Panel>
-  );
+type Of<R extends RoleDashboard["role"]> = Extract<RoleDashboard, { role: R }>;
+
+const Page = ({ children }: { children: React.ReactNode }) => <div className="mx-auto max-w-[1400px] space-y-4">{children}</div>;
+
+function time(iso: string): string {
+  return new Date(iso).toLocaleTimeString("en-GB", { timeZone: "Africa/Lagos", hour: "2-digit", minute: "2-digit" });
 }
 
-function Ward({ title, rows, href, empty, tone }: { title: string; rows: WardPatient[]; href: string; empty: string; tone?: "warn" }) {
+/** "09:14" today, else "24/12 09:14". */
+function when(iso: string): string {
+  const d = new Date(iso);
+  const day = d.toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
+  return day === today ? time(iso) : `${day.slice(8, 10)}/${day.slice(5, 7)} ${time(iso)}`;
+}
+
+const STATUS: Record<string, string> = {
+  booked: "Booked",
+  arrived: "Waiting",
+  in_consultation: "With doctor",
+  completed: "Seen",
+  no_show: "No show",
+};
+
+function StatusChip({ status }: { status: string }) {
+  return <Chip tone={status === "arrived" ? "attention" : status === "completed" ? "green" : "grey"}>{STATUS[status] ?? status}</Chip>;
+}
+
+function bedOf(w: { ward: string; bed: string | null }): string {
+  return w.bed ? `${w.ward} · ${w.bed}` : w.ward;
+}
+
+// ---------------------------------------------------------------------------
+
+function Reception({ d, date }: { d: Of<"reception">; date: string }) {
   return (
-    <Panel title={`${title} (${rows.length})`} href={href} action="Admissions">
-      <List empty={empty}>
-        {rows.map((w) => (
-          <Row
-            key={w.admissionId}
-            main={w.patientName}
-            sub={`${w.hospitalNo} · ${w.ward}${w.bed ? `, bed ${w.bed}` : ""}`}
-            right={w.lastObservedAt ? `obs ${new Date(w.lastObservedAt).toLocaleString("en-GB", { timeZone: "Africa/Lagos", dateStyle: "short", timeStyle: "short" })}` : "no obs yet"}
-            tone={tone}
+    <Page>
+      <DashHeader title="Reception" date={date} />
+      <form action="/patients" method="get" className="flex items-center gap-3" role="search">
+        <label className="relative min-w-0 flex-1">
+          <span className="sr-only">Find a patient</span>
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#767E7A]" aria-hidden />
+          <input
+            name="q"
+            type="search"
+            autoFocus
+            autoComplete="off"
+            placeholder="Find a patient — name, hospital number or phone"
+            className="w-full rounded-[10px] border border-[#E3E6E4] bg-white py-[11px] pl-10 pr-3 text-[15px] text-[#141917] outline-none placeholder:text-[#767E7A] focus:border-[#086639] focus:ring-2 focus:ring-[#086639]/15 dark:border-border dark:bg-card dark:text-foreground"
           />
-        ))}
-      </List>
+        </label>
+        <Link href="/patients?register=1" className={`${PRIMARY} h-[45px] px-5`}>
+          Register patient
+        </Link>
+      </form>
+      <FigureBand
+        figures={[
+          { label: "Registered today", value: n(d.registeredToday), n: d.registeredToday },
+          { label: "Appointments today", value: n(d.appointmentsToday), n: d.appointmentsToday },
+          { label: "Awaiting folder payment", value: n(d.awaitingFolders), n: d.awaitingFolders, tone: "attention", note: d.awaitingFolders ? "sent to the cashier" : undefined },
+          { label: "Currently admitted", value: n(d.admitted), n: d.admitted },
+        ]}
+      />
+      <TwoColumns>
+        <Panel title="Recently registered" href="/patients" linkText="Patients">
+          {d.recent.length === 0 ? (
+            <Empty>No one has been registered yet.</Empty>
+          ) : (
+            <Table head={[{ label: "Name" }, { label: "Hospital no", width: "118px" }, { label: "Cover", width: "128px" }, { label: "When", width: "92px" }, { label: "", width: "72px" }]}>
+              {d.recent.map((p) => (
+                <Row key={p.id}>
+                  <Cell>
+                    <Name>{p.name}</Name>
+                  </Cell>
+                  <Cell mono>{p.hospitalNo}</Cell>
+                  <Cell>
+                    <SchemeChip scheme={p.scheme} arrangement={p.arrangement} companyName={p.companyName} schemeValidTo={p.schemeValidTo} />
+                  </Cell>
+                  <Cell mono muted>
+                    {when(p.registeredAt)}
+                  </Cell>
+                  <Cell align="right">
+                    <Link href={`/patients?open=${p.id}`} className={BUTTON}>
+                      Open
+                    </Link>
+                  </Cell>
+                </Row>
+              ))}
+            </Table>
+          )}
+        </Panel>
+        <AppointmentsPanel rows={d.appointments} />
+      </TwoColumns>
+    </Page>
+  );
+}
+
+function AppointmentsPanel({ rows }: { rows: TodayAppointment[] }) {
+  return (
+    <Panel title="Today's appointments" count={rows.length} href="/appointments" linkText="Appointments">
+      {rows.length === 0 ? (
+        <Empty>No appointments today.</Empty>
+      ) : (
+        <Table head={[{ label: "Time", width: "62px" }, { label: "Patient" }, { label: "Doctor" }, { label: "Status", width: "98px" }]}>
+          {rows.map((a) => (
+            <Row key={a.id}>
+              <Cell mono>{a.time}</Cell>
+              <Cell>
+                <Name>{a.patientName}</Name>
+              </Cell>
+              <Cell muted title={a.doctorName}>
+                {a.doctorName}
+              </Cell>
+              <Cell>
+                <StatusChip status={a.status} />
+              </Cell>
+            </Row>
+          ))}
+        </Table>
+      )}
     </Panel>
   );
 }
 
-function Awaiting({ rows }: { rows: AwaitingFolder[] }) {
+// ---------------------------------------------------------------------------
+
+function Doctor({ d, date }: { d: Of<"doctor">; date: string }) {
   return (
-    <Panel title={`Awaiting folder payment (${rows.length})`}>
-      <List empty="Every registration is paid.">
-        {rows.map((a) => (
-          <Row
-            key={a.accountId}
-            main={a.patientName}
-            sub={`${a.hospitalNo} · registered ${formatDate(a.openedAt)}`}
-            right={a.folder ? `${a.folder.name} · ${formatKobo(a.folder.priceKobo)}` : "No folder type"}
-            tone="warn"
-          />
-        ))}
-      </List>
-    </Panel>
+    <Page>
+      <DashHeader title="Doctor" date={date} />
+      <FigureBand
+        figures={[
+          { label: "Appointments today", value: n(d.appointments.length), n: d.appointments.length, note: d.ownList ? undefined : "the whole clinic" },
+          { label: "Admitted under you", value: n(d.admittedUnder.length), n: d.admittedUnder.length },
+          // No lab results are stored yet (Step 41): what waits on the doctor is their unfinished forms.
+          { label: "Drafts to finish", value: n(d.draftsToFinish), n: d.draftsToFinish, tone: "attention", note: d.draftsToFinish ? "forms not yet completed" : undefined },
+          { label: "Forms this week", value: n(d.formsThisWeek), n: d.formsThisWeek },
+        ]}
+      />
+      <TwoColumns>
+        <Panel title="Today's clinic" count={d.appointments.length} href="/appointments" linkText="Appointments">
+          {d.appointments.length === 0 ? (
+            <Empty>No one is booked to see you today.</Empty>
+          ) : (
+            <Table head={[{ label: "Time", width: "62px" }, { label: "Patient" }, { label: "Reason" }, { label: "Status", width: "98px" }, { label: "", width: "84px" }]}>
+              {d.appointments.map((a) => (
+                <Row key={a.id}>
+                  <Cell mono>{a.time}</Cell>
+                  <Cell>
+                    <Name>{a.patientName}</Name>
+                  </Cell>
+                  <Cell muted title={a.reason ?? undefined}>
+                    {a.reason || "—"}
+                  </Cell>
+                  <Cell>
+                    <StatusChip status={a.status} />
+                  </Cell>
+                  <Cell align="right">{a.status === "arrived" ? <StartConsultation appointmentId={a.id} /> : null}</Cell>
+                </Row>
+              ))}
+            </Table>
+          )}
+        </Panel>
+        <Panel title="Admitted under you" count={d.admittedUnder.length} href="/admissions" linkText="Admissions">
+          {d.admittedUnder.length === 0 ? (
+            <Empty>No one is admitted under you.</Empty>
+          ) : (
+            <Table head={[{ label: "Patient" }, { label: "Bed", width: "38%" }, { label: "Since", width: "88px" }]}>
+              {d.admittedUnder.map((w) => (
+                <Row key={w.admissionId}>
+                  <Cell>
+                    <Name>{w.patientName}</Name>
+                  </Cell>
+                  <Cell muted title={bedOf(w)}>
+                    {bedOf(w)}
+                  </Cell>
+                  <Cell mono muted>
+                    {formatDate(w.admittedAt)}
+                  </Cell>
+                </Row>
+              ))}
+            </Table>
+          )}
+        </Panel>
+      </TwoColumns>
+    </Page>
   );
 }
 
-function Panel({ title, href, action, children }: { title: string; href?: string; action?: string; children: ReactNode }) {
+// ---------------------------------------------------------------------------
+
+function slotTime(d: WardDose): string {
+  return `${String(SLOT_HOURS[d.slot]).padStart(2, "0")}:00`;
+}
+
+function Nurse({ d, date }: { d: Of<"nurse">; date: string }) {
+  const overdueObs = d.ward.filter((w) => w.obsOverdue);
+  const due = d.doses.filter((x) => x.state === "due" || x.state === "overdue").sort((a, b) => SLOT_HOURS[a.slot] - SLOT_HOURS[b.slot]);
+  const lateDoses = due.filter((x) => x.state === "overdue").length;
   return (
-    <section className="rounded-xl border border-border bg-card p-4 shadow-2xs">
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <h2 className="text-sm font-bold text-foreground">{title}</h2>
-        {href && action ? (
-          <Link href={href} className="text-xs font-semibold text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
-            {action} →
-          </Link>
-        ) : null}
-      </div>
-      {children}
-    </section>
+    <Page>
+      <DashHeader title="Ward" date={date} />
+      <FigureBand
+        figures={[
+          { label: "On the ward", value: n(d.ward.length), n: d.ward.length },
+          {
+            label: "Observations overdue",
+            value: n(overdueObs.length),
+            n: overdueObs.length,
+            tone: "overdue",
+            note: overdueObs.length ? overdueObs.map((w) => w.bed ?? w.patientName).join(" · ") : undefined,
+          },
+          { label: "Medications due this hour", value: n(due.length), n: due.length, tone: "attention", note: lateDoses ? `${lateDoses} overdue` : undefined },
+          { label: "Given this shift", value: n(d.givenThisShift), n: d.givenThisShift },
+        ]}
+      />
+      {d.ward.length === 0 ? (
+        <Panel title="Ward round" href="/admissions" linkText="Admissions">
+          <Empty>No one is on the ward.</Empty>
+        </Panel>
+      ) : (
+        <TwoColumns>
+          <Panel title="Ward round" count={d.ward.length} href="/vitals" linkText="Vitals">
+            <Table head={[{ label: "Bed", width: "22%" }, { label: "Patient" }, { label: "Last obs", width: "96px" }, { label: "Temp", align: "right", width: "64px" }, { label: "BP", align: "right", width: "76px" }]}>
+              {d.ward.map((w) => (
+                <Row key={w.admissionId} tint={w.obsOverdue ? "overdue" : undefined}>
+                  <Cell title={bedOf(w)}>{bedOf(w)}</Cell>
+                  <Cell>
+                    <Name>{w.patientName}</Name>
+                  </Cell>
+                  <Cell mono muted={!w.obsOverdue}>
+                    {w.lastObservedAt ? (
+                      when(w.lastObservedAt)
+                    ) : (
+                      <span className="font-sans font-medium" style={{ color: OVERDUE }}>
+                        None yet
+                      </span>
+                    )}
+                  </Cell>
+                  <Cell align="right" className={isFebrile(w.temperature) ? "font-semibold" : undefined}>
+                    <span style={isFebrile(w.temperature) ? { color: OVERDUE } : undefined}>{w.temperature ? `${w.temperature}°` : "—"}</span>
+                  </Cell>
+                  <Cell align="right">{w.bloodPressure ?? "—"}</Cell>
+                </Row>
+              ))}
+            </Table>
+            <p className={`border-t border-[#EEF0EF] px-[14px] py-2 text-[12px] ${MUTED}`}>Observations are overdue after {OBSERVATIONS_DUE_HOURS} hours.</p>
+          </Panel>
+          <Panel title="Doses due this hour" count={due.length} href="/medication" linkText="Medication">
+            {due.length === 0 ? (
+              <Empty>No dose is due this hour.</Empty>
+            ) : (
+              <Table head={[{ label: "Time", width: "58px" }, { label: "Patient" }, { label: "Drug", width: "44%" }]}>
+                {due.map((x) => (
+                  <Row key={`${x.formRecordId}-${x.itemId}-${x.slot}`} tint={x.state === "overdue" ? "attention" : undefined}>
+                    <Cell mono>
+                      <span style={x.state === "overdue" ? { color: ATTENTION } : undefined}>{slotTime(x)}</span>
+                    </Cell>
+                    <Cell>
+                      <Name>{x.patientName}</Name>
+                    </Cell>
+                    <Cell title={[x.drug, x.directions].filter(Boolean).join(" · ")}>{x.drug}</Cell>
+                  </Row>
+                ))}
+              </Table>
+            )}
+          </Panel>
+        </TwoColumns>
+      )}
+    </Page>
   );
 }
 
-function List({ empty, children }: { empty: string; children: ReactNode[] }) {
-  if (!children.length) return <p className="py-4 text-center text-xs text-muted-foreground">{empty}</p>;
-  return <ul className="max-h-80 divide-y divide-border overflow-y-auto text-sm">{children}</ul>;
-}
+// ---------------------------------------------------------------------------
 
-function Row({ main, sub, right, tone }: { main: string; sub?: string; right?: string; tone?: "warn" }) {
+const MODE_LABELS = { cash: "Cash", transfer: "Transfer", pos: "POS", cheque: "Cheque" } as const;
+
+function Cashier({ d, date }: { d: Of<"cashier">; date: string }) {
+  const s = d.shift;
+  const drawer = s ? s.openingFloatKobo + (s.split.find((m) => m.mode === "cash")?.totalKobo ?? 0) : 0;
   return (
-    <li className="flex items-center justify-between gap-3 py-2">
-      <span className="min-w-0">
-        <span className="block truncate font-semibold text-foreground">{main}</span>
-        {sub ? <span className="block truncate text-xs text-muted-foreground">{sub}</span> : null}
-      </span>
-      {right ? (
-        <span className={`shrink-0 text-right text-xs font-semibold ${tone === "warn" ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>{right}</span>
-      ) : null}
-    </li>
+    <Page>
+      <DashHeader title="Cashier" date={date} />
+      <FigureBand
+        figures={[
+          { label: "Cash in drawer", value: s ? formatMoney(drawer) : "No shift", n: s ? drawer : 0, note: s ? `float ${formatMoney(s.openingFloatKobo)}` : undefined },
+          { label: "Transactions", value: n(s?.receiptCount ?? 0), n: s?.receiptCount ?? 0, note: s ? `since ${time(s.openedAt)}` : undefined },
+          { label: "Awaiting folder payment", value: n(d.awaiting.length), n: d.awaiting.length, tone: "attention" },
+          {
+            label: "Billed, not paid",
+            value: formatMoney(d.billedNotPaid.balanceKobo),
+            n: d.billedNotPaid.balanceKobo,
+            tone: "attention",
+            note: d.billedNotPaid.count ? `${d.billedNotPaid.count} discharge bill${d.billedNotPaid.count === 1 ? "" : "s"}` : undefined,
+          },
+        ]}
+      />
+      <TwoColumns>
+        <Panel title="Folder payments from reception" count={d.awaiting.length} href="/cashier" linkText="Cashier desk">
+          {d.awaiting.length === 0 ? (
+            <Empty>Every registration is paid for.</Empty>
+          ) : (
+            <Table head={[{ label: "Patient" }, { label: "Hospital no", width: "112px" }, { label: "Folder", width: "22%" }, { label: "Fee", align: "right", width: "104px" }, { label: "Sent", width: "92px" }, { label: "", width: "122px" }]}>
+              {d.awaiting.map((a) => (
+                <Row key={a.accountId}>
+                  <Cell>
+                    <Name>{a.patientName}</Name>
+                  </Cell>
+                  <Cell mono>{a.hospitalNo}</Cell>
+                  <Cell muted title={a.folder?.name}>
+                    {a.folder?.name ?? "No folder type"}
+                  </Cell>
+                  <Cell align="right">{a.folder ? formatMoney(a.folder.priceKobo) : "—"}</Cell>
+                  <Cell mono muted>
+                    {when(a.openedAt)}
+                  </Cell>
+                  <Cell align="right">
+                    <Link href={`/cashier?folder=${a.accountId}`} className={BUTTON}>
+                      Take payment
+                    </Link>
+                  </Cell>
+                </Row>
+              ))}
+            </Table>
+          )}
+        </Panel>
+        <Panel title="This shift" controls={s ? <span className={`font-mono text-[12px] ${MUTED}`}>since {time(s.openedAt)}</span> : undefined}>
+          {s ? (
+            <>
+              {s.receiptCount === 0 ? (
+                <Empty>No payments taken yet this shift.</Empty>
+              ) : (
+                <Table head={[{ label: "Method" }, { label: "Count", align: "right", width: "64px" }, { label: "Amount", align: "right", width: "128px" }]} maxHeight="none">
+                  {s.split.map((m) => (
+                    <Row key={m.mode}>
+                      <Cell>{MODE_LABELS[m.mode]}</Cell>
+                      <Cell align="right" className={m.count === 0 ? "text-[#A7AFAB]" : undefined}>
+                        {n(m.count)}
+                      </Cell>
+                      <Cell align="right" className={m.totalKobo === 0 ? "text-[#A7AFAB]" : "font-medium"}>
+                        {formatMoney(m.totalKobo)}
+                      </Cell>
+                    </Row>
+                  ))}
+                </Table>
+              )}
+              <div className="border-t border-[#EEF0EF] p-[14px] dark:border-border">
+                <Link href="/cashier?close=1" className={`${BUTTON} h-10 w-full`}>
+                  Close shift
+                </Link>
+              </div>
+            </>
+          ) : (
+            <>
+              <Empty>No shift is open. Start one at the Cashier desk to take payments.</Empty>
+              <div className="px-[14px] pb-[14px]">
+                <Link href="/cashier" className={`${BUTTON} h-10 w-full`}>
+                  Open the Cashier desk
+                </Link>
+              </div>
+            </>
+          )}
+        </Panel>
+      </TwoColumns>
+    </Page>
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+// ---------------------------------------------------------------------------
+
+function Pharmacy({ d, date }: { d: Of<"pharmacist">; date: string }) {
   return (
-    <div>
-      <dt className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</dt>
-      <dd className="font-mono text-base font-black text-foreground">{value}</dd>
-    </div>
+    <Page>
+      <DashHeader title="Pharmacy" date={date} />
+      <FigureBand
+        figures={[
+          { label: "Prescriptions waiting", value: n(d.queue.length), n: d.queue.length, tone: "attention" },
+          { label: "At or below reorder", value: n(d.low), n: d.low, tone: "attention" },
+          {
+            label: "Expiring within 30 days",
+            value: n(d.expiring.batches),
+            n: d.expiring.batches,
+            tone: "overdue",
+            note: d.expiring.batches ? `${formatMoney(d.expiring.valueKobo)} at risk` : undefined,
+          },
+          { label: "Dispensed today", value: n(d.dispensedToday), n: d.dispensedToday },
+        ]}
+      />
+      <TwoColumns>
+        <Panel title="Dispensing queue" count={d.queue.length} href="/pharmacy" linkText="Dispensary">
+          {d.queue.length === 0 ? (
+            <Empty>No prescription is waiting to be dispensed.</Empty>
+          ) : (
+            <Table head={[{ label: "Waiting since", width: "112px" }, { label: "Patient" }, { label: "Hospital no", width: "118px" }, { label: "Items", align: "right", width: "64px" }]}>
+              {d.queue.map((q) => (
+                <Row key={q.prescriptionId}>
+                  <Cell mono muted>
+                    {when(q.waitingSince)}
+                  </Cell>
+                  <Cell>
+                    <Name>{q.patientName}</Name>
+                  </Cell>
+                  <Cell mono>{q.hospitalNo}</Cell>
+                  <Cell align="right">{n(q.items)}</Cell>
+                </Row>
+              ))}
+            </Table>
+          )}
+        </Panel>
+        <Panel title="Drugs needing attention" count={d.attention.length} href="/pharmacy" linkText="Stock">
+          {d.attention.length === 0 ? (
+            <Empty>Every stocked drug is above its reorder level and in date.</Empty>
+          ) : (
+            <Table head={[{ label: "Drug", width: "44%" }, { label: "Why" }]}>
+              {d.attention.map((a) => (
+                <Row key={a.key}>
+                  <Cell title={a.name} className="font-medium">
+                    {a.name}
+                  </Cell>
+                  <Cell title={a.issue}>
+                    <span style={{ color: a.tone === "overdue" ? OVERDUE : ATTENTION }}>{a.issue}</span>
+                  </Cell>
+                </Row>
+              ))}
+            </Table>
+          )}
+        </Panel>
+      </TwoColumns>
+    </Page>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function Super({ d, date }: { d: Of<"super_admin">; date: string }) {
+  return (
+    <Page>
+      <DashHeader title="Hospital today" date={date} />
+      <FigureBand
+        figures={[
+          { label: "Cash received today", value: formatMoney(d.cashTodayKobo), n: d.cashTodayKobo },
+          { label: "Patients seen", value: n(d.patientsSeen), n: d.patientsSeen, note: d.patientsSeen ? "with a form written today" : undefined },
+          { label: "On the ward", value: n(d.onWard), n: d.onWard },
+          { label: "Owed to the hospital", value: formatMoney(d.owedKobo), n: d.owedKobo },
+        ]}
+      />
+      <TwoColumns>
+        <Panel title="Activity across the hospital" href="/activity" linkText="Activity log">
+          {d.activity.length === 0 ? (
+            <Empty>Nothing has happened yet.</Empty>
+          ) : (
+            <Table head={[{ label: "When", width: "92px" }, { label: "Who", width: "20%" }, { label: "What" }]}>
+              {d.activity.map((a) => (
+                <Row key={a.id}>
+                  <Cell mono muted>
+                    {when(a.at)}
+                  </Cell>
+                  <Cell title={a.who}>{a.who}</Cell>
+                  <Cell muted title={a.summary}>
+                    {a.summary}
+                  </Cell>
+                </Row>
+              ))}
+            </Table>
+          )}
+        </Panel>
+        <Panel title="Needs a decision" count={d.decisions.length}>
+          {d.decisions.length === 0 ? (
+            <Empty>Nothing is waiting on you.</Empty>
+          ) : (
+            <Table head={[{ label: "", width: "64px" }, { label: "What" }]}>
+              {d.decisions.map((x) => (
+                <Row key={x.key}>
+                  <Cell>
+                    <Chip tone="attention">{x.kind}</Chip>
+                  </Cell>
+                  <Cell title={x.text}>
+                    <Link href={x.href} className="hover:underline">
+                      {x.text}
+                    </Link>
+                  </Cell>
+                </Row>
+              ))}
+            </Table>
+          )}
+        </Panel>
+      </TwoColumns>
+    </Page>
   );
 }

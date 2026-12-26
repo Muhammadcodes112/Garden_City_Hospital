@@ -5,12 +5,14 @@ import {
   Calendar,
   FileSpreadsheet,
   FolderOpen,
+  HeartPulse,
   Landmark,
   LayoutDashboard,
   MessageSquare,
   PackageCheck,
   Pill,
   Settings,
+  Syringe,
   Stethoscope,
   Tags,
   UserCog,
@@ -18,7 +20,7 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
-import { PERMISSIONS, ROLE_LABELS, type Action, type Role } from "@/lib/permissions";
+import { PERMISSIONS, ROLE_LABELS, type Action, type Role, type StaffRole } from "@/lib/permissions";
 
 export type BadgeKey = "appointments" | "admissions" | "lowStock" | "awaitingFolders";
 
@@ -48,10 +50,12 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   {
     label: "Clinical",
     items: [
-      { href: "/records", label: "Records", icon: FolderOpen, roles: may("clinical.read") },
       { href: "/doctors-workstation", label: "Doctors' workstation", icon: Stethoscope, roles: may("workstation") },
+      { href: "/records", label: "Patient records", icon: FolderOpen, roles: may("clinical.read") },
       { href: "/appointments", label: "Appointments", icon: Calendar, roles: may("appointments.view"), badge: "appointments" },
       { href: "/admissions", label: "Admissions", icon: BedDouble, roles: may("admissions.view"), badge: "admissions" },
+      { href: "/vitals", label: "Vitals", icon: HeartPulse, roles: may("ward.rounds") },
+      { href: "/medication", label: "Medication", icon: Syringe, roles: may("ward.rounds") },
     ],
   },
   {
@@ -84,9 +88,25 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   },
 ];
 
-/** The hrefs a role may see, in nav order. */
+/**
+ * Step 41: each staff role's tabs, in the order that role works. The same set
+ * the permission table gives it (scripts/test-step41.ts fails if they drift);
+ * the order is all this adds. A super admin gets every group, in NAV_GROUPS order.
+ */
+export const ROLE_TABS: Record<Exclude<StaffRole, "super_admin">, readonly string[]> = {
+  reception: ["/dashboard", "/patients", "/appointments", "/admissions", "/messages"],
+  doctor: ["/dashboard", "/doctors-workstation", "/records", "/patients", "/appointments", "/admissions", "/inventory", "/messages"],
+  nurse: ["/dashboard", "/admissions", "/vitals", "/medication", "/records", "/patients", "/messages"],
+  cashier: ["/dashboard", "/cashier", "/billing", "/price-list", "/patients", "/messages"],
+  pharmacist: ["/dashboard", "/pharmacy", "/inventory", "/price-list", "/messages"],
+};
+
+export const NAV_ITEMS: readonly NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
+
+/** The hrefs a role may see, in that role's order. */
 export function navHrefsFor(role: Role): string[] {
-  return NAV_GROUPS.flatMap((g) => g.items.filter((i) => i.roles.includes(role)).map((i) => i.href));
+  if (role !== "super_admin" && role !== "patient") return [...ROLE_TABS[role]];
+  return NAV_ITEMS.filter((i) => i.roles.includes(role)).map((i) => i.href);
 }
 
 export { ROLE_LABELS };

@@ -34,7 +34,8 @@ import {
 } from "@/lib/actions/cashier";
 import type { ShiftReportSnapshot } from "@/lib/cashier-service";
 import type { AccountSummary } from "@/lib/accounts";
-import { getDeskBill, settleBill, type DeskBill } from "@/lib/actions/admissions";
+import { getDeskBill, getDeskDischarges, settleBill, type AdmissionBoardRow, type DeskBill } from "@/lib/actions/admissions";
+import { BILL_STATUS, PrepareDialog, openBill } from "@/components/admissions/admissions-view";
 import { STALE_SHIFT_HOURS, SHIFT_VOID_ALERT_THRESHOLD, describeVariance } from "@/lib/cashier-policy";
 import { formatKobo, koboToNairaInput, parseNairaToKobo } from "@/lib/money";
 import { FOLDER_SWATCH } from "@/lib/folder-colours";
@@ -206,6 +207,9 @@ export function CashierDesk({
   depositAccountId = null,
   settleBillId = null,
   initialAwaitingFolders = [],
+  initialDischarges = [],
+  folderAccountId = null,
+  closeOnOpen = false,
 }: {
   initialShift: ShiftSummary | null;
   initialReceipts: ReceiptSummary[];
@@ -217,6 +221,12 @@ export function CashierDesk({
   settleBillId?: string | null;
   /** Step 37: accounts reception opened that still owe the folder fee. */
   initialAwaitingFolders?: DeskAwaitingFolder[];
+  /** Step 41: stays on the ward, whose discharge bill the cashier prepares here (no longer on /admissions). */
+  initialDischarges?: AdmissionBoardRow[];
+  /** Step 41: the dashboard's "Take payment" on a folder row. */
+  folderAccountId?: string | null;
+  /** Step 41: the dashboard's "Close shift". */
+  closeOnOpen?: boolean;
 }) {
   const router = useRouter();
   const [shift, setShift] = useState(initialShift);
@@ -284,6 +294,9 @@ export function CashierDesk({
   );
 
   const [awaitingFolders, setAwaitingFolders] = useState(initialAwaitingFolders);
+  const [discharges, setDischarges] = useState(initialDischarges);
+  const [prepareFor, setPrepareFor] = useState<AdmissionBoardRow | null>(null);
+  const deskLinkHandled = useRef(false);
 
   async function refresh() {
     const s = await getMyOpenShift();
@@ -292,6 +305,9 @@ export function CashierDesk({
     listAwaitingFolderPayment()
       .then(setAwaitingFolders)
       .catch((err) => console.error("Awaiting folders failed:", err));
+    getDeskDischarges()
+      .then(setDischarges)
+      .catch((err) => console.error("Discharges failed:", err));
   }
 
   /** Step 37: the folder fee, pre-filled. The cashier only takes the money. */
@@ -692,17 +708,35 @@ export function CashierDesk({
     refresh().catch((err) => console.error("Refresh after payment failed:", err));
   }
 
-  useEffect(() => {
-    if (!shift || !settleBillId || settleLinkHandled.current) return;
-    settleLinkHandled.current = true;
-    getDeskBill(settleBillId)
+  function openSettle(billId: string) {
+    getDeskBill(billId)
       .then((b) => {
         if (!b) return toast.error("That bill no longer exists");
         setSettleForm({ payer: "", mode: null, ref: "", chequeNo: "" });
         setBillToSettle(b);
       })
       .catch((err) => console.error("Bill failed:", err));
+  }
+
+  useEffect(() => {
+    if (!shift || !settleBillId || settleLinkHandled.current) return;
+    settleLinkHandled.current = true;
+    openSettle(settleBillId);
   }, [shift, settleBillId]);
+
+  // Step 41: arriving from the dashboard with a folder to take, or to close the shift.
+  useEffect(() => {
+    if (!shift || deskLinkHandled.current) return;
+    if (closeOnOpen) {
+      deskLinkHandled.current = true;
+      void Promise.resolve().then(openCloseDialog);
+      return;
+    }
+    if (!folderAccountId) return;
+    deskLinkHandled.current = true;
+    const a = awaitingFolders.find((f) => f.accountId === folderAccountId);
+    void Promise.resolve().then(() => (a ? takeFolderFee(a) : toast.error("That folder fee has already been taken")));
+  }, [shift, closeOnOpen, folderAccountId, awaitingFolders]);
 
   const canSettle =
     Boolean(billToSettle) &&
@@ -978,6 +1012,53 @@ export function CashierDesk({
                   </li>
                 ))}
               </ul>
+            </div>
+          ) : null}
+
+          {/* Step 41: stays the cashier bills. Prepared, printed and settled here; the cashier no longer opens /admissions. */}
+          {!patient && discharges.length > 0 ? (
+            <div className="shrink-0 rounded-lg border border-border bg-muted/30 p-2" aria-label="Discharge bills">
+              <p className="px-1 pb-1 text-[11px] font-black uppercase tracking-wide text-muted-foreground">On the ward: discharge bills ({discharges.length})</p>
+              <ul className="flex max-h-32 flex-col gap-1 overflow-y-auto">
+                {discharges.map((a) => (
+                  <li key={a.id} className="flex items-center gap-2 rounded-md bg-background/70 px-2 py-1 text-xs">
+                    <span className="min-w-0 flex-1 truncate">
+                      <span className="font-semibold text-foreground">{a.patientName}</span>{" "}
+                      <span className="text-muted-foreground">
+                        {a.ward}
+                        {a.bed ? ` · ${a.bed}` : ""}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-muted-foreground">
+                      {a.bill ? `Bill Nº ${a.bill.billNo} · ${a.bill.stale ? "charges changed" : BILL_STATUS[a.bill.status].toLowerCase()}` : "No bill yet"}
+                    </span>
+                    {a.bill ? (
+                      <Button type="button" variant="outline" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={() => openBill(a.bill!.id)}>
+                        Print
+                      </Button>
+                    ) : null}
+                    {!a.bill || a.bill.stale || a.bill.status !== "settled" ? (
+                      <Button type="button" variant="outline" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={() => setPrepareFor(a)}>
+                        {a.bill ? "Revise" : "Prepare bill"}
+                      </Button>
+                    ) : null}
+                    {a.bill?.status === "approved" && !a.bill.stale ? (
+                      <Button type="button" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={() => openSettle(a.bill!.id)}>
+                        Settle
+                      </Button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+              <PrepareDialog
+                admission={prepareFor}
+                onClose={() => setPrepareFor(null)}
+                onPrepared={(billId) => {
+                  setPrepareFor(null);
+                  openBill(billId);
+                  getDeskDischarges().then(setDischarges).catch((err) => console.error("Discharges failed:", err));
+                }}
+              />
             </div>
           ) : null}
 

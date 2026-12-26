@@ -74,6 +74,16 @@ export async function getAdmissionsPageData(): Promise<AdmissionsPageData> {
   };
 }
 
+/**
+ * Step 41: the stays the cashier bills, for the Cashier desk. The cashier no
+ * longer opens /admissions; preparing, printing and settling the discharge
+ * bill all happen at the desk.
+ */
+export async function getDeskDischarges(): Promise<AdmissionBoardRow[]> {
+  await requireCan("admissions.billing");
+  return listAdmissions(getCashierDb());
+}
+
 export type AdmitCandidate = { id: string; name: string; hospitalNumber: string; age: string; sex: string; status: string };
 
 export async function searchPatientsToAdmit(query: string): Promise<AdmitCandidate[]> {

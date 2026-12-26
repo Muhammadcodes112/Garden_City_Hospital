@@ -4,7 +4,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
-import { Calendar, LayoutDashboard, PlusCircle, LogOut, User, Menu, X } from "lucide-react";
+import { Calendar, LogOut, User, Menu, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
 
@@ -25,11 +25,8 @@ export function PatientHeader({
     router.refresh();
   }
 
-  const navItems = [
-    { href: "/patient", label: "Dashboard", icon: LayoutDashboard },
-    { href: "/patient/appointments", label: "My Appointments", icon: Calendar },
-    { href: "/book", label: "Book Appointment", icon: PlusCircle },
-  ];
+  // Step 41: My appointments, and nothing else.
+  const navItems = [{ href: "/patient", label: "My appointments", icon: Calendar }];
 
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-card">

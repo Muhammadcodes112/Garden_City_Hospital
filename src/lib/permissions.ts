@@ -21,7 +21,8 @@ export const PERMISSIONS = {
   messages: ALL,
 
   // Patients. Search returns identity only; the serialiser decides the rest.
-  "patients.search": ALL,
+  // Step 41: the pharmacy works from the dispensing queue, not the patient list.
+  "patients.search": ["super_admin", "doctor", "nurse", "reception", "cashier"],
   "patients.register": ["super_admin", "reception"],
   /** Identity and contact details, next of kin, payment scheme. */
   "patients.editIdentity": ["super_admin", "reception"],
@@ -39,16 +40,19 @@ export const PERMISSIONS = {
   workstation: ["super_admin", "doctor"],
   "records.trash": SUPER,
 
-  "appointments.view": ["super_admin", "doctor", "nurse", "reception", "cashier"],
+  "appointments.view": ["super_admin", "doctor", "reception"],
   "appointments.manage": ["super_admin", "doctor", "reception"],
 
-  "admissions.view": ["super_admin", "doctor", "nurse", "reception", "cashier"],
+  // Step 41: the cashier prepares discharge bills at the Cashier desk, not on /admissions.
+  "admissions.view": ["super_admin", "doctor", "nurse", "reception"],
   /** Admit and discharge: the ward's clinical staff. */
   "admissions.manage": ["super_admin", "doctor", "nurse"],
   /** Prepare, approve and settle the discharge bill. */
   "admissions.billing": ["super_admin", "cashier"],
 
   "vitals.record": ["super_admin", "doctor", "nurse"],
+  /** The ward-wide Vitals and Medication pages (Step 41). */
+  "ward.rounds": ["super_admin", "nurse"],
   "medication.administer": ["super_admin", "nurse"],
 
   // Money. A doctor sees the cover type and an overdue flag, never an amount;
@@ -57,8 +61,8 @@ export const PERMISSIONS = {
   "billing.ledger": ["super_admin", "cashier"],
   "billing.balance": ["super_admin", "cashier", "reception"],
   "billing.cover": ["super_admin", "cashier", "reception", "doctor"],
-  /** The Billing page (Step 38): every account the hospital carries a balance on. Reception reads only. */
-  "billing.accounts": ["super_admin", "cashier", "reception"],
+  /** The Billing page (Step 38): every account the hospital carries a balance on. */
+  "billing.accounts": ["super_admin", "cashier"],
   /** Its summary bar: total owed, patients vs schemes, credits. */
   "billing.summary": SUPER,
   /** Change an account's or a patient's payment arrangement. */
@@ -73,7 +77,7 @@ export const PERMISSIONS = {
   /** Prescriptions as the pharmacy sees them: drugs, doses, allergies. */
   "prescriptions.dispensary": ["super_admin", "pharmacist"],
 
-  "priceList.view": ["super_admin", "doctor", "reception", "cashier", "pharmacist"],
+  "priceList.view": ["super_admin", "cashier", "pharmacist"],
   "priceList.edit": SUPER,
 
   finance: SUPER,

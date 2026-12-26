@@ -58,7 +58,8 @@ export function PatientsView({ access }: { access: PatientAccess }) {
   const [selectedPatient, setSelectedPatient] = useState<PatientRecord | null>(null);
 
   // Filters state
-  const [query, setQuery] = useState("");
+  // Step 41: the reception dashboard's search lands here with ?q=.
+  const [query, setQuery] = useState(() => searchParams.get("q") ?? "");
   const [activeTab, setActiveTab] = useState<string>("all");
   // Front-desk backlog: records whose payment scheme hasn't been confirmed since Step 25.
   const [schemeUnsetOnly, setSchemeUnsetOnly] = useState(false);
@@ -68,7 +69,8 @@ export function PatientsView({ access }: { access: PatientAccess }) {
   const [totalPages, setTotalPages] = useState(1);
 
   // Modals state
-  const [showRegisterModal, setShowRegisterModal] = useState(false);
+  // Step 41: the reception dashboard's "Register patient" (?register=1) opens the form straight away.
+  const [showRegisterModal, setShowRegisterModal] = useState(() => access.register && searchParams.get("register") === "1");
   const [showCaseFileModal, setShowCaseFileModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
 
@@ -191,6 +193,10 @@ export function PatientsView({ access }: { access: PatientAccess }) {
   useEffect(() => {
     fetchPatients();
   }, [query, activeTab, schemeUnsetOnly, page]);
+
+  useEffect(() => {
+    if (searchParams.get("register") === "1") router.replace("/patients");
+  }, [searchParams, router]);
 
   // Deep link from elsewhere (e.g. the dashboard's "Open file" action): open a
   // specific patient's case file directly, even if it isn't on the current page.

@@ -35,14 +35,14 @@ function daysIn(from: string, to = today()): number {
   return Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000));
 }
 
-const BILL_STATUS: Record<NonNullable<AdmissionRow["bill"]>["status"], string> = {
+export const BILL_STATUS: Record<NonNullable<AdmissionRow["bill"]>["status"], string> = {
   draft: "Draft",
   awaiting_approval: "Awaiting approval",
   approved: "Approved",
   settled: "Settled",
 };
 
-function openBill(billId: string) {
+export function openBill(billId: string) {
   window.open(`/api/discharge-bills/${billId}?print=1`, "_blank", "noopener");
 }
 
@@ -321,7 +321,8 @@ function AdmitDialog({ open, onClose, onDone }: { open: boolean; onClose: () => 
   );
 }
 
-function PrepareDialog({ admission, onClose, onPrepared }: { admission: AdmissionRow | null; onClose: () => void; onPrepared: (billId: string) => void }) {
+/** Also used at the Cashier desk (Step 41), where the cashier now prepares the bill. */
+export function PrepareDialog({ admission, onClose, onPrepared }: { admission: AdmissionRow | null; onClose: () => void; onPrepared: (billId: string) => void }) {
   const [date, setDate] = useState(today());
   const [pending, start] = useTransition();
   const revised = Boolean(admission?.bill);

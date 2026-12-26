@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { NAV_GROUPS } from "./nav-items";
+import { NAV_GROUPS, NAV_ITEMS, type NavGroup } from "./nav-items";
 import { useMessagesPoll } from "@/hooks/use-messages-poll";
 import type { SidebarData } from "@/lib/sidebar";
 
@@ -12,11 +12,17 @@ export function NavLinks({ sidebar, onNavigate, className }: { sidebar: SidebarD
   const pathname = usePathname();
   const { unreadTotal } = useMessagesPoll();
   const counts: Record<string, number> = { "/messages": unreadTotal };
-  for (const g of NAV_GROUPS) for (const i of g.items) if (i.badge) counts[i.href] = sidebar.badges[i.badge] ?? 0;
+  for (const i of NAV_ITEMS) if (i.badge) counts[i.href] = sidebar.badges[i.badge] ?? 0;
+
+  // Step 41: a super admin sees the groups; every other role one flat list, in its own order.
+  const groups: readonly NavGroup[] =
+    sidebar.role === "super_admin"
+      ? NAV_GROUPS
+      : [{ label: null, items: sidebar.hrefs.map((h) => NAV_ITEMS.find((i) => i.href === h)).filter((i) => i !== undefined) }];
 
   return (
     <nav className={cn("sidebar-nav flex flex-col", className)}>
-      {NAV_GROUPS.map((group, gi) => {
+      {groups.map((group, gi) => {
         const items = group.items.filter((i) => sidebar.hrefs.includes(i.href));
         // A group with nothing this role may open renders nothing, not an empty label.
         if (items.length === 0) return null;
@@ -25,7 +31,7 @@ export function NavLinks({ sidebar, onNavigate, className }: { sidebar: SidebarD
             {group.label ? (
               <p className="px-[10px] pb-1 text-[9.5px] font-semibold uppercase tracking-[.11em] text-[#6E7B74]">
                 {group.label}
-                {group.superAdminOnly ? <span className="text-[#086639]"> · Super admin</span> : null}
+                {group.superAdminOnly ? <span className="text-[#086639]"> · super admin</span> : null}
               </p>
             ) : null}
             <ul className="flex flex-col gap-px">
