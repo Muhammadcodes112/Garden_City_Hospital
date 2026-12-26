@@ -101,7 +101,7 @@ function Reception({ d, date }: { d: Of<"reception">; date: string }) {
           {d.recent.length === 0 ? (
             <Empty>No one has been registered yet.</Empty>
           ) : (
-            <Table head={[{ label: "Name" }, { label: "Hospital no", width: "118px" }, { label: "Cover", width: "128px" }, { label: "When", width: "92px" }, { label: "", width: "84px" }]}>
+            <Table head={[{ label: "Name" }, { label: "Hospital no", width: "136px" }, { label: "Cover", width: "128px" }, { label: "When", width: "104px" }, { label: "", width: "84px" }]}>
               {d.recent.map((p) => (
                 <Row key={p.id}>
                   <Cell>
@@ -335,7 +335,7 @@ function Cashier({ d, date }: { d: Of<"cashier">; date: string }) {
           {d.awaiting.length === 0 ? (
             <Empty>Every registration is paid for.</Empty>
           ) : (
-            <Table head={[{ label: "Patient" }, { label: "Hospital no", width: "112px" }, { label: "Folder", width: "22%" }, { label: "Fee", align: "right", width: "104px" }, { label: "Sent", width: "92px" }, { label: "", width: "122px" }]}>
+            <Table head={[{ label: "Patient" }, { label: "Hospital no", width: "136px" }, { label: "Folder", width: "18%" }, { label: "Fee", align: "right", width: "100px" }, { label: "Sent", width: "104px", className: "@max-[640px]:hidden" }, { label: "", width: "140px" }]}>
               {d.awaiting.map((a) => (
                 <Row key={a.accountId}>
                   <Cell>
@@ -346,7 +346,7 @@ function Cashier({ d, date }: { d: Of<"cashier">; date: string }) {
                     {a.folder?.name ?? "No folder type"}
                   </Cell>
                   <Cell align="right">{a.folder ? formatMoney(a.folder.priceKobo) : "—"}</Cell>
-                  <Cell mono muted>
+                  <Cell mono muted className="@max-[640px]:hidden">
                     {when(a.openedAt)}
                   </Cell>
                   <Cell align="right">
@@ -426,7 +426,7 @@ function Pharmacy({ d, date }: { d: Of<"pharmacist">; date: string }) {
           {d.queue.length === 0 ? (
             <Empty>No prescription is waiting to be dispensed.</Empty>
           ) : (
-            <Table head={[{ label: "Waiting since", width: "112px" }, { label: "Patient" }, { label: "Hospital no", width: "118px" }, { label: "Items", align: "right", width: "64px" }]}>
+            <Table head={[{ label: "Waiting since", width: "112px" }, { label: "Patient" }, { label: "Hospital no", width: "136px" }, { label: "Items", align: "right", width: "64px" }]}>
               {d.queue.map((q) => (
                 <Row key={q.prescriptionId}>
                   <Cell mono muted>

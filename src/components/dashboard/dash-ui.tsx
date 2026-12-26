@@ -116,14 +116,15 @@ export function Empty({ children }: { children: ReactNode }) {
  * A table with a scrolling body, so the page still fits above the fold.
  * Rows are 44px, 13px text, 9px padding (docs/UI.md rule 4).
  */
-export function Table({ head, children, maxHeight = "calc(100vh - 330px)" }: { head: { label: string; align?: "right"; width?: string }[]; children: ReactNode; maxHeight?: string }) {
+/** `className` on a column (e.g. a container-query hide) goes on its header; put the same class on that column's Cells. */
+export function Table({ head, children, maxHeight = "calc(100vh - 330px)" }: { head: { label: string; align?: "right"; width?: string; className?: string }[]; children: ReactNode; maxHeight?: string }) {
   return (
-    <div className="overflow-auto" style={{ maxHeight }}>
+    <div className="@container overflow-auto" style={{ maxHeight }}>
       <table className="w-full table-fixed text-left text-[13px]">
         <thead className="sticky top-0 z-[1] bg-[#F7F8F7] dark:bg-muted">
           <tr className={LABEL}>
             {head.map((h, i) => (
-              <th key={h.label || i} className={cn("h-8 whitespace-nowrap px-[9px] font-semibold first:pl-[14px] last:pr-[14px]", h.align === "right" && "text-right")} style={h.width ? { width: h.width } : undefined}>
+              <th key={h.label || i} className={cn("h-8 whitespace-nowrap px-[9px] font-semibold first:pl-[14px] last:pr-[14px]", h.align === "right" && "text-right", h.className)} style={h.width ? { width: h.width } : undefined}>
                 {h.label}
               </th>
             ))}
