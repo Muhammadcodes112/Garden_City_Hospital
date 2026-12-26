@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+/* Step 43: dark: follows the app's own theme (the .dark class ThemeProvider sets),
+   not the operating system's. Without this, a PC set to dark mode got every dark:
+   colour on a light page: washed-out role chips, pale amber tags. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   /* Raw brand hex values — sampled directly from the supplied logo/wordmark
      artwork. Kept alongside the semantic tokens below because server-rendered
