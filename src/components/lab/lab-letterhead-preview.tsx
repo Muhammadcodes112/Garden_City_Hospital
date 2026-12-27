@@ -5,6 +5,7 @@ import type { PatientFields } from "@/components/lab/patient-picker";
 import type { LabRequestData } from "@/lib/validators/lab-request";
 import { LAB_TEST_BY_ID } from "@/lib/lab-tests/catalog";
 import { HospitalStamp } from "@/components/forms/hospital-stamp";
+import { withDoctorTitle } from "@/lib/doctor-title";
 
 type Props = {
   patient: PatientFields;
@@ -154,7 +155,7 @@ export function LabLetterheadPreview({ patient, data, isDraft }: Props) {
           <div>
             <div className="font-bold text-slate-600 text-[10px]">Referring Doctor:</div>
             <div className="font-extrabold text-slate-900 text-xs">
-              {data.referringDoctor || "Dr. Medical Officer"}
+              {withDoctorTitle(data.referringDoctor) || "Dr. Medical Officer"}
             </div>
             {data.referringPhone ? (
               <div className="text-[9px] text-slate-600">Tel: {data.referringPhone}</div>

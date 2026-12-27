@@ -1,5 +1,6 @@
 "use client";
 
+import { PageHeader } from "@/components/layout/page-header";
 import { useState, useTransition } from "react";
 import {
   Activity,
@@ -68,7 +69,8 @@ export function ActivityLogView({
   initialEvents,
   initialHasMore,
   initialNextCursor,
-}: Props) {
+  nav,
+}: Props & { nav?: React.ReactNode }) {
   const [signals, setSignals] = useState<SignalsData>(initialSignals);
   const [events, setEvents] = useState<ActivityEventItem[]>(initialEvents);
   const [hasMore, setHasMore] = useState(initialHasMore);
@@ -280,21 +282,12 @@ export function ActivityLogView({
 
   return (
     <div className="flex flex-col gap-6">
-      {/* HEADER ROW */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">Activity Log</h1>
-            <Badge variant="secondary" className="text-[11px] uppercase tracking-wider font-semibold border border-brand-green/30 text-brand-green bg-brand-green/5">
-              Append-Only Audit
-            </Badge>
-          </div>
-          <p className="mt-1 text-xs sm:text-sm text-muted-foreground">
-            Complete, immutable system audit trail with cryptographic IP snapshots and security signals.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
+      {/* Step 47: Settings' title, tabs and these actions sit in the app bar. */}
+      <PageHeader
+        title="Settings"
+        nav={nav}
+        actions={
+          <>
           <Button
             type="button"
             variant="outline"
@@ -318,8 +311,9 @@ export function ActivityLogView({
               Export CSV
             </a>
           </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {/* SIGNALS ROW (4 Cards: Unified aesthetic, glowing gradient icon badges, sleek top accent lines) */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

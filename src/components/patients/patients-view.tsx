@@ -42,6 +42,7 @@ import { ExportPatientsModal } from "@/components/patients/export-patients-modal
 import { BulkSendPatientFilesPanel } from "@/components/patients/bulk-send-patient-files-panel";
 import { PatientReceipts, PatientVitals, RecentRecordsList } from "@/components/patients/patient-history";
 import { SchemeChip } from "@/components/patients/scheme-chip";
+import { PageHeader } from "@/components/layout/page-header";
 import { bulkDeletePatients } from "@/lib/actions/patients";
 import { formatDate } from "@/lib/date";
 import { toast } from "sonner";
@@ -256,72 +257,73 @@ export function PatientsView({ access }: { access: PatientAccess }) {
     <div className="mx-auto max-w-7xl">
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_308px]">
       <div className="min-w-0 space-y-3">
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="flex items-center gap-2 whitespace-nowrap text-[22px] font-bold tracking-tight text-[#141917] dark:text-foreground">
-          Patients
-          <span className="rounded-full bg-[#EEF0EF] px-2 py-0.5 text-[12px] font-semibold tabular-nums text-[#4A524E] dark:bg-muted dark:text-muted-foreground">{counts.all ?? total}</span>
-        </h1>
-        <div className="flex min-w-0 items-center gap-2">
-          <label className="relative w-[220px] min-w-[140px] shrink">
-          <span className="sr-only">Search patients</span>
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#767E7A]" aria-hidden />
-          <Input value={query} onChange={(e) => { setQuery(e.target.value); setPage(1); }} placeholder="Name, hospital no., phone" className="h-9 pl-8 text-[13px]" />
-        </label>
-          {access.export ? (
-            <Button variant="outline" size="sm" onClick={() => setShowExportModal(true)} className="shrink-0 gap-1.5">
-              <Download className="h-4 w-4" /> Export
-            </Button>
-          ) : null}
-          {access.register ? (
-            <Button size="sm" onClick={() => setShowRegisterModal(true)} className="shrink-0 gap-1.5 bg-[#086639] text-white hover:bg-[#053B22]">
-              <Plus className="h-4 w-4" /> Register patient
-            </Button>
-          ) : null}
-        </div>
-      </div>
-
-      <div className="flex items-center">
-        <div role="tablist" aria-label="Filter patients" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {TABS.map((t) => {
-            const on = activeTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={on}
-                onClick={() => { setActiveTab(t.id); setPage(1); }}
-                className={`shrink-0 whitespace-nowrap rounded-md px-2 py-1.5 text-[13px] font-semibold transition-colors ${
-                  on ? "bg-[#053B22] text-white" : "text-[#4A524E] hover:bg-[#EEF0EF] hover:text-[#141917] dark:text-muted-foreground dark:hover:bg-muted dark:hover:text-foreground"
-                }`}
-              >
-                {t.label}
-                <span className={`ml-1 tabular-nums ${on ? "text-white/75" : t.count ? "text-[#767E7A]" : "text-[#A7AFAB]"}`}>{t.count ?? "–"}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {selectedIds.size > 0 && (
-        <div className="flex items-center justify-between gap-3 rounded-[10px] border border-[#E3E6E4] bg-[#F7F8F7] px-3 py-2 text-[13px] dark:border-border dark:bg-muted/40">
-          <span className="font-semibold text-[#141917] dark:text-foreground">
-            {selectedIds.size} patient file{selectedIds.size === 1 ? "" : "s"} selected
-          </span>
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="outline" onClick={() => setShowBulkSendModal(true)} className="h-8 gap-1.5">
-              <Send className="h-3.5 w-3.5" /> Send to colleagues
-            </Button>
-            {isSuperAdmin && (
-              <Button size="sm" variant="outline" onClick={() => setShowBulkDeleteModal(true)} className="h-8 gap-1.5 text-[#B12121]">
-                <Trash2 className="h-3.5 w-3.5" /> Delete selected
+      <PageHeader
+        title="Patients"
+        count={counts.all ?? total}
+        search={
+          <label className="relative block">
+            <span className="sr-only">Search patients</span>
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#767E7A]" aria-hidden />
+            <Input value={query} onChange={(e) => { setQuery(e.target.value); setPage(1); }} placeholder="Name, hospital no., phone" className="h-9 pl-8 text-[13px]" />
+          </label>
+        }
+        actions={
+          <>
+            {access.export ? (
+              <Button variant="outline" size="sm" onClick={() => setShowExportModal(true)} className="gap-1.5">
+                <Download className="h-4 w-4" /> Export
               </Button>
-            )}
-          </div>
-        </div>
-      )}
+            ) : null}
+            {access.register ? (
+              <Button size="sm" onClick={() => setShowRegisterModal(true)} className="gap-1.5 bg-[#086639] text-white hover:bg-[#053B22]">
+                <Plus className="h-4 w-4" /> Register patient
+              </Button>
+            ) : null}
+          </>
+        }
+      />
 
         <div className="@container overflow-hidden rounded-[10px] border border-[#E3E6E4] bg-white dark:border-border dark:bg-card">
+          {/* Step 46: the tab strip sits on the table panel. */}
+          <div role="tablist" aria-label="Filter patients" className="flex items-center gap-1 overflow-x-auto border-b border-[#EEF0EF] px-2 py-1.5 [scrollbar-width:none] dark:border-border [&::-webkit-scrollbar]:hidden">
+            {TABS.map((t) => {
+              const on = activeTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  onClick={() => { setActiveTab(t.id); setPage(1); }}
+                  className={`shrink-0 whitespace-nowrap rounded-md px-2 py-1.5 text-[13px] font-semibold transition-colors ${
+                    on ? "bg-[#053B22] text-white" : "text-[#4A524E] hover:bg-[#EEF0EF] hover:text-[#141917] dark:text-muted-foreground dark:hover:bg-muted dark:hover:text-foreground"
+                  }`}
+                >
+                  {t.label}
+                  <span className={`ml-1 tabular-nums ${on ? "text-white/75" : t.count ? "text-[#767E7A]" : "text-[#A7AFAB]"}`}>{t.count ?? "–"}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedIds.size > 0 && (
+            <div className="flex items-center justify-between gap-3 border-b border-[#EEF0EF] bg-[#F7F8F7] px-3 py-2 text-[13px] dark:border-border dark:bg-muted/40">
+              <span className="font-semibold text-[#141917] dark:text-foreground">
+                {selectedIds.size} patient file{selectedIds.size === 1 ? "" : "s"} selected
+              </span>
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="outline" onClick={() => setShowBulkSendModal(true)} className="h-8 gap-1.5">
+                  <Send className="h-3.5 w-3.5" /> Send to colleagues
+                </Button>
+                {isSuperAdmin && (
+                  <Button size="sm" variant="outline" onClick={() => setShowBulkDeleteModal(true)} className="h-8 gap-1.5 text-[#B12121]">
+                    <Trash2 className="h-3.5 w-3.5" /> Delete selected
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+
           {loading ? (
             <p className="flex items-center gap-2 px-[14px] py-3 text-[13px] text-[#767E7A]">
               <Loader2 className="h-4 w-4 animate-spin" /> Loading patients…
@@ -329,22 +331,23 @@ export function PatientsView({ access }: { access: PatientAccess }) {
           ) : patients.length === 0 ? (
             <p className="px-[14px] py-3 text-[13px] text-[#767E7A]">{query ? "No patient matches this search." : "No patients in this list."}</p>
           ) : (
-            <table className="w-full table-fixed text-left text-[13px]">
+            // docs/UI.md rule 19: only the patient column shrinks; status has a fixed width; the rest fit.
+            <table className="w-full text-left text-[13px]">
               <thead className="whitespace-nowrap bg-[#F7F8F7] text-[11px] font-semibold uppercase tracking-wide text-[#767E7A] dark:bg-muted/60 dark:text-muted-foreground">
                 <tr>
-                  <th className="h-8 w-[40px] pl-[14px]">
+                  <th className="col-fit h-8 pl-[14px] pr-1">
                     <Checkbox
                       checked={patients.length > 0 && selectedIds.size === patients.length}
                       onCheckedChange={(checked) => toggleSelectAll(Boolean(checked))}
                       aria-label="Select all patients on this page"
                     />
                   </th>
-                  <th className="px-[9px]">Patient</th>
-                  <th className="w-[150px] px-[9px] @max-[560px]:hidden">Cover</th>
-                  <th className="w-[130px] px-[9px] @max-[720px]:hidden">Doctor</th>
-                  <th className="w-[96px] px-[9px] @max-[640px]:hidden">Last visit</th>
-                  <th className="w-[112px] px-[9px]">Status</th>
-                  <th className="w-[76px] pr-[14px]"><span className="sr-only">Open</span></th>
+                  <th className="col-name px-[9px]">Patient</th>
+                  <th className="col-fit px-[9px] @max-[560px]:hidden">Cover</th>
+                  <th className="col-fit px-[9px] @max-[720px]:hidden">Doctor</th>
+                  <th className="col-fit px-[9px] @max-[640px]:hidden">Last visit</th>
+                  <th className="col-status px-[9px]">Status</th>
+                  <th className="col-fit pr-[14px]"><span className="sr-only">Open</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EEF0EF] dark:divide-border">
@@ -359,29 +362,29 @@ export function PatientsView({ access }: { access: PatientAccess }) {
                       aria-selected={isSelected}
                       className={`cursor-pointer ${isSelected ? "bg-[#E6F1EA]/60 dark:bg-emerald-500/10" : "hover:bg-[#F7F8F7] dark:hover:bg-muted/30"}`}
                     >
-                      <td className="py-[7px] pl-[14px]" onClick={(e) => e.stopPropagation()}>
+                      <td className="col-fit py-[7px] pl-[14px] pr-1" onClick={(e) => e.stopPropagation()}>
                         <Checkbox checked={isChecked} onCheckedChange={() => toggleSelect(p.id)} aria-label={`Select patient file for ${name}`} />
                       </td>
-                      <td className="min-w-0 px-[9px] py-[7px]">
+                      <td className="col-name px-[9px] py-[7px]">
                         <div className="truncate font-semibold text-[#141917] dark:text-foreground" title={name}>{name || <span className="font-normal text-[#A7AFAB]">No name yet</span>}</div>
                         <div className="truncate font-mono text-[12px] text-[#767E7A]">
                           {p.hospitalNumber || "—"} · {p.age || "—"} · {shortSex(p.sex)}
                         </div>
                       </td>
-                      <td className="px-[9px] py-[7px] @max-[560px]:hidden">
-                        <div className="flex min-w-0 items-center gap-1 overflow-hidden">
-                          {coverChip(p, "max-w-full truncate")}
+                      <td className="col-fit px-[9px] py-[7px] @max-[560px]:hidden">
+                        <div className="flex items-center gap-1">
+                          {coverChip(p, "max-w-[180px] truncate")}
                           {p.registrationPaid === false ? <AwaitingPaymentChip className="hidden @min-[900px]:inline-flex" /> : null}
                         </div>
                       </td>
-                      <td className="truncate px-[9px] py-[7px] text-[#4A524E] @max-[720px]:hidden dark:text-muted-foreground" title={p.doctor || undefined}>
-                        {p.doctor || <span className="text-[#A7AFAB]">—</span>}
+                      <td className="col-fit px-[9px] py-[7px] text-[#4A524E] @max-[720px]:hidden dark:text-muted-foreground" title={p.doctor || undefined}>
+                        {p.doctor ? <span className="block max-w-[160px] truncate">{p.doctor}</span> : <span className="text-[#A7AFAB]">—</span>}
                       </td>
-                      <td className="whitespace-nowrap px-[9px] py-[7px] tabular-nums text-[#4A524E] @max-[640px]:hidden dark:text-muted-foreground">
+                      <td className="col-fit px-[9px] py-[7px] tabular-nums text-[#4A524E] @max-[640px]:hidden dark:text-muted-foreground">
                         {p.lastVisit ? formatDate(p.lastVisit) : <span className="text-[#A7AFAB]">—</span>}
                       </td>
-                      <td className="px-[9px] py-[7px]">{getStatusBadge(p.status)}</td>
-                      <td className="py-[7px] pr-[14px] text-right" onClick={(e) => e.stopPropagation()}>
+                      <td className="col-status px-[9px] py-[7px]">{getStatusBadge(p.status)}</td>
+                      <td className="col-fit py-[7px] pr-[14px] text-right" onClick={(e) => e.stopPropagation()}>
                         <Button
                           size="sm"
                           variant="outline"

@@ -1,5 +1,6 @@
 "use client";
 
+import { PageHeader } from "@/components/layout/page-header";
 import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -68,21 +69,17 @@ export function AdmissionsView({ data }: { data: AdmissionsPageData }) {
 
   return (
     <div className="mx-auto max-w-6xl space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Wards</p>
-          <h1 className="text-2xl font-black tracking-tight text-foreground">Admissions</h1>
-          <p className="text-sm text-muted-foreground">
-            Charges posted while a patient is in are tied to the stay, and the discharge bill is prepared from them.
-            {data.approvalRequired ? " Discharge waits for management to approve the bill." : " Bills are approved as they are prepared (approval gate off)."}
-          </p>
-        </div>
-        {canAdmit ? (
-          <Button type="button" className="gap-1.5" onClick={() => setAdmitOpen(true)}>
-            <BedDouble className="h-4 w-4" /> Admit a patient
-          </Button>
-        ) : null}
-      </div>
+      <PageHeader
+        title="Admissions"
+        count={data.current.length}
+        actions={
+          canAdmit ? (
+            <Button type="button" size="sm" className="gap-1.5" onClick={() => setAdmitOpen(true)}>
+              <BedDouble className="h-4 w-4" /> Admit a patient
+            </Button>
+          ) : null
+        }
+      />
 
       <section className="rounded-xl border border-border bg-card p-3">
         <h2 className="px-1 pb-2 text-sm font-bold text-foreground">In now ({data.current.length})</h2>

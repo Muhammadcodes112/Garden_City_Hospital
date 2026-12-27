@@ -23,6 +23,11 @@ numbers, emails and timestamps. Never money in Plex Mono — ₦ renders badly i
 18. A dialog never grows past the window. max-height: min(90vh, 640px), header and
     footer pinned with flex:none, body scrolls. Test every dialog at 768px window
     height — if a button is off-screen there, it is broken.
+19. In a table, exactly one column may shrink — normally the name. Give action
+    columns width:1% + nowrap, give a status column a fixed width sized to its
+    longest real value, and let the name truncate. A table never overflows its
+    panel, and an action button is never covered or clipped. (In code: `col-fit`,
+    `col-status`, `col-name` in globals.css.)
 
 ## Numbers and empty states
 6. Thousands separators, two decimals, negatives in brackets, right-aligned,

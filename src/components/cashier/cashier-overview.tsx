@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
+import { PageHeader } from "@/components/layout/page-header";
 import { getShiftReportView, listShiftReceipts, listShifts, type ReceiptSummary, type ShiftReportView, type ShiftSummary } from "@/lib/actions/cashier";
 import { formatKobo } from "@/lib/money";
 import { ReceiptList } from "./receipt-list";
@@ -59,19 +60,19 @@ export function CashierOverview({ initialDate, initialShifts }: { initialDate: s
 
   return (
     <div className="mx-auto max-w-7xl space-y-3">
-      <div className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
-        <div>
-          <h1 className="text-lg font-bold text-foreground">Cashier shifts</h1>
-          <p className="text-xs text-muted-foreground">Read-only view of every cashier, with void. Shifts opened on the chosen day, plus any still open.</p>
-        </div>
-        <div className="flex items-end gap-4">
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Taken (shown shifts)</p>
-            <p className="font-mono text-lg font-black text-emerald-700 dark:text-emerald-400">{formatKobo(dayTotal)}</p>
-          </div>
-          <Input type="date" className="h-11 w-44" value={date} onChange={(e) => e.target.value && changeDate(e.target.value)} aria-label="Day" />
-        </div>
-      </div>
+      {/* Step 47: the heading, the day's total and the date sit in the cashier bar. */}
+      <PageHeader
+        title="Cashier shifts"
+        count={shifts.length}
+        actions={
+          <>
+            <p className="text-[12px] text-white/70">
+              Taken <span className="font-mono text-[15px] font-bold text-white">{formatKobo(dayTotal)}</span>
+            </p>
+            <Input type="date" className="h-9 w-40 border-white/20 bg-white/10 text-white [color-scheme:dark]" value={date} onChange={(e) => e.target.value && changeDate(e.target.value)} aria-label="Day" />
+          </>
+        }
+      />
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
         <section className="space-y-2 lg:col-span-4">

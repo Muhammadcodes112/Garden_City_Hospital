@@ -152,7 +152,6 @@ async function main() {
     ["/price-list", "priceList.view"],
     ["/finance", "finance"],
     ["/claims", "management"],
-    ["/users", "management"],
     ["/settings", "management"],
     ["/api/patients?query=Step37", "patients.search"],
     [`/api/patients/${patientId}`, "patients.search"],

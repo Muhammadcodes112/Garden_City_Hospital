@@ -39,6 +39,7 @@ import { softDeleteRecord, bulkSoftDeleteRecords } from "@/lib/actions/records-a
 import { PdfPreviewDialog } from "@/components/forms/pdf-preview-dialog";
 import { ShareDialog } from "@/components/forms/share-dialog";
 import { BulkSendToColleaguePanel } from "@/components/records/bulk-send-panel";
+import { PageHeader } from "@/components/layout/page-header";
 import { toast } from "sonner";
 
 type Props = {
@@ -208,32 +209,34 @@ export function RecordsView({ isSuperAdmin, currentUserId, adminUsers }: Props) 
   // without labels above them, and records as ~50px table rows at every width.
   return (
     <div className="mx-auto max-w-7xl space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="flex items-center gap-2 whitespace-nowrap text-[22px] font-bold tracking-tight text-[#141917] dark:text-foreground">
-          Medical records
-          <span className="rounded-full bg-[#EEF0EF] px-2 py-0.5 text-[12px] font-semibold tabular-nums text-[#4A524E] dark:bg-muted dark:text-muted-foreground">{total}</span>
-        </h1>
-        {isSuperAdmin && (
-          <Button asChild variant="outline" size="sm" className="shrink-0 gap-1.5">
-            <Link href="/records/trash">
-              <Trash2 className="h-4 w-4" /> Trash bin
-            </Link>
-          </Button>
-        )}
-      </div>
-
-      <section className="@container overflow-hidden rounded-[10px] border border-[#E3E6E4] bg-white dark:border-border dark:bg-card">
-        <div className="flex items-center gap-2 border-b border-[#EEF0EF] p-3 dark:border-border">
-          <label className="relative min-w-[180px] flex-1">
+      <PageHeader
+        title="Medical records"
+        count={total}
+        search={
+          <label className="relative block">
             <span className="sr-only">Search records</span>
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#767E7A]" aria-hidden />
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Patient, hospital no., prescriber, drug, diagnosis"
+              placeholder="Patient, hospital no., prescriber, drug"
               className="h-9 pl-8 text-[13px]"
             />
           </label>
+        }
+        actions={
+          isSuperAdmin ? (
+            <Button asChild variant="outline" size="sm" className="gap-1.5">
+              <Link href="/records/trash">
+                <Trash2 className="h-4 w-4" /> Trash bin
+              </Link>
+            </Button>
+          ) : null
+        }
+      />
+
+      <section className="@container overflow-hidden rounded-[10px] border border-[#E3E6E4] bg-white dark:border-border dark:bg-card">
+        <div className="flex items-center gap-2 border-b border-[#EEF0EF] p-3 dark:border-border">
           <select aria-label="Form type" value={formType} onChange={(e) => { setFormType(e.target.value); setPage(1); }} className={FIELD}>
             <option value="all">All form types</option>
             <option value="lab">Lab requests</option>
@@ -289,19 +292,20 @@ export function RecordsView({ isSuperAdmin, currentUserId, adminUsers }: Props) 
           <p className="px-[14px] py-3 text-[13px] text-[#767E7A]">{isFiltered ? "No record matches these filters." : "No medical records yet."}</p>
         ) : (
           <>
-            <table className="w-full table-fixed text-left text-[13px]">
+            {/* docs/UI.md rule 19: only Patient shrinks; every other column fits its content (statuses are two short words). */}
+            <table className="w-full text-left text-[13px]">
               <thead className="whitespace-nowrap bg-[#F7F8F7] text-[11px] font-semibold uppercase tracking-wide text-[#767E7A] dark:bg-muted/60 dark:text-muted-foreground">
                 <tr>
-                  <th className="h-8 w-[40px] pl-[14px]">
+                  <th className="col-fit h-8 pl-[14px] pr-1">
                     <Checkbox checked={allSelected} onCheckedChange={(checked) => handleSelectAll(Boolean(checked))} aria-label="Select all" />
                   </th>
-                  <th className="px-[9px]">Patient</th>
-                  <th className="w-[136px] px-[9px]">Form</th>
-                  <th className="px-[9px] @max-[1000px]:hidden">Detail</th>
-                  <th className="w-[150px] px-[9px]">Prescriber</th>
-                  <th className="w-[100px] px-[9px]">Date</th>
-                  <th className="w-[100px] px-[9px]">Status</th>
-                  <th className="w-[172px] pr-[14px]"><span className="sr-only">Actions</span></th>
+                  <th className="col-name px-[9px]">Patient</th>
+                  <th className="col-fit px-[9px]">Form</th>
+                  <th className="col-fit px-[9px] @max-[1000px]:hidden">Detail</th>
+                  <th className="col-fit px-[9px]">Prescriber</th>
+                  <th className="col-fit px-[9px]">Date</th>
+                  <th className="col-fit px-[9px]">Status</th>
+                  <th className="col-fit pr-[14px]"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EEF0EF] dark:divide-border">
@@ -311,34 +315,34 @@ export function RecordsView({ isSuperAdmin, currentUserId, adminUsers }: Props) 
                   const name = [record.patient.surname, record.patient.firstNames].filter(Boolean).join(", ");
                   return (
                     <tr key={record.id} className={isSelected ? "bg-[#E6F1EA]/60 dark:bg-emerald-500/10" : "hover:bg-[#F7F8F7] dark:hover:bg-muted/30"}>
-                      <td className="py-[7px] pl-[14px]">
+                      <td className="col-fit py-[7px] pl-[14px] pr-1">
                         <Checkbox checked={isSelected} onCheckedChange={() => handleToggleSelect(record.id)} aria-label={`Select record for ${name}`} />
                       </td>
-                      <td className="min-w-0 px-[9px] py-[7px]">
+                      <td className="col-name px-[9px] py-[7px]">
                         <div className="truncate font-semibold text-[#141917] dark:text-foreground" title={name}>{name || <span className="font-normal text-[#A7AFAB]">No name yet</span>}</div>
                         <div className="truncate font-mono text-[12px] text-[#767E7A]">{record.patient.hospitalNumber}</div>
                       </td>
-                      <td className="px-[9px] py-[7px]">
-                        <span className="flex items-center gap-1.5 truncate text-[#141917] dark:text-foreground">
+                      <td className="col-fit px-[9px] py-[7px]">
+                        <span className="flex items-center gap-1.5 text-[#141917] dark:text-foreground">
                           {getFormIcon(record.type)}
-                          <span className="truncate">{typeLabel}</span>
+                          <span>{typeLabel}</span>
                         </span>
                       </td>
-                      <td className="truncate px-[9px] py-[7px] text-[#4A524E] @max-[1000px]:hidden dark:text-muted-foreground" title={record.summarySnippet}>
-                        {record.summarySnippet}
+                      <td className="col-fit px-[9px] py-[7px] text-[#4A524E] @max-[1000px]:hidden dark:text-muted-foreground" title={record.summarySnippet}>
+                        <span className="block max-w-[220px] truncate">{record.summarySnippet}</span>
                       </td>
-                      <td className="truncate px-[9px] py-[7px] text-[#4A524E] dark:text-muted-foreground" title={record.prescriber || undefined}>
-                        {record.prescriber || <span className="text-[#A7AFAB]">—</span>}
+                      <td className="col-fit px-[9px] py-[7px] text-[#4A524E] dark:text-muted-foreground" title={record.prescriber || undefined}>
+                        {record.prescriber ? <span className="block max-w-[160px] truncate">{record.prescriber}</span> : <span className="text-[#A7AFAB]">—</span>}
                       </td>
-                      <td className="whitespace-nowrap px-[9px] py-[7px] tabular-nums text-[#4A524E] dark:text-muted-foreground">{formatDate(record.updatedAt)}</td>
-                      <td className="px-[9px] py-[7px]">
+                      <td className="col-fit px-[9px] py-[7px] tabular-nums text-[#4A524E] dark:text-muted-foreground">{formatDate(record.updatedAt)}</td>
+                      <td className="col-fit px-[9px] py-[7px]">
                         {record.status === "completed" ? (
                           <span className="rounded-full border border-[#086639]/25 bg-[#E6F1EA] px-2 py-0.5 text-[11px] font-semibold text-[#086639] dark:bg-emerald-500/10 dark:text-emerald-300">Completed</span>
                         ) : (
                           <span className="rounded-full border border-[#E3E6E4] bg-[#F7F8F7] px-2 py-0.5 text-[11px] font-semibold text-[#4A524E] dark:border-border dark:bg-muted dark:text-muted-foreground">Draft</span>
                         )}
                       </td>
-                      <td className="whitespace-nowrap py-[7px] pr-[14px]">
+                      <td className="col-fit py-[7px] pr-[14px]">
                         <div className="flex items-center justify-end gap-0.5">
                           <Button asChild size="sm" variant="outline" className="mr-1 h-8 px-3 text-[13px]">
                             <Link href={`${FORM_ROUTES[record.type]}?recordId=${record.id}`}>Open</Link>

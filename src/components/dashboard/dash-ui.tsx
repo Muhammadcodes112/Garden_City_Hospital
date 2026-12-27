@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PageHeader } from "@/components/layout/page-header";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
@@ -21,13 +22,9 @@ export const PRIMARY =
 export const ATTENTION = "#C2600C";
 export const OVERDUE = "#B12121";
 
+/** Step 47: the dashboard's title and date sit in the app bar (one heading per page). */
 export function DashHeader({ title, date }: { title: string; date: string }) {
-  return (
-    <div className="flex items-baseline justify-between gap-3">
-      <h1 className="truncate text-[20px] font-bold tracking-tight text-[#141917] dark:text-foreground">{title}</h1>
-      <p className={cn("shrink-0 text-[13px]", MUTED)}>{date}</p>
-    </div>
-  );
+  return <PageHeader title={title} actions={<p className={cn("text-[13px]", MUTED)}>{date}</p>} />;
 }
 
 export type Figure = {

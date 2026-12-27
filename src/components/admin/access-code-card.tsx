@@ -191,12 +191,12 @@ export function AccessCodeCard() {
         </div>
       </div>
 
-      <div className="flex items-center gap-4 border-b border-[#EEF0EF] px-4 py-2.5 dark:border-border">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-[#EEF0EF] px-4 py-2.5 dark:border-border">
         <span className="font-mono text-[19px] font-bold tracking-[0.12em] text-[#053B22] dark:text-emerald-300">{data.code}</span>
         <span className="whitespace-nowrap font-mono text-[12px] text-[#767E7A]">
           v{data.version} · set {new Date(data.updatedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}
         </span>
-        <div className="ml-auto flex min-w-[180px] max-w-[320px] flex-1 flex-col gap-1">
+        <div className="ml-auto flex min-w-[180px] max-w-[320px] flex-1 basis-[180px] flex-col gap-1">
           <div className="h-[5px] overflow-hidden rounded-full bg-[#EEF0EF] dark:bg-muted" role="progressbar" aria-label="Time until the code renews" aria-valuenow={Math.round(progressPercent)} aria-valuemin={0} aria-valuemax={100}>
             <div className={`h-full rounded-full ${data.isUnder24Hours ? "bg-[#C2600C]" : "bg-[#086639]"}`} style={{ width: `${progressPercent}%` }} />
           </div>

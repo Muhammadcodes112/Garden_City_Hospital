@@ -4,6 +4,7 @@ import { formatDate } from "@/lib/date";
 import type { PatientFields } from "@/components/lab/patient-picker";
 import type { PrescriptionData } from "@/lib/validators/prescription";
 import { HospitalStamp } from "@/components/forms/hospital-stamp";
+import { withDoctorTitle } from "@/lib/doctor-title";
 
 type Props = {
   patient: PatientFields;
@@ -150,7 +151,7 @@ export function PrescriptionLetterheadPreview({ patient, data, isDraft }: Props)
           <div>
             <div className="font-bold text-slate-600 text-[10px]">Prescriber:</div>
             <div className="font-extrabold text-slate-900 text-xs">
-              {data.prescriberName || "Dr. Medical Officer"}
+              {withDoctorTitle(data.prescriberName) || "Dr. Medical Officer"}
             </div>
           </div>
 

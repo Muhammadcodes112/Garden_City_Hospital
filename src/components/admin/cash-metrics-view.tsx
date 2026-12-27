@@ -39,11 +39,6 @@ export async function CashMetricsView() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-4">
-      <div className="border-b border-border pb-4">
-        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Management</span>
-        <h1 className="text-2xl font-black tracking-tight text-foreground">Metrics</h1>
-      </div>
-
       <h2 className="text-lg font-bold text-foreground">Cash · last {m.days} days</h2>
 
       {m.stale.length > 0 ? (

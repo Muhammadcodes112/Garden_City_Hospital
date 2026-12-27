@@ -9,6 +9,7 @@ import { HOSPITAL_STAMP_CSS, hospitalStampHtml } from "@/lib/pdf-templates/stamp
 import { LAB_FORM_COLUMNS, LAB_TEST_BY_ID } from "@/lib/lab-tests/catalog";
 import { formatDate } from "@/lib/date";
 import type { LabRequestData } from "@/lib/validators/lab-request";
+import { withDoctorTitle } from "@/lib/doctor-title";
 
 const BRAND = {
   black: "#101010",
@@ -346,7 +347,7 @@ export function labRequestPdfHtml(opts: {
     <div class="footer-fields">
       ${hospitalStampHtml("right: 8px; top: -10px; width: 64px; height: 64px;")}
       ${fieldGroup([
-        { label: "Referring Doctor:", value: data.referringDoctor || "", flex: 2 },
+        { label: "Referring Doctor:", value: withDoctorTitle(data.referringDoctor), flex: 2 },
         { label: "Phone No.:", value: data.referringPhone || "", flex: 1 },
       ])}
       ${fieldGroup([

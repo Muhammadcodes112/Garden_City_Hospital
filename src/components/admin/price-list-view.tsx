@@ -1,8 +1,9 @@
 "use client";
 
+import { PageHeader } from "@/components/layout/page-header";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, ArrowDown, ArrowUp, History, Loader2, Pencil, Tags } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, History, Loader2, Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -84,18 +85,8 @@ export function PriceListView({ categories, canEdit }: { categories: PriceListCa
   }
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
-      <div className="border-b border-border pb-4">
-        <span className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">Billing</span>
-        <h1 className="text-2xl font-black tracking-tight text-foreground flex items-center gap-2">
-          <Tags className="h-6 w-6 text-brand-green" /> Price List
-        </h1>
-        <p className="mt-1 text-xs text-muted-foreground">
-          {canEdit
-            ? "Every price the cashier charges comes from this list. Each change needs a reason and is kept in the price history and activity log."
-            : "Every price the cashier charges comes from this list. Only a super admin changes it."}
-        </p>
-      </div>
+    <div className="max-w-5xl mx-auto space-y-4">
+      <PageHeader title="Price list" count={categories.reduce((n, c) => n + c.services.filter((x) => canEdit || x.active).length, 0)} />
 
       {canEdit && needsPrice.length > 0 ? (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs">

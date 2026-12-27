@@ -1,5 +1,6 @@
 "use client";
 
+import { PageHeader } from "@/components/layout/page-header";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -50,12 +51,15 @@ export function VitalsBoard({ ward, dueHours }: { ward: WardPatient[]; dueHours:
 
   return (
     <div className="mx-auto max-w-[1400px] space-y-4">
-      <div className="flex items-baseline justify-between gap-3">
-        <h1 className="text-[20px] font-bold tracking-tight text-[#141917] dark:text-foreground">Vitals</h1>
-        <p className={`text-[13px] ${MUTED}`}>
-          {overdue ? <span style={{ color: OVERDUE }}>{overdue} overdue</span> : "All up to date"} · overdue after {dueHours} hours
-        </p>
-      </div>
+      <PageHeader
+        title="Vitals"
+        count={ward.length}
+        actions={
+          <p className={`text-[13px] ${MUTED}`}>
+            {overdue ? <span style={{ color: OVERDUE }}>{overdue} overdue</span> : "All up to date"} · overdue after {dueHours} hours
+          </p>
+        }
+      />
       <Panel title="On the ward" count={ward.length}>
         {ward.length === 0 ? (
           <Empty>No one is on the ward.</Empty>

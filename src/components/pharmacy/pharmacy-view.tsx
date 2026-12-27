@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition } from "react";
+import { PageHeader } from "@/components/layout/page-header";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowDown, ArrowUp, ClipboardList, Loader2, PackagePlus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -85,25 +86,26 @@ export function PharmacyView({ data }: { data: PharmacyPageData }) {
 
   return (
     <div className="mx-auto max-w-7xl space-y-3">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-black tracking-tight text-foreground">Pharmacy stock</h1>
-          <p className="text-xs text-muted-foreground">Counted in the unit dispensed. Stock on hand is worked out from every receipt, dispense and adjustment; it is never typed in.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" className="gap-1.5" onClick={() => setOpen({ kind: "receive" })}>
-            <PackagePlus className="h-4 w-4" /> Receive stock
-          </Button>
-          <Button type="button" variant="outline" className="gap-1.5" onClick={() => setOpen({ kind: "take" })}>
-            <ClipboardList className="h-4 w-4" /> Stock take
-          </Button>
-          {isSuper ? (
-            <Button type="button" variant="outline" className="gap-1.5" onClick={() => setOpen({ kind: "writeoff" })} disabled={alerts.expired.length === 0}>
-              <Trash2 className="h-4 w-4" /> Write off expired ({alerts.expired.length})
+      {/* Step 46: the heading and actions live in the app bar. "Find a drug" stays on the Stock tab it filters. */}
+      <PageHeader
+        title="Pharmacy stock"
+        count={rows.length}
+        actions={
+          <>
+            <Button type="button" size="sm" className="gap-1.5" onClick={() => setOpen({ kind: "receive" })}>
+              <PackagePlus className="h-4 w-4" /> Receive stock
             </Button>
-          ) : null}
-        </div>
-      </div>
+            <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={() => setOpen({ kind: "take" })}>
+              <ClipboardList className="h-4 w-4" /> Stock take
+            </Button>
+            {isSuper ? (
+              <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={() => setOpen({ kind: "writeoff" })} disabled={alerts.expired.length === 0}>
+                <Trash2 className="h-4 w-4" /> Write off expired ({alerts.expired.length})
+              </Button>
+            ) : null}
+          </>
+        }
+      />
 
       {/* Alerts */}
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">

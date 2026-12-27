@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { usePathname } from "next/navigation";
 import { Menu, LogOut } from "lucide-react";
 import Image from "next/image";
 import { NavLinks } from "./nav-links";
 import { UserMenu } from "./user-menu";
 import { GlobalSearch } from "@/components/search/global-search";
+import { PageHeaderContext } from "./page-header";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
@@ -36,6 +37,14 @@ export function AppShell({
   const pageTitle = pageTitleForPath(pathname);
   const router = useRouter();
   const { unreadTotal } = useMessagesPoll();
+  // Step 46: a list page's own heading (title, count, search, actions) is portalled into the app bar.
+  const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
+  const [bars, setBars] = useState(0);
+  const mount = useCallback(() => {
+    setBars((n) => n + 1);
+    return () => setBars((n) => n - 1);
+  }, []);
+  const bar = useMemo(() => ({ slot: barSlot, mount }), [barSlot, mount]);
 
   async function handleSignOut() {
     await authClient.signOut();
@@ -60,7 +69,8 @@ export function AppShell({
             className="h-1 w-full bg-gradient-to-r from-brand-black via-brand-red to-brand-orange"
             aria-hidden
           />
-          <div className="flex h-14 items-center justify-between gap-2 px-3 sm:px-4 lg:px-8">
+          {/* Step 46: 10px vertical padding; a page's own heading fills the slot. */}
+          <div className="flex min-h-14 items-center justify-between gap-2 px-3 py-[10px] sm:px-4 lg:px-8">
             <div className="flex min-w-0 items-center gap-2 sm:gap-3 flex-1">
               <Sheet open={open} onOpenChange={setOpen}>
                 <SheetTrigger asChild>
@@ -87,17 +97,21 @@ export function AppShell({
                   <UserBlock name={userName} role={ROLE_LABELS[sidebar.role]} onSignOut={handleSignOut} className="mt-auto flex-none border-t border-white/10 px-2 pb-2 pt-3" />
                 </SheetContent>
               </Sheet>
-              <h1 className="truncate text-sm sm:text-base md:text-lg font-semibold text-foreground">{pageTitle}</h1>
+              {bars === 0 ? <h1 className="truncate text-sm sm:text-base md:text-lg font-semibold text-foreground">{pageTitle}</h1> : null}
+              <div ref={setBarSlot} className={cn("min-w-0 flex-1 items-center gap-3", bars > 0 ? "flex" : "hidden")} />
             </div>
             <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-              <GlobalSearch />
+              {bars > 0 ? <span className="hidden h-6 w-px bg-border lg:block" aria-hidden /> : null}
+              <GlobalSearch compact={bars > 0} />
               <UserMenu userName={userName} userEmail={userEmail} initialSignatureUrl={initialSignatureUrl} />
             </div>
           </div>
         </header>
 
         {/* overflow-x-clip, not -hidden: hidden turns <main> into a scroll container, which breaks every position: sticky inside it. */}
-        <main className="flex-1 p-3 sm:p-4 lg:p-8 min-w-0 overflow-x-clip">{children}</main>
+        <main className="flex-1 p-3 sm:p-4 lg:p-8 min-w-0 overflow-x-clip">
+          <PageHeaderContext.Provider value={bar}>{children}</PageHeaderContext.Provider>
+        </main>
       </div>
     </div>
   );

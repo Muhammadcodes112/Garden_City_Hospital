@@ -11,7 +11,8 @@ import { FORM_ROUTES, FORM_TYPE_LABELS } from "@/lib/routes";
 import type { SearchResultRecord } from "@/lib/search";
 import { SchemeChip } from "@/components/patients/scheme-chip";
 
-export function GlobalSearch() {
+/** `compact` (Step 46): an icon button only, on pages that have a search box of their own. Ctrl+F still opens it. */
+export function GlobalSearch({ compact = false }: { compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResultRecord[]>([]);
@@ -66,7 +67,7 @@ export function GlobalSearch() {
       {/* Desktop Header Search Trigger */}
       <button
         onClick={() => setOpen(true)}
-        className="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-lg border border-border bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground text-xs w-64 justify-between transition-colors shadow-xs"
+        className={`${compact ? "hidden" : "hidden lg:flex"} items-center gap-2 px-3 py-1.5 rounded-lg border border-border bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground text-xs w-64 justify-between transition-colors shadow-xs`}
       >
         <span className="flex items-center gap-2">
           <Search className="h-3.5 w-3.5" />
@@ -82,8 +83,9 @@ export function GlobalSearch() {
         variant="ghost"
         size="icon"
         onClick={() => setOpen(true)}
-        className="lg:hidden h-9 w-9 text-muted-foreground hover:text-foreground shrink-0"
+        className={`${compact ? "" : "lg:hidden"} h-9 w-9 text-muted-foreground hover:text-foreground shrink-0`}
         aria-label="Search records"
+        title="Search records (Ctrl F)"
       >
         <Search className="h-4 w-4" />
       </Button>

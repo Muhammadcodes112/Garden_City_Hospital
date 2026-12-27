@@ -1,5 +1,6 @@
 "use client";
 
+import { PageHeader } from "@/components/layout/page-header";
 import { useState, useEffect } from "react";
 import {
   Pill,
@@ -172,62 +173,45 @@ export function InventoryView({ canManage }: { canManage: boolean }) {
   };
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
-      {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-4">
-        <div>
-          <span className="text-xs text-muted-foreground font-medium uppercase tracking-wider">
-            Hospital Pharmacy &amp; Price List
-          </span>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2.5">
-            <Pill className="h-6 w-6 text-brand-green" /> Inventory &amp; Pricing (NGN ₦)
-          </h1>
-        </div>
+    <div className="space-y-4 max-w-7xl mx-auto">
+      {/* Step 47: title, search and the add button in the app bar; the category tabs sit on the table panel. */}
+      <PageHeader
+        title="Drug catalogue"
+        count={loading ? null : items.length}
+        search={
+          <label className="relative block">
+            <span className="sr-only">Search the catalogue</span>
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Drug, strength or item" className="h-9 pl-8 text-[13px]" />
+          </label>
+        }
+        actions={
+          canManage ? (
+            <Button size="sm" onClick={handleOpenAdd} className="gap-1.5 bg-brand-green text-white hover:bg-emerald-700">
+              <Plus className="h-4 w-4" /> Add drug or item
+            </Button>
+          ) : null
+        }
+      />
 
-        {canManage ? (
-        <>
-        <Button
-          onClick={handleOpenAdd}
-          className="bg-brand-green hover:bg-emerald-700 text-white font-semibold text-xs gap-1.5 shadow-xs"
-        >
-          <Plus className="h-4 w-4" /> Add Drug / Hospital Item
-        </Button>
-        </>
-        ) : null}
-      </div>
-
-      {/* Filter Tabs & Search */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-1 bg-muted/60 p-1 rounded-lg text-xs font-semibold overflow-x-auto">
+      {/* Inventory Items Table */}
+      <div className="rounded-xl border border-border bg-card overflow-hidden shadow-xs">
+        <div role="tablist" aria-label="Category" className="flex items-center gap-1 overflow-x-auto border-b border-border px-2 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {["all", "Medication", "Consumable", "Injection", "Service"].map((cat) => (
             <button
               key={cat}
               type="button"
+              role="tab"
+              aria-selected={selectedCategory === cat}
               onClick={() => setSelectedCategory(cat)}
-              className={`px-3 py-1.5 rounded-md transition-all whitespace-nowrap ${
-                selectedCategory === cat
-                  ? "bg-background text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
+              className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[13px] font-semibold transition-colors ${
+                selectedCategory === cat ? "bg-[#053B22] text-white" : "text-muted-foreground hover:bg-muted hover:text-foreground"
               }`}
             >
-              {cat === "all" ? "All Items" : cat}
+              {cat === "all" ? "All items" : cat}
             </button>
           ))}
         </div>
-
-        <div className="relative flex-1 md:max-w-sm">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search drugs, strengths, or items..."
-            className="pl-9 h-9 text-xs"
-          />
-        </div>
-      </div>
-
-      {/* Inventory Items Table */}
-      <div className="rounded-xl border border-border bg-card overflow-hidden shadow-xs">
         {loading ? (
           <div className="p-12 text-center text-xs text-muted-foreground flex items-center justify-center gap-2">
             <Loader2 className="h-4 w-4 animate-spin text-brand-green" /> Loading hospital inventory...

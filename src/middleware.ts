@@ -14,7 +14,6 @@ const STAFF_PAGES = [
   "/patients",
   "/records",
   "/inventory",
-  "/users",
   "/activity",
   "/price-list",
   "/claims",

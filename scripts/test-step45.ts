@@ -28,19 +28,21 @@ function check(name: string, ok: boolean, detail = "") {
   }
 }
 
+// Step 47 changed the rule: one format ("Dr. Name", natural case) whatever was typed.
 for (const [input, want] of [
   ["Amir", "Dr. Amir"],
-  ["Dr Amir", "Dr Amir"],
+  ["Dr Amir", "Dr. Amir"],
   ["Dr. Amir", "Dr. Amir"],
-  ["dr. amir", "dr. amir"],
-  ["DR AMIR", "DR AMIR"],
-  ["Doctor Amir", "Doctor Amir"],
+  ["dr. amir", "Dr. Amir"],
+  ["DR AMIR", "Dr. Amir"],
+  ["Doctor Amir", "Dr. Amir"],
+  ["Dr. Dr Amir", "Dr. Amir"],
   ["Prof. Bello", "Prof. Bello"],
-  ["Mrs. Okafor", "Mrs. Okafor"],
+  ["Mrs. Okafor", "Dr. Mrs. Okafor"],
   ["  Amir   Bello ", "Dr. Amir Bello"],
   ["Drew Barry", "Dr. Drew Barry"],
   ["Dramani Bello", "Dr. Dramani Bello"],
-  ["drbarmani", "drbarmani"],
+  ["drbarmani", "Dr. Barmani"],
   ["", ""],
   [null, ""],
 ] as const) {

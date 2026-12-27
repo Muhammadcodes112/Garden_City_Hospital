@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PageHeader } from "@/components/layout/page-header";
 import {
   Users,
   Shield,
@@ -11,7 +12,6 @@ import {
   MoreVertical,
   CheckCircle,
   XCircle,
-  UserCog,
   RotateCcw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -64,6 +64,17 @@ const ROLE_LINE: Record<Role, string> = {
   patient: "Their own portal only. No staff tools.",
 };
 
+/** Step 47: one line per role on the index; the caveats below open behind View. */
+const ROLE_SUMMARY: { role: Role; line: string }[] = [
+  { role: "super_admin", line: "Everything, including money, the activity log and settings." },
+  { role: "doctor", line: "Writes lab requests, prescriptions and reports. Admits and discharges." },
+  { role: "nurse", line: "Vitals and medication given. Reads the whole clinical record, writes no forms." },
+  { role: "reception", line: "Registers patients and books appointments. Sees balances, never records." },
+  { role: "cashier", line: "Folder fees, payments, receipts and shifts. Nothing clinical." },
+  { role: "pharmacist", line: "Receives stock, dispenses and runs stock takes. Sees prescriptions only." },
+  { role: "patient", line: "Books their own appointments. Nothing else." },
+];
+
 const TIER_CARDS: { role: Role; description: string }[] = [
   { role: "patient", description: "Signs up freely, no code needed. No access to staff tools, patient records, or forms — only their own account." },
   { role: "reception", description: "Front desk. Registers patients and opens their accounts, manages appointments, sees an account's balance (read-only) and changes how it pays. Nothing clinical." },
@@ -74,7 +85,8 @@ const TIER_CARDS: { role: Role; description: string }[] = [
   { role: "super_admin", description: "Everything, plus staff accounts, role changes, access codes, money, settings and permanent deletion." },
 ];
 
-export function UsersRolesView() {
+export function UsersRolesView({ nav }: { nav?: React.ReactNode }) {
+  const [roleDetail, setRoleDetail] = useState<Role | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -223,55 +235,63 @@ export function UsersRolesView() {
   });
 
   return (
-    <div className="space-y-4 p-4 max-w-7xl mx-auto">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
-          <UserCog className="h-6 w-6 text-primary" /> Users &amp; Roles
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Manage every account — patients and hospital staff — and who can do what.
-        </p>
-      </div>
+    <div className="mx-auto max-w-7xl space-y-4">
+      {/* Steps 46–47: Settings' title, its tabs and the account search live in the app bar. */}
+      <PageHeader
+        title="Settings"
+        nav={nav}
+        search={
+          <label className="relative block">
+            <span className="sr-only">Search accounts</span>
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <Input type="text" placeholder="Search by name or email" value={search} onChange={(e) => setSearch(e.target.value)} className="h-9 pl-8 text-[13px]" />
+          </label>
+        }
+      />
 
-      {/* TIER CARDS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        {TIER_CARDS.map(({ role, description }) => (
-          <div key={role} className="rounded-[10px] border border-[#E3E6E4] bg-white p-4 space-y-2 dark:border-border dark:bg-card">
-            <div className="flex items-center justify-between">
-              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${ROLE_BADGE[role]}`}>
-                {role === "super_admin" && <Shield className="h-3 w-3" />}
-                {ROLE_LABEL[role].toUpperCase()}
-              </span>
-              <span className={`text-2xl tabular-nums ${!loading && counts[role] === 0 ? "font-normal text-[#767E7A]" : "font-bold text-foreground"}`}>
-                {loading ? "…" : counts[role]}
-              </span>
-            </div>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">{description}</p>
-          </div>
-        ))}
-      </div>
+      {/* Step 47: what each role does, as a table (one line each; the detail is behind View). */}
+      <section className="overflow-hidden rounded-[10px] border border-[#E3E6E4] bg-white dark:border-border dark:bg-card" aria-label="Roles" data-roles-table>
+        <table className="w-full text-left text-[13px]">
+          <thead className="whitespace-nowrap bg-[#F7F8F7] text-[11px] font-semibold uppercase tracking-wide text-[#767E7A] dark:bg-muted/60 dark:text-muted-foreground">
+            <tr>
+              <th className="col-fit h-8 px-[9px] pl-[14px]">Role</th>
+              <th className="col-fit px-[9px] text-right">Accounts</th>
+              <th className="col-name px-[9px]">What they can do</th>
+              <th className="col-fit pr-[14px]"><span className="sr-only">View</span></th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#EEF0EF] dark:divide-border">
+            {ROLE_SUMMARY.map(({ role, line }) => (
+              <tr key={role} className="h-[45px]">
+                <td className="col-fit px-[9px] pl-[14px]">
+                  <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${ROLE_BADGE[role]}`}>
+                    {role === "super_admin" && <Shield className="h-3 w-3" />}
+                    {ROLE_LABEL[role].toUpperCase()}
+                  </span>
+                </td>
+                <td className={`col-fit px-[9px] text-right tabular-nums ${!loading && counts[role] === 0 ? "font-normal text-[#767E7A]" : "font-semibold text-foreground"}`}>
+                  {loading ? "…" : counts[role]}
+                </td>
+                <td className="col-name truncate px-[9px] text-[#4A524E] dark:text-muted-foreground" title={line}>{line}</td>
+                <td className="col-fit pr-[14px] text-right">
+                  <Button type="button" size="sm" variant="outline" className="h-7 px-2.5 text-[12px]" onClick={() => setRoleDetail(role)} aria-label={`View what ${ROLE_LABEL[role]} can do`}>
+                    View
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
 
-      <AccessCodeCard />
-
-      <div className="rounded-[10px] border border-[#E3E6E4] bg-white p-4 space-y-3 dark:border-border dark:bg-card">
-        {/* docs/UI.md rule 1: one row, title left, control right. */}
-        <div className="flex items-center justify-between gap-3">
-          <h3 className="whitespace-nowrap text-base font-bold text-foreground">All accounts</h3>
-          <div className="relative w-64 min-w-0">
-            <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              type="text"
-              placeholder="Search by name or email"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="h-9 pl-9 text-[13px]"
-              aria-label="Search accounts"
-            />
-          </div>
-        </div>
-
-        {/* Rule 13: filter chips scroll sideways. */}
-        <div className="scrollbar-none flex items-center gap-1.5 overflow-x-auto">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_400px]">
+      <div className="min-w-0 space-y-3 rounded-[10px] border border-[#E3E6E4] bg-white p-4 dark:border-border dark:bg-card">
+        {/* docs/UI.md rule 1: one row, title left, the role chips beside it (rule 13: they scroll sideways). */}
+        <div className="flex items-center gap-3">
+        <h3 className="shrink-0 whitespace-nowrap text-base font-bold text-foreground">
+          All accounts <span className="ml-1 text-[13px] font-semibold tabular-nums text-[#767E7A]">{loading ? "" : users.length}</span>
+        </h3>
+        <div className="scrollbar-none flex min-w-0 items-center gap-1.5 overflow-x-auto">
           {(["all", "review", "patient", ...ROLES.filter((r) => r !== "patient")] as const).map((r) => {
             if (r === "review" && reviewCount === 0) return null;
             const on = roleFilter === r;
@@ -295,6 +315,8 @@ export function UsersRolesView() {
           })}
         </div>
 
+        </div>
+
         {reviewCount > 0 ? (
           // Step 43: the text is ink; only the icon is amber (a sentence in amber is harder to read than what it warns about).
           <p className="flex items-center gap-2 rounded-[10px] border border-[#EBDDB6] bg-[#FDF9EF] px-3 py-2 text-[13px] text-[#4A524E] dark:border-amber-500/30 dark:bg-amber-500/5 dark:text-muted-foreground">
@@ -313,29 +335,34 @@ export function UsersRolesView() {
         ) : (
           // Step 43: the table fits its container (no min-width, no sideways scroll). The account
           // column takes what is left and truncates; Forms, Joined and Last seen go below 820px
-          // before the actions do. Not overflow-hidden, so the REVIEW tooltip can leave the box.
-          <div className="@container rounded-[10px] border border-[#E3E6E4] dark:border-border">
+          // before the actions do.
+          // Step 47: the list scrolls inside its panel so the page fits one screen (the review banner takes ~70px).
+          // A REVIEW tooltip or ⋮ menu on the last row opens inside that scroll area.
+          <div
+            className="@container overflow-y-auto rounded-[10px] border border-[#E3E6E4] dark:border-border"
+            style={{ maxHeight: `max(150px, calc(100vh - ${reviewCount > 0 ? 645 : 575}px))` }}
+          >
             <table className="w-full text-left text-[13px]">
-              <thead className="whitespace-nowrap bg-[#F7F8F7] text-[11px] font-semibold uppercase tracking-wide text-[#767E7A] dark:bg-muted/60 dark:text-muted-foreground">
+              <thead className="sticky top-0 z-10 whitespace-nowrap bg-[#F7F8F7] text-[11px] font-semibold uppercase tracking-wide text-[#767E7A] dark:bg-muted/60 dark:text-muted-foreground">
                 <tr>
-                  <th className="rounded-tl-[10px] px-[9px] py-2 pl-3">Account</th>
-                  <th className="px-[9px] py-2">Role</th>
-                  <th className="px-[9px] py-2">Status</th>
-                  <th className="px-[9px] py-2 @max-[819px]:hidden">Joined</th>
-                  <th className="px-[9px] py-2 @max-[819px]:hidden">Last seen</th>
-                  <th className="px-[9px] py-2 text-right @max-[819px]:hidden">Forms</th>
-                  <th className="rounded-tr-[10px] px-[9px] py-2 pr-3 text-right"><span className="sr-only">Actions</span></th>
+                  <th className="col-name rounded-tl-[10px] px-[9px] py-2 pl-3">Account</th>
+                  <th className="col-fit px-[9px] py-2">Role</th>
+                  <th className="col-fit px-[9px] py-2">Status</th>
+                  <th className="col-fit px-[9px] py-2 @max-[819px]:hidden">Joined</th>
+                  <th className="col-fit px-[9px] py-2 @max-[819px]:hidden">Last seen</th>
+                  <th className="col-fit px-[9px] py-2 text-right @max-[819px]:hidden">Forms</th>
+                  <th className="col-fit rounded-tr-[10px] px-[9px] py-2 pr-3 text-right"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EEF0EF] dark:divide-border">
                 {filteredUsers.map((u) => (
                   // Step 43: no tint on a flagged row; the REVIEW tag is the one signal.
                   <tr key={u.id} className="align-middle hover:bg-[#F7F8F7] dark:hover:bg-muted/30">
-                    <td className="w-full max-w-0 px-[9px] py-[9px] pl-3">
+                    <td className="col-name px-[9px] py-[9px] pl-3">
                       <div className="truncate font-semibold text-foreground" title={u.name}>{u.name}</div>
                       <div className="truncate font-mono text-[12px] text-muted-foreground" title={u.email}>{u.email}</div>
                     </td>
-                    <td className="whitespace-nowrap px-[9px] py-[9px]">
+                    <td className="col-fit px-[9px] py-[9px]">
                       <span className="inline-flex items-center gap-1.5">
                         <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${ROLE_BADGE[u.role]}`}>
                           {u.role === "super_admin" && <Shield className="h-3 w-3" />}
@@ -344,7 +371,7 @@ export function UsersRolesView() {
                         {u.roleReview.length ? <ReviewTag reasons={u.roleReview} /> : null}
                       </span>
                     </td>
-                    <td className="whitespace-nowrap px-[9px] py-[9px]">
+                    <td className="col-fit px-[9px] py-[9px]">
                       {u.status === "deleted" ? (
                         <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#B12121]">
                           <XCircle className="h-3.5 w-3.5" /> Deleted
@@ -359,11 +386,11 @@ export function UsersRolesView() {
                         </span>
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-[9px] py-[9px] text-muted-foreground @max-[819px]:hidden">{formatDate(u.createdAt)}</td>
-                    <td className="whitespace-nowrap px-[9px] py-[9px] text-muted-foreground @max-[819px]:hidden">{u.lastSignInAt ? formatDate(u.lastSignInAt) : "Never"}</td>
+                    <td className="col-fit px-[9px] py-[9px] text-muted-foreground @max-[819px]:hidden">{formatDate(u.createdAt)}</td>
+                    <td className="col-fit px-[9px] py-[9px] text-muted-foreground @max-[819px]:hidden">{u.lastSignInAt ? formatDate(u.lastSignInAt) : "Never"}</td>
                     {/* Rule 8: a zero is grey and lighter. */}
-                    <td className={`px-[9px] py-[9px] text-right tabular-nums @max-[819px]:hidden ${u.formsCount === 0 ? "text-[#767E7A]" : "font-semibold text-foreground"}`}>{u.formsCount}</td>
-                    <td className="whitespace-nowrap px-[9px] py-[9px] pr-3">
+                    <td className={`col-fit px-[9px] py-[9px] text-right tabular-nums @max-[819px]:hidden ${u.formsCount === 0 ? "text-[#767E7A]" : "font-semibold text-foreground"}`}>{u.formsCount}</td>
+                    <td className="col-fit px-[9px] py-[9px] pr-3">
                       <div className="flex items-center justify-end gap-1">
                         {u.status === "deleted" || u.status === "banned" ? (
                           <Button type="button" size="sm" variant="outline" className="h-8 text-xs" disabled={restoringId === u.id} onClick={() => handleRestore(u)}>
@@ -395,6 +422,38 @@ export function UsersRolesView() {
           </div>
         )}
       </div>
+      <AccessCodeCard />
+      </div>
+
+      {/* Step 47: a role's full description, behind View. */}
+      <Dialog open={roleDetail !== null} onOpenChange={(open: boolean) => !open && setRoleDetail(null)}>
+        <DialogContent className="w-[min(480px,95vw)] max-w-none">
+          <DialogHeader>
+            <DialogTitle>{roleDetail ? ROLE_LABEL[roleDetail] : ""}</DialogTitle>
+            <DialogDescription className="text-[13px] leading-relaxed text-[#4A524E] dark:text-muted-foreground">
+              {TIER_CARDS.find((t) => t.role === roleDetail)?.description}
+            </DialogDescription>
+          </DialogHeader>
+          <p className="text-[13px] text-[#4A524E] dark:text-muted-foreground">
+            {roleDetail ? `${counts[roleDetail]} account${counts[roleDetail] === 1 ? "" : "s"} hold this role.` : null}
+          </p>
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={() => setRoleDetail(null)}>
+              Close
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                if (roleDetail) setRoleFilter(roleDetail);
+                setRoleDetail(null);
+              }}
+            >
+              Show these accounts
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* CHANGE ROLE DIALOG (Step 44: a select, the chosen role's line below it; on the rule-18 shell) */}
       <Dialog open={Boolean(roleTarget)} onOpenChange={(open: boolean) => !open && setRoleTarget(null)}>

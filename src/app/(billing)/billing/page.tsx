@@ -10,6 +10,7 @@ import { ARRANGEMENT_LABELS } from "@/lib/payment-arrangement";
 import { cn } from "@/lib/utils";
 import { SchemeChip } from "@/components/patients/scheme-chip";
 import { BillingSearch } from "@/components/billing/billing-search";
+import { PageHeader } from "@/components/layout/page-header";
 
 export const metadata: Metadata = { title: "Billing | Garden City Specialist Hospital" };
 export const dynamic = "force-dynamic";
@@ -54,19 +55,20 @@ export default async function BillingPage(props: { searchParams: Promise<Record<
 
   return (
     <div className="mx-auto max-w-7xl space-y-4 text-[#141917] dark:text-foreground">
-      {/* Rule 1: one row, title left, the control right. Rule 2: one line under the title. */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight">Billing</h1>
-          <p className="truncate text-sm text-[#4A524E] dark:text-muted-foreground">Every account with a balance, whoever settles it.</p>
-        </div>
-        <a
-          href={`/api/billing/export${billingQuery(filter)}`}
-          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[10px] border border-[#E3E6E4] bg-white px-3 text-sm font-medium hover:bg-[#F7F8F7] dark:border-border dark:bg-card dark:hover:bg-muted"
-        >
-          <Download className="h-4 w-4" aria-hidden /> Export to Excel
-        </a>
-      </div>
+      {/* Step 46: the heading, search and export live in the app bar. */}
+      <PageHeader
+        title="Billing"
+        count={list.count}
+        search={<BillingSearch initial={filter.q} />}
+        actions={
+          <a
+            href={`/api/billing/export${billingQuery(filter)}`}
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[10px] border border-[#E3E6E4] bg-white px-3 text-sm font-medium hover:bg-[#F7F8F7] dark:border-border dark:bg-card dark:hover:bg-muted"
+          >
+            <Download className="h-4 w-4" aria-hidden /> Export to Excel
+          </a>
+        }
+      />
 
       {summary && figures ? (
         nothingOwed ? (
@@ -97,8 +99,7 @@ export default async function BillingPage(props: { searchParams: Promise<Record<
         )
       ) : null}
 
-      <div className={cn(PANEL, "min-w-0 space-y-2.5 p-[14px]")}>
-        <BillingSearch initial={filter.q} />
+      <div className={cn(PANEL, "min-w-0 p-[14px]")}>
         <div className="flex flex-col gap-1.5">
           {GROUPS.map((g) => (
             // Rule 13: chips scroll sideways rather than wrap.
@@ -138,17 +139,17 @@ export default async function BillingPage(props: { searchParams: Promise<Record<
         {list.rows.length === 0 ? (
           <p className="px-4 py-3 text-sm text-[#4A524E] dark:text-muted-foreground">No account matches these filters.</p>
         ) : (
-          <div className="overflow-x-auto">
-            {/* Rule 4: a table, 44px rows, 13px text, 9px cell padding. */}
-            <table className="w-full min-w-[820px] text-left text-[13px]">
+          <div>
+            {/* Rule 4: a table, 44px rows, 13px text, 9px cell padding. Rule 19: only the account name shrinks. */}
+            <table className="w-full text-left text-[13px]">
               <thead className="border-b border-[#E3E6E4] bg-[#F7F8F7] dark:border-border dark:bg-muted/50">
                 <tr className={LABEL}>
-                  <th className="px-[9px] py-2 pl-4">Hospital no</th>
-                  <th className="px-[9px] py-2">Account name</th>
-                  <th className="px-[9px] py-2">Cover</th>
-                  <th className="px-[9px] py-2 text-right">Members</th>
-                  <th className="px-[9px] py-2">Last activity</th>
-                  <th className="px-[9px] py-2 pr-4 text-right">Balance</th>
+                  <th className="col-fit px-[9px] py-2 pl-4">Hospital no</th>
+                  <th className="col-name px-[9px] py-2">Account name</th>
+                  <th className="col-fit px-[9px] py-2">Cover</th>
+                  <th className="col-fit px-[9px] py-2 text-right">Members</th>
+                  <th className="col-fit px-[9px] py-2">Last activity</th>
+                  <th className="col-fit px-[9px] py-2 pr-4 text-right">Balance</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EEF0EF] dark:divide-border">
@@ -157,27 +158,27 @@ export default async function BillingPage(props: { searchParams: Promise<Record<
                   const cell = "block py-[9px] leading-[26px]";
                   return (
                     <tr key={r.id} className="h-11 hover:bg-[#F7F8F7] dark:hover:bg-muted/50" data-account={r.hospitalNo}>
-                      <td className="whitespace-nowrap px-[9px] pl-4 font-mono text-xs">
+                      <td className="col-fit px-[9px] pl-4 font-mono text-xs">
                         <Link href={href} className={cn(cell, "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring")}>{r.hospitalNo}</Link>
                       </td>
-                      <td className="max-w-[340px] px-[9px]">
+                      <td className="col-name px-[9px]">
                         <Link href={href} tabIndex={-1} className={cn(cell, "truncate font-semibold")}>
                           {r.displayName}
                           {r.holderName && r.holderName !== r.displayName ? <span className="font-normal text-[#4A524E] dark:text-muted-foreground"> · {r.holderName}</span> : null}
                         </Link>
                       </td>
-                      <td className="px-[9px]">
+                      <td className="col-fit px-[9px]">
                         <Link href={href} tabIndex={-1} className={cn(cell, "flex items-center")}><SchemeChip arrangement={r.cover} /></Link>
                       </td>
-                      <td className="px-[9px] text-right tabular-nums">
+                      <td className="col-fit px-[9px] text-right tabular-nums">
                         <Link href={href} tabIndex={-1} className={cell}>{r.members}</Link>
                       </td>
-                      <td className="whitespace-nowrap px-[9px] text-[#4A524E] dark:text-muted-foreground">
+                      <td className="col-fit px-[9px] text-[#4A524E] dark:text-muted-foreground">
                         <Link href={href} tabIndex={-1} className={cell}>{formatDate(r.lastActivity)}</Link>
                       </td>
                       <td
                         className={cn(
-                          "whitespace-nowrap px-[9px] pr-4 text-right tabular-nums",
+                          "col-fit px-[9px] pr-4 text-right tabular-nums",
                           r.balanceKobo > 0 ? "font-semibold text-[#B12121] dark:text-rose-400" : r.balanceKobo < 0 ? "font-medium text-[#086639] dark:text-emerald-400" : ZERO,
                         )}
                       >

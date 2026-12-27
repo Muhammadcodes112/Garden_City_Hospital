@@ -11,6 +11,8 @@ import { CashMetricsView } from "@/components/admin/cash-metrics-view";
 import { BillingMetricsView } from "@/components/admin/billing-metrics-view";
 import { UsersRolesView } from "@/components/admin/users-roles-view";
 import { cn } from "@/lib/utils";
+import { PageHeader } from "@/components/layout/page-header";
+import { HEADER_TAB, HEADER_TAB_OFF, HEADER_TAB_ON } from "@/components/layout/header-tab";
 
 export const metadata: Metadata = { title: "Settings | Garden City Specialist Hospital" };
 export const dynamic = "force-dynamic";
@@ -23,7 +25,7 @@ const TABS = [
 
 type TabId = (typeof TABS)[number]["id"];
 
-async function ActivityTab() {
+async function ActivityTab({ nav }: { nav: React.ReactNode }) {
   // Load initial signals, filter meta, and first 50 events in parallel
   const [signals, filterMeta, eventsRes] = await Promise.all([
     getActivitySignals(),
@@ -39,6 +41,7 @@ async function ActivityTab() {
       initialEvents={eventsRes.items}
       initialHasMore={eventsRes.hasMore}
       initialNextCursor={eventsRes.nextCursor}
+      nav={nav}
     />
   );
 }
@@ -48,25 +51,18 @@ export default async function SettingsPage(props: { searchParams: Promise<{ tab?
   const { tab: requested } = await props.searchParams;
   const tab: TabId = TABS.some((t) => t.id === requested) ? (requested as TabId) : "users";
 
+  // Step 47: the three tabs sit in the app bar, beside the title.
+  const nav = TABS.map((t) => (
+    <Link key={t.id} href={`/settings?tab=${t.id}`} aria-current={tab === t.id ? "page" : undefined} className={cn(HEADER_TAB, tab === t.id ? HEADER_TAB_ON : HEADER_TAB_OFF)}>
+      {t.label}
+    </Link>
+  ));
+
   return (
     <div className="space-y-4">
-      <div className="mx-auto flex max-w-7xl items-center gap-1 overflow-x-auto rounded-lg bg-muted/60 p-1 text-sm font-semibold">
-        {TABS.map((t) => (
-          <Link
-            key={t.id}
-            href={`/settings?tab=${t.id}`}
-            className={cn(
-              "whitespace-nowrap rounded-md px-4 py-2 transition-all",
-              tab === t.id ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {t.label}
-          </Link>
-        ))}
-      </div>
-
-      {tab === "users" ? <UsersRolesView /> : tab === "activity" ? <ActivityTab /> : (
+      {tab === "users" ? <UsersRolesView nav={nav} /> : tab === "activity" ? <ActivityTab nav={nav} /> : (
         <div className="space-y-8">
+          <PageHeader title="Settings" nav={nav} />
           <CashMetricsView />
           <BillingMetricsView />
         </div>

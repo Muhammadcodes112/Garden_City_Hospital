@@ -1,5 +1,6 @@
 "use client";
 
+import { PageHeader } from "@/components/layout/page-header";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -42,13 +43,16 @@ export function MedicationRound({ doses, date }: { doses: WardDose[]; date: stri
 
   return (
     <div className="mx-auto max-w-[1400px] space-y-4">
-      <div className="flex items-baseline justify-between gap-3">
-        <h1 className="text-[20px] font-bold tracking-tight text-[#141917] dark:text-foreground">Medication</h1>
-        <p className={`text-[13px] ${MUTED}`}>
-          {open ? `${open} due now` : "Nothing due now"}
-          {overdue ? <span style={{ color: ATTENTION }}> · {overdue} overdue</span> : null}
-        </p>
-      </div>
+      <PageHeader
+        title="Medication"
+        count={sorted.length}
+        actions={
+          <p className={`text-[13px] ${MUTED}`}>
+            {open ? `${open} due now` : "Nothing due now"}
+            {overdue ? <span style={{ color: ATTENTION }}> · {overdue} overdue</span> : null}
+          </p>
+        }
+      />
       <Panel title="Today's doses" count={sorted.length}>
         {sorted.length === 0 ? (
           <Empty>No one on the ward has a dose scheduled today.</Empty>

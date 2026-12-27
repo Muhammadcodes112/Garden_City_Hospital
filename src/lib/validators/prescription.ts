@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { stripDoctorTitle } from "@/lib/doctor-title";
 import { doctorSignatureSchema } from "@/lib/validators/lab-request";
 
 export const DOSAGE_FORMS = [
@@ -47,7 +48,8 @@ export const prescriptionItemSchema = z.object({
 export const prescriptionDataSchema = z.object({
   items: z.array(prescriptionItemSchema).default([]),
   clinicalNotes: z.string().optional().default(""),
-  prescriberName: z.string().optional().default(""),
+  // Step 47: stored without a title; shown with one (src/lib/doctor-title.ts).
+  prescriberName: z.string().optional().default("").transform(stripDoctorTitle),
   prescriberSignature: doctorSignatureSchema.optional(),
   prescriberDate: z.string().optional().default(""),
   pharmacistName: z.string().optional().default(""),
@@ -72,7 +74,7 @@ export const prescriptionCompleteSchema = prescriptionDataSchema.extend({
           "Each prescription item must have a Drug Name, Dose, and Frequency filled in",
       },
     ),
-  prescriberName: z.string().min(1, "Prescriber name is required"),
+  prescriberName: z.string().min(1, "Prescriber name is required").transform(stripDoctorTitle),
 });
 
 export function defaultPrescriptionData(): PrescriptionData {

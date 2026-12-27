@@ -234,3 +234,11 @@ body {
 .sidebar-nav:hover::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.22);
 }
+
+/* docs/UI.md rule 19 (Step 46): in a table exactly one column shrinks (col-name, with its
+   text truncating); actions and short values fit their content; a status column has a
+   fixed width sized to its longest real value ("Admitted · Paediatrics"). Not called
+   .flex/.fit: .flex is Tailwind's. */
+:is(th, td).col-fit { width: 1%; white-space: nowrap; }
+:is(th, td).col-status { width: 176px; max-width: 176px; }
+:is(th, td).col-name { max-width: 0; }

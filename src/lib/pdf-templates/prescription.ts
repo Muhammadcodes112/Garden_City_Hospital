@@ -4,6 +4,7 @@ import { HOSPITAL_STAMP_CSS, hospitalStampHtml } from "@/lib/pdf-templates/stamp
 import { formatDate } from "@/lib/date";
 import type { LabPdfPatient } from "@/lib/pdf-templates/lab-request";
 import type { PrescriptionData, PrescriptionItem } from "@/lib/validators/prescription";
+import { withDoctorTitle } from "@/lib/doctor-title";
 
 const BRAND = {
   black: "#101010",
@@ -339,7 +340,7 @@ export function prescriptionPdfHtml(opts: {
       <div class="footer-row">
         <div class="field">
           <span class="label">Prescriber's Name:</span>
-          <span class="value">${escapeHtml(data.prescriberName || "")}</span>
+          <span class="value">${escapeHtml(withDoctorTitle(data.prescriberName))}</span>
           <span class="line"></span>
         </div>
         <div class="field" style="max-width: 260px; margin-left: 20px;">

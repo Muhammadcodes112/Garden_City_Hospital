@@ -316,7 +316,7 @@ async function superAdmin(): Promise<RoleDashboard> {
   const decisions: Decision[] = [
     ...staff.flatMap((u) => {
       const reasons = reasonsFor(u, signals);
-      return reasons.length ? [{ key: `r-${u.id}`, kind: "Role", text: `${u.name} (${roleLabel(u.role)}): ${reasons[0]}`, href: "/users" }] : [];
+      return reasons.length ? [{ key: `r-${u.id}`, kind: "Role", text: `${u.name} (${roleLabel(u.role)}): ${reasons[0]}`, href: "/settings?tab=users" }] : [];
     }),
     ...bills.map((b) => ({ key: `b-${b.id}`, kind: "Bill", text: `Bill Nº ${String(b.billNo).padStart(6, "0")} for ${b.name} awaits approval`, href: "/admissions" })),
     ...stockAlerts(rows).low.map((l) => ({ key: `d-${l.id}`, kind: "Stock", text: `${l.name}: ${l.onHand} on hand, reorder at ${l.reorderLevel}`, href: "/pharmacy" })),

@@ -7,6 +7,7 @@ import {
   type MedicalReportData,
 } from "@/lib/validators/medical-report";
 import { HospitalStamp } from "@/components/forms/hospital-stamp";
+import { withDoctorTitle } from "@/lib/doctor-title";
 
 type Props = {
   patient: PatientFields;
@@ -150,7 +151,7 @@ export function MedicalReportLetterheadPreview({ patient, data, isDraft }: Props
               <div className="h-8"></div>
             )}
             <div className="font-bold text-slate-900 text-[11px]">
-              {data.doctorName || "Dr. Medical Officer"}
+              {withDoctorTitle(data.doctorName) || "Dr. Medical Officer"}
             </div>
             <div className="text-[9px] text-slate-600">
               {data.doctorDesignation || "Medical Officer"}

@@ -6,6 +6,7 @@ import {
   MEDICAL_REPORT_SECTIONS,
   type MedicalReportData,
 } from "@/lib/validators/medical-report";
+import { withDoctorTitle } from "@/lib/doctor-title";
 
 function escapeHtml(s: string) {
   if (!s) return "";
@@ -392,7 +393,7 @@ export function medicalReportPdfHtml(opts: {
       ${hospitalStampHtml("right: 0; top: -70px;")}
       <div class="doctor-box">
         ${signatureHtml(data.doctorSignature)}
-        <div class="doctor-name">${escapeHtml(data.doctorName || "Dr. Medical Officer")}</div>
+        <div class="doctor-name">${escapeHtml(withDoctorTitle(data.doctorName) || "Dr. Medical Officer")}</div>
         <div class="doctor-title">${escapeHtml(data.doctorDesignation || "Medical Officer")}</div>
       </div>
       ${

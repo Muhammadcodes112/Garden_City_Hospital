@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { stripDoctorTitle } from "@/lib/doctor-title";
 
 export const sectionContentSchema = z.object({
   enabled: z.boolean().default(true),
@@ -45,7 +46,7 @@ export const medicalReportDataSchema = z.object({
       currentConditionPrognosis: { enabled: true, content: "" },
       recommendations: { enabled: true, content: "" },
     }),
-  doctorName: z.string().default(""),
+  doctorName: z.string().default("").transform(stripDoctorTitle),
   doctorDesignation: z.string().default("Medical Officer"),
   doctorSignature: z
     .object({

@@ -7,6 +7,7 @@ import { HOSPITAL_NAME } from "@/lib/brand";
 import { isCashierDbConfigured } from "@/db/cashier";
 import { MessagesPollProvider } from "@/hooks/use-messages-poll";
 import { CashierMessagesLink } from "@/components/cashier/messages-link";
+import { PageHeaderProvider, PageHeaderSlot } from "@/components/layout/page-header";
 
 /**
  * In production the cashier area must run on the restricted cashier_app login
@@ -55,6 +56,7 @@ export default async function CashierLayout({ children }: { children: React.Reac
   // only <main> (or the desk's own lists inside it) scrolls.
   return (
     <MessagesPollProvider>
+    <PageHeaderProvider dark>
     <div className="flex h-dvh flex-col overflow-hidden bg-background">
       <header className="shrink-0 bg-brand-black text-white">
         <div className="flex h-14 items-center gap-3 px-3 sm:px-5">
@@ -67,6 +69,8 @@ export default async function CashierLayout({ children }: { children: React.Reac
           </div>
           {/* The cashier desk portals its shift fields and actions in here. */}
           <div id="cashier-bar" className="flex min-w-0 flex-1 items-center" />
+          {/* Step 47: other cashier-area pages (the super admin's shifts view) put their heading here. */}
+          <PageHeaderSlot className="flex min-w-0 items-center gap-3 empty:hidden" />
           <div className="flex shrink-0 items-center gap-3">
             {/* Step 42: a cashier never admits anyone; messages is what she needs one click away. */}
             <CashierMessagesLink />
@@ -84,6 +88,7 @@ export default async function CashierLayout({ children }: { children: React.Reac
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto p-2 sm:p-3">{notConfigured ? <SetupNotice isSuperAdmin={role === "super_admin"} /> : children}</main>
     </div>
+    </PageHeaderProvider>
     </MessagesPollProvider>
   );
 }
