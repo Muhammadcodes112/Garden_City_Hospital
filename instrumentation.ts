@@ -16,15 +16,21 @@ export async function register() {
  * admins (Step 48, src/lib/error-report.ts). Redirects, 404s and refusals are not errors.
  */
 export const onRequestError: Instrumentation.onRequestError = async (err, request, context) => {
-  if (process.env.NEXT_RUNTIME !== "nodejs") {
-    Sentry.captureRequestError(err, request, context);
-    return;
-  }
-  const { alreadyReported, isControlFlow, reportError } = await import("@/lib/error-report");
-  if (alreadyReported(err) || isControlFlow(err)) return;
+  // Sentry first, with nothing before it that can fail: the error must reach Sentry
+  // even if the reporter below can't load. Redirects, 404s and refusals are skipped.
+  const digest = typeof err === "object" && err !== null && "digest" in err ? String((err as { digest: unknown }).digest) : "";
+  if (digest.startsWith("NEXT_")) return;
+  if (typeof err === "object" && err !== null && Symbol.for("gch.error-reported") in err) return; // a payment alert already sent it
   Sentry.withScope((scope) => {
     scope.setTag("kind", "server");
     Sentry.captureRequestError(err, request, context);
   });
-  await reportError(err, { kind: "server", route: context.routePath || request.path, sentAlready: true });
+  if (process.env.NEXT_RUNTIME !== "nodejs") return;
+  try {
+    const { reportError } = await import("@/lib/error-report");
+    await reportError(err, { kind: "server", route: context.routePath || request.path, sentAlready: true });
+  } catch (e) {
+    // Shows in the Vercel logs: the error log and alert email failed, Sentry already has it.
+    console.error("[onRequestError] could not log or email this error:", e instanceof Error ? `${e.name}: ${e.message}` : e);
+  }
 };

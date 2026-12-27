@@ -178,7 +178,8 @@ Sentry.init({
   // Wiring.
   const inst = read("instrumentation.ts");
   check("unhandled server errors reported", /onRequestError/.test(inst) && /reportError\(err, \{ kind: "server"/.test(inst));
-  check("control flow (404, redirect, 403) skipped", /isControlFlow/.test(inst));
+  check("control flow (404, redirect, 403) skipped", /digest\.startsWith\("NEXT_"\)/.test(inst));
+  check("Sentry is called before anything that can fail", inst.indexOf("captureRequestError") < inst.indexOf('await import("@/lib/error-report")') && /console\.error\("\[onRequestError\]/.test(inst));
   check("client ignores network blips", /Failed to fetch/.test(read("instrumentation-client.ts")));
   for (const f of ["sentry.server.config.ts", "sentry.edge.config.ts", "instrumentation-client.ts"]) {
     const s = read(f);
