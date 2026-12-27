@@ -2,6 +2,7 @@ import "server-only";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import * as schema from "./schema";
+import { alertOnFailedTransactions } from "./alert-on-failure";
 
 /**
  * Connection for everything in the cashier area, logged in as the
@@ -42,6 +43,6 @@ export function getCashierDb() {
     globalForCashierDb.cashierConn ??
     postgres(connectionString(), { prepare: false, max: 5, idle_timeout: 20, connect_timeout: 10 });
   if (process.env.NODE_ENV !== "production") globalForCashierDb.cashierConn = client;
-  cached = drizzle(client, { schema });
+  cached = alertOnFailedTransactions(drizzle(client, { schema }));
   return cached;
 }

@@ -1,5 +1,6 @@
 import { requireRole } from "@/lib/authz";
 import { PatientHeader } from "@/components/patient/patient-header";
+import { SentryRole } from "@/components/layout/sentry-role";
 
 // Deliberately separate from (staff)/layout.tsx's AppShell: a patient must
 // never load the staff shell (nav links to patient records, messages,
@@ -13,6 +14,7 @@ export default async function PatientLayout({
 
   return (
     <div className="flex min-h-screen flex-col bg-background">
+      <SentryRole role="patient" />
       <PatientHeader
         userName={session.user.name ?? session.user.email}
         userEmail={session.user.email}

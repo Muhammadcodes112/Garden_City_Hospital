@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { useMessagesPoll } from "@/hooks/use-messages-poll";
 import { ROLE_LABELS } from "./nav-items";
 import type { SidebarData } from "@/lib/sidebar";
+import { SentryRole } from "@/components/layout/sentry-role";
 
 export function AppShell({
   userName,
@@ -54,6 +55,7 @@ export function AppShell({
 
   return (
     <div className="min-h-screen bg-background lg:flex">
+      <SentryRole role={sidebar.role} />
       {/* Desktop sidebar, from lg up: a sticky column. The brand and the user block never scroll; the links scroll only if they must. */}
       <aside className="sticky top-0 z-30 hidden h-screen w-[234px] flex-none flex-col border-r border-border bg-brand-black lg:flex">
         <div className="flex-none px-4 pb-3 pt-4">

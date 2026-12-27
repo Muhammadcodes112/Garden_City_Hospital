@@ -47,6 +47,7 @@ import { emailProvider } from "@/lib/notifications/email";
 import { formatReceiptNo, type PaymentMode } from "@/lib/validators/cashier";
 import type { PatientScheme } from "@/lib/patient-scheme";
 import { schemeForArrangement, type PaymentArrangement } from "@/lib/payment-arrangement";
+import { withPaymentAlert } from "@/lib/error-report";
 
 // Everything here runs through getCashierDb() — the restricted cashier_app
 // Postgres role — so patients/user can only ever be read via the explicit
@@ -706,7 +707,9 @@ export async function getDeskAccount(accountId: string): Promise<AccountSummary 
 export async function postSaleToAccount(input: unknown): Promise<{ success: true; hospitalNo: string; totalKobo: number; stockWarnings: string[] } | Fail> {
   const session = await requireCan("cashier.desk");
   const role = session.role as "cashier" | "super_admin";
-  const res = await postSaleToAccountAs({ id: session.user.id, name: session.user.name, role }, input);
+  const res = await withPaymentAlert({ route: "action: postSaleToAccount", role }, () =>
+    postSaleToAccountAs({ id: session.user.id, name: session.user.name, role }, input),
+  );
   return res.status === 200
     ? { success: true, hospitalNo: res.body.hospitalNo, totalKobo: res.body.totalKobo, stockWarnings: res.body.stockWarnings }
     : { success: false, error: res.body.error };
@@ -716,7 +719,9 @@ export async function postSaleToAccount(input: unknown): Promise<{ success: true
 export async function recordAccountPayment(input: unknown): Promise<{ success: true; receiptId: string; receiptNo: string } | Fail> {
   const session = await requireCan("cashier.desk");
   const role = session.role as "cashier" | "super_admin";
-  const res = await recordAccountPaymentAs({ id: session.user.id, name: session.user.name, role }, input);
+  const res = await withPaymentAlert({ route: "action: recordAccountPayment", role }, () =>
+    recordAccountPaymentAs({ id: session.user.id, name: session.user.name, role }, input),
+  );
   return res.status === 200 ? { success: true, ...res.body } : { success: false, error: res.body.error };
 }
 

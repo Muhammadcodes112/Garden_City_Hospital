@@ -1,30 +1,22 @@
 import { NextResponse } from "next/server";
-import { sql } from "drizzle-orm";
-import { db } from "@/db";
-import packageJson from "../../../../package.json";
 import { publicRoute } from "@/lib/authz";
+import { databaseAnswers } from "@/lib/error-report";
 
 export const dynamic = "force-dynamic";
 
-/** Unauthenticated on purpose — uptime monitors need to hit this without credentials. Never returns patient data or connection details. */
+/**
+ * Step 48: what the uptime monitor polls (docs/RUNBOOK.md). Unauthenticated on
+ * purpose; returns no data and no connection details. It runs a real query: a
+ * page that renders while Postgres is down is not healthy. A database that
+ * doesn't answer within 8 seconds counts as down: long enough for an idle Neon
+ * compute to wake (a few seconds), short of the monitor's own 30-second timeout,
+ * so a failure is a clean 503 within one request.
+ */
 export async function GET() {
   publicRoute("uptime check: no data");
-  let database: "connected" | "disconnected" = "disconnected";
-  try {
-    await db.execute(sql`SELECT 1`);
-    database = "connected";
-  } catch {
-    database = "disconnected";
-  }
-
-  const status = database === "connected" ? "ok" : "error";
+  const db = await databaseAnswers(8000);
   return NextResponse.json(
-    {
-      status,
-      database,
-      version: packageJson.version,
-      timestamp: new Date().toISOString(),
-    },
-    { status: status === "ok" ? 200 : 503 },
+    { ok: db, db, time: new Date().toISOString() },
+    { status: db ? 200 : 503, headers: { "Cache-Control": "no-store" } },
   );
 }

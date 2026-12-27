@@ -1,4 +1,5 @@
 import * as Sentry from "@sentry/nextjs";
+import type { Instrumentation } from "next";
 
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
@@ -9,4 +10,21 @@ export async function register() {
   }
 }
 
-export const onRequestError = Sentry.captureRequestError;
+/**
+ * Every unhandled server error (pages, route handlers, server actions, proxy) goes to
+ * Sentry; on Node it is also logged for Settings → Errors and emailed to the super
+ * admins (Step 48, src/lib/error-report.ts). Redirects, 404s and refusals are not errors.
+ */
+export const onRequestError: Instrumentation.onRequestError = async (err, request, context) => {
+  if (process.env.NEXT_RUNTIME !== "nodejs") {
+    Sentry.captureRequestError(err, request, context);
+    return;
+  }
+  const { alreadyReported, isControlFlow, reportError } = await import("@/lib/error-report");
+  if (alreadyReported(err) || isControlFlow(err)) return;
+  Sentry.withScope((scope) => {
+    scope.setTag("kind", "server");
+    Sentry.captureRequestError(err, request, context);
+  });
+  await reportError(err, { kind: "server", route: context.routePath || request.path, sentAlready: true });
+};

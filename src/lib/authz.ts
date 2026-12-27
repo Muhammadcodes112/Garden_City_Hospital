@@ -1,4 +1,5 @@
 import "server-only";
+import * as Sentry from "@sentry/nextjs";
 import { forbidden, unauthorized } from "next/navigation";
 import { getSession } from "@/lib/session";
 import { STAFF_ROLES, allows, type Action, type Role, type StaffRole } from "@/lib/permissions";
@@ -26,7 +27,10 @@ type SessionUser = Session["user"] & {
 };
 
 function roleOf(session: Session): Role {
-  return ((session.user as SessionUser).role ?? "patient") as Role;
+  const role = ((session.user as SessionUser).role ?? "patient") as Role;
+  // Step 48: every Sentry event from this request says which role hit it (never who).
+  Sentry.setTag("role", role);
+  return role;
 }
 
 /** Signed in, not banned, not deleted. Internal: callers state a role with requireRole / requireCan. */

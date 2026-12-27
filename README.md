@@ -176,5 +176,7 @@ or the real replacement database (disaster recovery).
 - **docs/DATA.md** — what personal data this system stores, where it's
   hosted, who can access it, how long each category is kept, and how a
   record is permanently deleted. Needed for NDPA compliance review.
-- **`/api/health`** — unauthenticated endpoint an uptime monitor can poll;
-  returns database connectivity and the app's version.
+- **docs/RUNBOOK.md** — uptime monitor, Sentry and alert emails: where the
+  logins are, how to test the alarms, and what to do when something is down.
+- **`/api/health`** — unauthenticated endpoint the uptime monitor polls;
+  `{ ok, db, time }`, 503 when the database doesn't answer within 8 seconds.

@@ -8,6 +8,7 @@ import { isCashierDbConfigured } from "@/db/cashier";
 import { MessagesPollProvider } from "@/hooks/use-messages-poll";
 import { CashierMessagesLink } from "@/components/cashier/messages-link";
 import { PageHeaderProvider, PageHeaderSlot } from "@/components/layout/page-header";
+import { SentryRole } from "@/components/layout/sentry-role";
 
 /**
  * In production the cashier area must run on the restricted cashier_app login
@@ -56,6 +57,7 @@ export default async function CashierLayout({ children }: { children: React.Reac
   // only <main> (or the desk's own lists inside it) scrolls.
   return (
     <MessagesPollProvider>
+    <SentryRole role={role} />
     <PageHeaderProvider dark>
     <div className="flex h-dvh flex-col overflow-hidden bg-background">
       <header className="shrink-0 bg-brand-black text-white">

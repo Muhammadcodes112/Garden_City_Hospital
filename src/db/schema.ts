@@ -1216,3 +1216,25 @@ export const expenses = pgTable(
   },
   (table) => [index("expenses_date_idx").on(table.expenseDate)],
 );
+
+// ---------------------------------------------------------------------------
+// Step 48: the errors the super admin sees under Settings → Errors. Only the
+// shape of each error (src/lib/sentry-scrub.ts shapeMessage), never patient
+// data; Sentry holds the stack traces. scripts/migrate-step48.ts creates it.
+// ---------------------------------------------------------------------------
+
+export const appErrors = pgTable(
+  "app_errors",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+    // server | payment | transaction | test
+    kind: text("kind").notNull(),
+    route: text("route"),
+    role: text("role"),
+    message: text("message").notNull(),
+    sentryEventId: text("sentry_event_id"),
+    emailedAt: timestamp("emailed_at", { withTimezone: true }),
+  },
+  (table) => [index("app_errors_occurred_at_idx").on(table.occurredAt.desc())],
+);
