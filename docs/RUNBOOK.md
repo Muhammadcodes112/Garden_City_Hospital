@@ -7,7 +7,7 @@ There are three alarms, each catching a different kind of failure:
 
 | What | Catches | Who hears |
 |---|---|---|
-| **Uptime monitor** (UptimeRobot) | The whole site is down, or the database is down | Email after 2 failed checks (10 minutes) |
+| **Uptime monitor** (Sentry) | The whole site is down, or the database is down | Email after 2 failed checks (10 minutes) |
 | **Sentry** | Errors inside the app: a page that crashes, a button that fails | Sentry's own alert emails, to whoever is a member of the Sentry project |
 | **The app's own alert emails** | A crash on the server, a payment or receipt that failed to save, a database transaction that failed | Every super admin, at most one email per kind every 15 minutes |
 
@@ -30,7 +30,6 @@ That page needs no Sentry account.
 
 | Service | URL | Account email | Password is kept in | Owner |
 |---|---|---|---|---|
-| UptimeRobot | https://uptimerobot.com | _to fill in_ | _to fill in_ | _to fill in_ |
 | Sentry | https://sentry.io | _to fill in_ | _to fill in_ | _to fill in_ |
 | Resend (sends the alert emails) | https://resend.com | _to fill in_ | _to fill in_ | _to fill in_ |
 | Vercel (hosting, environment variables) | https://vercel.com | _to fill in_ | _to fill in_ | _to fill in_ |
@@ -41,33 +40,22 @@ not depend on one person being reachable.
 
 ---
 
-## Uptime monitor (UptimeRobot, free plan)
+## Uptime monitor (Sentry, free plan)
 
-The monitor opens `https://<the app's address>/api/health` every 5 minutes.
-That address runs a real database query and answers:
+Sentry opens `https://gardencityhospital.vercel.app/api/health` every 5 minutes,
+from different regions in turn. That address runs a real database query and answers:
 
 - `200` and `{"ok":true,"db":true,"time":"…"}`: healthy.
 - `503` and `{"ok":false,"db":false,…}`: the app is running but the database
   did not answer within 8 seconds. Patients can't be looked up or billed.
-- No answer, or any other code: the app itself is down.
+- No answer within 30 seconds, or any other code: the app itself is down.
 
-### Setting it up (once)
+Two failed checks in a row (10 minutes) open a downtime issue in Sentry, and the
+alert "Send a notification for high priority issues" emails the organization's
+members. One good check resolves it. The free plan includes one uptime monitor.
 
-1. Sign up at https://uptimerobot.com with a shared hospital email address,
-   not a personal one. Record it in the table above.
-2. **Add New Monitor**:
-   - Monitor type: **HTTP(s)**
-   - Friendly name: `Garden City Hospital`
-   - URL: `https://<the app's address>/api/health`
-   - Monitoring interval: **5 minutes**
-3. Under alerting, choose the email contact(s) and set it to notify
-   **after 2 consecutive failures** (UptimeRobot calls this the alert delay
-   or "notify after X failures"; on the free plan, 2 checks = 10 minutes).
-   Add every super admin's email as an alert contact.
-4. Optional: in the monitor's advanced settings, require the response to
-   contain the keyword `"ok":true`. Then a 200 page that somehow says
-   `false` also counts as down.
-5. Save, then click **Test notification** and make sure the email arrives.
+To see or change it: Sentry → **Monitors** → **Uptime** → "Garden City Hospital
+health". If the site's address changes, edit the URL there.
 
 ---
 
@@ -148,7 +136,8 @@ Sign in as a super admin, then open:
 2. `…/api/admin/test-error?kind=payment` → the same, as a failed payment.
    (A second test within 15 minutes of the same kind sends no email: that's
    the rate limit, not a failure.)
-3. For the uptime monitor: UptimeRobot's **Test notification** button.
+3. The uptime monitor can't be tested without taking the site down. Check it is
+   running: Sentry → Monitors → Uptime should show recent green checks.
 
 ---
 
