@@ -176,7 +176,10 @@ Sentry.init({
   check("an app-thrown refusal does not alert", !isDatabaseFailure(new Error("Patient portion not posted")));
 
   // Wiring.
-  const inst = read("instrumentation.ts");
+  // With a src/ folder Next 16 only registers src/instrumentation.ts; a root copy still
+  // compiles locally but is left out of the deployed functions, so it never runs on Vercel.
+  check("instrumentation.ts is in src/, where Next looks for it", existsSync("src/instrumentation.ts") && !existsSync("instrumentation.ts"));
+  const inst = read("src/instrumentation.ts");
   check("unhandled server errors reported", /onRequestError/.test(inst) && /reportError\(err, \{ kind: "server"/.test(inst));
   check("control flow (404, redirect, 403) skipped", /digest\.startsWith\("NEXT_"\)/.test(inst));
   check("Sentry is called before anything that can fail", inst.indexOf("captureRequestError") < inst.indexOf('await import("@/lib/error-report")') && /console\.error\("\[onRequestError\]/.test(inst));

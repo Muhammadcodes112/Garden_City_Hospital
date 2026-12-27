@@ -10,7 +10,7 @@ import { shapeMessage } from "@/lib/sentry-scrub";
  * Step 48: what the super admins hear about. Every report goes to Sentry (scrubbed
  * in beforeSend), into app_errors for Settings → Errors, and, for these kinds, an
  * email to every super admin, at most one per kind per 15 minutes:
- *   server       an unhandled server error (instrumentation.ts onRequestError)
+ *   server       an unhandled server error (src/instrumentation.ts onRequestError)
  *   payment      a receipt, payment or void that failed to write
  *   transaction  a database transaction that failed in Postgres (src/db wrappers)
  * 404s, refusals and client network blips never get here.
