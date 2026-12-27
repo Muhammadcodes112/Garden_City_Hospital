@@ -6,6 +6,7 @@ import { lagosTimeToUtc, getLagosDateString } from "@/lib/appointments/availabil
 import { dispatchAppointmentNotification } from "@/lib/notifications";
 import { checkSmsBalanceAndAlertAdmins } from "@/lib/notifications/sms";
 import { cronRoute } from "@/lib/authz";
+import { monitorCron } from "@/lib/cron-monitor";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +17,11 @@ export const dynamic = "force-dynamic";
  */
 export async function GET(req: NextRequest) {
   cronRoute(req);
+  // Step 48: Sentry alerts if the reminders fail or don't run (src/lib/cron-monitor.ts).
+  return monitorCron("/api/cron/appointment-reminders", req, () => sendReminders());
+}
 
+async function sendReminders() {
   try {
     // 1. Calculate tomorrow's window in Africa/Lagos WAT
     const nowUtc = new Date();

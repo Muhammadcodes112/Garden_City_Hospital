@@ -11,6 +11,12 @@ There are three alarms, each catching a different kind of failure:
 | **Sentry** | Errors inside the app: a page that crashes, a button that fails | Sentry's own alert emails, to whoever is a member of the Sentry project |
 | **The app's own alert emails** | A crash on the server, a payment or receipt that failed to save, a database transaction that failed | Every super admin, at most one email per kind every 15 minutes |
 
+Sentry also watches the daily **appointment reminders** job (17:00 UTC, 18:00
+Lagos): it emails Sentry members if the job fails or doesn't run within 10
+minutes of its time. The free plan includes one cron monitor; the other four
+scheduled jobs in `vercel.json` aren't monitored (each extra is $0.78/month).
+Failures inside them still reach Sentry as errors.
+
 Super admins also see the last 50 errors in the app: **Settings → Errors**.
 That page needs no Sentry account.
 
