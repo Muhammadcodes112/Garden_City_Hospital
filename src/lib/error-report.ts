@@ -90,8 +90,6 @@ async function emailSuperAdmins(kind: ErrorKind, e: { route: string | null; role
       /* fall through on the in-memory throttle */
     }
   }
-  lastEmailed.set(kind, now);
-
   let to: string[] = [];
   try {
     const rows = await db
@@ -121,7 +119,15 @@ async function emailSuperAdmins(kind: ErrorKind, e: { route: string | null; role
     "You won't get another email about this kind of error for 15 minutes.",
   ].join("\n");
   const results = await Promise.all(to.map((addr) => emailProvider.sendEmail(addr, subject, text)));
-  if (results.some((r) => r.success) && e.rowId) {
+  const failed = results.filter((r) => !r.success);
+  if (failed.length > 0) {
+    // Shows in the Vercel logs; addresses are masked because Resend's reasons can name them.
+    const reasons = [...new Set(failed.map((r) => (r.error ?? "unknown").replace(/\S+@\S+/g, "[email]")))];
+    console.error(`[alert email] ${failed.length} of ${results.length} not sent: ${reasons.join("; ")}`);
+  }
+  if (!results.some((r) => r.success)) return; // nothing went out: the next error tries again
+  lastEmailed.set(kind, now);
+  if (e.rowId) {
     await db.update(appErrors).set({ emailedAt: new Date(now) }).where(eq(appErrors.id, e.rowId)).catch(() => {});
   }
 }

@@ -174,6 +174,8 @@ Sentry.init({
   check("missing table alerts", isDatabaseFailure({ cause: { code: "42P01" } }));
   check("unique violation does not alert (callers handle it)", !isDatabaseFailure({ cause: { code: "23505" } }));
   check("an app-thrown refusal does not alert", !isDatabaseFailure(new Error("Patient portion not posted")));
+  check("a refused alert email is logged, addresses masked", /\[alert email\]/.test(src) && /\\S\+@\\S\+/.test(src));
+  check("a failed alert email doesn't hold back the next one", src.indexOf("lastEmailed.set(kind, now)") > src.indexOf("if (!results.some((r) => r.success)) return;"));
 
   // Wiring.
   // With a src/ folder Next 16 only registers src/instrumentation.ts; a root copy still
