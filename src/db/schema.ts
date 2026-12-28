@@ -1238,3 +1238,21 @@ export const appErrors = pgTable(
   },
   (table) => [index("app_errors_occurred_at_idx").on(table.occurredAt.desc())],
 );
+
+/**
+ * Step 54: every time a PC lost the internet, and for how long (scripts/migrate-step54.ts).
+ * The id is made on the PC, so an outage sent twice is stored once. Settings →
+ * Offline shows the monthly summary: how many, total minutes, longest.
+ */
+export const deviceOutages = pgTable(
+  "device_outages",
+  {
+    id: uuid("id").primaryKey(),
+    deviceId: text("device_id").notNull(),
+    userId: text("user_id").references(() => user.id),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    endedAt: timestamp("ended_at", { withTimezone: true }).notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("device_outages_started_at_idx").on(table.startedAt.desc())],
+);

@@ -5,6 +5,7 @@ import { LogOut, Moon, PenTool, Sun } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { authClient } from "@/lib/auth-client";
+import { forgetSavedPages } from "@/lib/offline/page-cache";
 import { initialsFromName } from "@/lib/brand";
 import { useTheme } from "@/components/theme/theme-provider";
 import { SignatureSettingsModal } from "@/components/account/signature-settings-modal";
@@ -47,6 +48,7 @@ export function UserMenu({
 
   async function handleSignOut() {
     setOpen(false);
+    await forgetSavedPages(); // Step 54: the next person on this PC never opens this one's saved screens
     await authClient.signOut();
     router.push("/sign-in");
     router.refresh();

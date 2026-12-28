@@ -19,6 +19,9 @@ import { useMessagesPoll } from "@/hooks/use-messages-poll";
 import { ROLE_LABELS } from "./nav-items";
 import type { SidebarData } from "@/lib/sidebar";
 import { SentryRole } from "@/components/layout/sentry-role";
+import { OfflineProvider } from "@/components/offline/offline-provider";
+import { ConnectionPill } from "@/components/offline/connection-pill";
+import { forgetSavedPages } from "@/lib/offline/page-cache";
 
 export function AppShell({
   userName,
@@ -48,12 +51,15 @@ export function AppShell({
   const bar = useMemo(() => ({ slot: barSlot, mount }), [barSlot, mount]);
 
   async function handleSignOut() {
+    await forgetSavedPages(); // Step 54: the next person on this PC never opens this one's saved screens
     await authClient.signOut();
     router.push("/sign-in");
     router.refresh();
   }
 
-  return (
+  // Step 54: staff work offline; the patient portal stays online-only.
+  const staff = sidebar.role !== "patient";
+  const shell = (
     <div className="min-h-screen bg-background lg:flex">
       <SentryRole role={sidebar.role} />
       {/* Desktop sidebar, from lg up: a sticky column. The brand and the user block never scroll; the links scroll only if they must. */}
@@ -103,6 +109,8 @@ export function AppShell({
               <div ref={setBarSlot} className={cn("min-w-0 flex-1 items-center gap-3", bars > 0 ? "flex" : "hidden")} />
             </div>
             <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+              {/* Step 54 phase 1: no queue yet; phase 2 counts the unsynced work here. */}
+              {staff ? <ConnectionPill waiting={0} /> : null}
               {bars > 0 ? <span className="hidden h-6 w-px bg-border lg:block" aria-hidden /> : null}
               <GlobalSearch compact={bars > 0} />
               <UserMenu userName={userName} userEmail={userEmail} initialSignatureUrl={initialSignatureUrl} />
@@ -117,6 +125,7 @@ export function AppShell({
       </div>
     </div>
   );
+  return staff ? <OfflineProvider hrefs={sidebar.hrefs}>{shell}</OfflineProvider> : shell;
 }
 
 /** Who is signed in, and a sign-out icon: deliberately not shaped like another nav destination. */

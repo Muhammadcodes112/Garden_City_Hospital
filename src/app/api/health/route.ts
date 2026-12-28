@@ -12,8 +12,14 @@ export const dynamic = "force-dynamic";
  * compute to wake (a few seconds), short of the monitor's own 30-second timeout,
  * so a failure is a clean 503 within one request.
  */
-export async function GET() {
+export async function GET(request: Request) {
   publicRoute("uptime check: no data");
+  // Step 54: the app's own connection check (src/lib/offline/connectivity.ts) asks
+  // ?probe=1 about once a minute per PC: it proves the internet and the server
+  // answer, without waking the database for it all day.
+  if (new URL(request.url).searchParams.has("probe")) {
+    return NextResponse.json({ ok: true, time: new Date().toISOString() }, { headers: { "Cache-Control": "no-store" } });
+  }
   const db = await databaseAnswers(8000);
   return NextResponse.json(
     { ok: db, db, time: new Date().toISOString() },
