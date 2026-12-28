@@ -4,6 +4,7 @@ import { admin } from "better-auth/plugins";
 import { createAuthMiddleware } from "better-auth/api";
 import { db } from "@/db";
 import { logEvent, clientIpFrom, type ActorRole } from "@/lib/activity";
+import { personName } from "@/lib/person-name";
 
 /**
  * Step 17 B (auth category): one after-hook, matched by path, covering
@@ -100,6 +101,14 @@ export const auth = betterAuth({
   user: {
     additionalFields: {
       phone: { type: "string", required: false, input: true },
+    },
+  },
+  // Step 49: every account's name, staff and patient, is stored without a title and in natural case
+  // (sign-up, a super admin creating staff, a name change). Screens add "Dr." for doctors.
+  databaseHooks: {
+    user: {
+      create: { before: async (user) => ({ data: { ...user, name: personName(user.name) || user.name } }) },
+      update: { before: async (user) => ({ data: typeof user.name === "string" ? { ...user, name: personName(user.name) || user.name } : user }) },
     },
   },
   // Lets middleware (Edge runtime, no DB access) read `role` off a signed

@@ -16,6 +16,7 @@ import {
   getLagosDateString,
   lagosTimeToUtc,
 } from "./types";
+import { withDoctorTitle } from "@/lib/doctor-title";
 
 /**
  * Derives available slots for a given doctor on a given date (in Africa/Lagos timezone).
@@ -224,7 +225,7 @@ export async function availableSlots(
 
   return {
     doctorId: doctor.id,
-    doctorName: doctor.fullName,
+    doctorName: withDoctorTitle(doctor.fullName),
     specialty: doctor.specialty,
     date: dateStr,
     slots: generatedSlots,

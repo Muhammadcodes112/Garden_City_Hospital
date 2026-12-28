@@ -23,6 +23,7 @@ import {
   type RegistrationFolder,
 } from "@/lib/actions/accounts";
 import { ACCOUNT_TYPES, ACCOUNT_TYPE_LABELS, type AccountType } from "@/lib/account-labels";
+import type { DuplicateCandidate } from "@/lib/duplicate-patients";
 import { formatMoney } from "@/lib/money";
 import { cn } from "@/lib/utils";
 
@@ -49,6 +50,10 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
   const [existing, setExisting] = useState<RegistrationAccount | null>(null);
   const [lookupMiss, setLookupMiss] = useState(false);
   const [label, setLabel] = useState("");
+  // Step 49: the server found possible matches; reception says whether this is the same person.
+  const [duplicates, setDuplicates] = useState<DuplicateCandidate[] | null>(null);
+  const [duplicateChoice, setDuplicateChoice] = useState<"different" | "added_to_account" | null>(null);
+  const [joiningMatch, setJoiningMatch] = useState<string | null>(null);
 
   // Read fresh from the price list every time the form opens (Step 41): a price changed today shows today.
   useEffect(() => {
@@ -58,15 +63,16 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
       .catch((err) => console.error("Folders failed:", err));
   }, [open]);
 
-  async function lookUp() {
-    const no = lookupNo.trim();
-    if (!no) return;
+  async function lookUp(number = lookupNo) {
+    const no = number.trim();
+    if (!no) return null;
     setLookingUp(true);
     setLookupMiss(false);
     try {
       const a = await findAccountForRegistration(no);
       setExisting(a);
       setLookupMiss(!a);
+      setLookupNo(no);
       // Members inherit the account's arrangement: reception doesn't re-select it (it can still be changed).
       if (a) {
         setScheme({
@@ -77,12 +83,25 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
           allowBillingBalance: a.allowBillingBalance,
         });
       }
+      return a;
     } catch (err) {
       console.error(err);
       toast.error("Could not look up that hospital number");
+      return null;
     } finally {
       setLookingUp(false);
     }
+  }
+
+  /** "Add to that account": the form switches to the match's account for reception to check, then Create goes through. */
+  async function joinMatchAccount(m: DuplicateCandidate) {
+    setJoiningMatch(m.id);
+    setAccountMode("existing");
+    const a = await lookUp(m.hospitalNumber);
+    setJoiningMatch(null);
+    if (!a) return;
+    setDuplicateChoice("added_to_account");
+    setDuplicates(null);
   }
 
   const [form, setForm] = useState({
@@ -114,8 +133,25 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    await register(duplicateChoice);
+  };
+
+  const register = async (choice: "different" | "added_to_account" | null) => {
     if (!form.surname.trim() || !form.firstNames.trim()) {
       toast.error("Surname and First Name are required");
+      return;
+    }
+    // Step 49: required, with no blank default.
+    if (!form.dob && !form.age.trim()) {
+      toast.error("Enter the date of birth, or the age if the date isn't known");
+      return;
+    }
+    if (scheme.arrangement === "") {
+      toast.error("Choose how the patient pays. Pick Cash if you don't know; it can be changed later.");
+      return;
+    }
+    if (accountMode === "new" && !newAccount.folderServiceId) {
+      toast.error("Choose the folder type");
       return;
     }
     if (form.phone && form.phone.length !== 11) {
@@ -153,6 +189,7 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
           ...form,
           ...scheme,
           label,
+          duplicateChoice: choice,
           account:
             accountMode === "existing"
               ? { mode: "existing", accountId: existing!.id }
@@ -166,6 +203,15 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
         }),
       });
 
+      if (res.status === 409) {
+        const data = await res.json();
+        if (Array.isArray(data.duplicates)) {
+          setDuplicates(data.duplicates);
+          return;
+        }
+        toast.error(data.error || "Failed to create patient file");
+        return;
+      }
       if (res.ok) {
         toast.success("Patient Case File created successfully!");
         onOpenChange(false);
@@ -178,6 +224,8 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
         setExisting(null);
         setLookupMiss(false);
         setLabel("");
+        setDuplicates(null);
+        setDuplicateChoice(null);
         setForm({
           surname: "",
           firstNames: "",
@@ -225,7 +273,73 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
           </DialogTitle>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4 text-xs pt-2">
+        {duplicates ? (
+          <div className="space-y-3 pt-2">
+            <div className="flex items-start gap-2 rounded-[10px] border border-[#C2600C]/40 bg-[#C2600C]/[.07] px-3 py-2.5 text-[13px] text-[#141917] dark:text-foreground">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#C2600C]" aria-hidden />
+              <p>
+                <span className="font-semibold">Is this the same person?</span> {duplicates.length === 1 ? "A patient" : `${duplicates.length} patients`} on file match{duplicates.length === 1 ? "es" : ""} {form.firstNames.trim()} {form.surname.trim()}. Two records for one person can&apos;t be safely merged later.
+              </p>
+            </div>
+            <div className="overflow-hidden rounded-[10px] border border-[#E3E6E4] dark:border-border">
+              <table className="w-full table-auto text-[13px]">
+                <thead className="bg-[#F7F8F7] text-left text-[11px] font-semibold uppercase tracking-wide text-[#767E7A] dark:bg-muted/40">
+                  <tr>
+                    <th className="col-name px-[9px] py-2">Patient on file</th>
+                    <th className="col-fit px-[9px] py-2">Hospital no.</th>
+                    <th className="col-fit px-[9px] py-2">Age</th>
+                    <th className="col-fit px-[9px] py-2 text-right">
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {duplicates.map((m) => (
+                    <tr key={m.id} className="h-[44px] border-t border-[#EEF0EF] dark:border-border">
+                      <td className="col-name px-[9px] py-[7px]">
+                        <div className="truncate font-semibold text-[#141917] dark:text-foreground" title={m.name}>{m.name}</div>
+                        <div className="truncate text-[11px] text-[#4A524E] dark:text-muted-foreground">{m.reasons}</div>
+                      </td>
+                      <td className="col-fit px-[9px] py-[7px] font-mono text-[12px] text-[#4A524E] dark:text-muted-foreground">{m.hospitalNumber}</td>
+                      <td className="col-fit px-[9px] py-[7px] tabular-nums text-[#4A524E] dark:text-muted-foreground">{m.age ? `${m.age} yrs` : m.dob || "—"}</td>
+                      <td className="col-fit px-[9px] py-[7px]">
+                        <div className="flex justify-end gap-1.5">
+                          {/* A full page load: the Patients page opens ?open= on arrival. */}
+                          <Button asChild type="button" variant="outline" size="sm" className="h-8 px-2 text-xs">
+                            <a href={`/patients?open=${m.id}`}>Open record</a>
+                          </Button>
+                          <Button type="button" variant="outline" size="sm" className="h-8 px-2 text-xs" disabled={joiningMatch !== null} onClick={() => void joinMatchAccount(m)}>
+                            {joiningMatch === m.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} Add to that account
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-[12px] text-[#4A524E] dark:text-muted-foreground">
+              If this is someone else with the same name, register them. The decision is logged.
+            </p>
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setDuplicates(null)}>
+                Back to the form
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={submitting}
+                onClick={() => void register("different")}
+                className="bg-brand-green hover:bg-emerald-700 text-white font-semibold gap-1.5"
+              >
+                {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Someone different: register
+              </Button>
+            </DialogFooter>
+          </div>
+        ) : null}
+
+        <form onSubmit={handleSubmit} className={cn("space-y-4 text-xs pt-2", duplicates && "hidden")}>
           {/* Account: new, or add to an existing hospital number */}
           <div className="rounded-lg border border-border p-3 space-y-3">
             <div className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1" role="radiogroup" aria-label="Account">
@@ -261,7 +375,7 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
                   </select>
                 </div>
                 <div>
-                  <Label htmlFor="reg-folder" className="text-xs font-semibold">Folder</Label>
+                  <Label htmlFor="reg-folder" className="text-xs font-semibold">Folder *</Label>
                   {/* Step 42: a select like Account type beside it; each option carries its price, live from the price list. */}
                   <select
                     id="reg-folder"
@@ -269,10 +383,11 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
                     onChange={(e) => setNewAccount({ ...newAccount, folderServiceId: e.target.value })}
                     className="mt-1 w-full h-9 rounded-md border border-input bg-background px-3 text-xs tabular-nums"
                   >
-                    <option value="">Not recorded</option>
+                    {/* Step 49: required, no blank choice; only folders with a price are offered. */}
+                    <option value="" disabled>Choose…</option>
                     {folders.map((f) => (
                       <option key={f.id} value={f.id}>
-                        {f.name} · {f.priceKobo > 0 ? formatMoney(f.priceKobo) : "price not set"}
+                        {f.name} · {formatMoney(f.priceKobo)}
                       </option>
                     ))}
                   </select>
@@ -333,7 +448,7 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
                     className="h-9 text-xs font-mono"
                     aria-label="Hospital number of the account"
                   />
-                  <Button type="button" variant="outline" size="sm" className="h-9 gap-1" onClick={lookUp} disabled={lookingUp || !lookupNo.trim()}>
+                  <Button type="button" variant="outline" size="sm" className="h-9 gap-1" onClick={() => void lookUp()} disabled={lookingUp || !lookupNo.trim()}>
                     {lookingUp ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />} Find
                   </Button>
                 </div>
@@ -373,7 +488,7 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
               <Input
                 required
                 value={form.surname}
-                onChange={(e) => setForm({ ...form, surname: e.target.value })}
+                onChange={(e) => { setForm({ ...form, surname: e.target.value }); setDuplicateChoice(null); }}
                 placeholder="e.g. Yusuf"
                 className="mt-1 h-9 text-xs"
               />
@@ -383,7 +498,7 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
               <Input
                 required
                 value={form.firstNames}
-                onChange={(e) => setForm({ ...form, firstNames: e.target.value })}
+                onChange={(e) => { setForm({ ...form, firstNames: e.target.value }); setDuplicateChoice(null); }}
                 placeholder="e.g. Fatima Zarah"
                 className="mt-1 h-9 text-xs"
               />
@@ -400,14 +515,25 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
             </div>
           </div>
 
-          {/* Demographics */}
+          {/* Demographics. Step 49: date of birth, or the age when the date isn't known. */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
-              <Label className="text-xs font-semibold">Age (Years)</Label>
+              <Label htmlFor="reg-dob" className="text-xs font-semibold">Date of birth *</Label>
+              <Input
+                id="reg-dob"
+                type="date"
+                value={form.dob}
+                max={new Date().toISOString().slice(0, 10)}
+                onChange={(e) => setForm({ ...form, dob: e.target.value })}
+                className="mt-1 h-9 text-xs"
+              />
+            </div>
+            <div>
+              <Label className="text-xs font-semibold">Age (years){form.dob ? "" : " *"}</Label>
               <Input
                 value={form.age}
                 onChange={(e) => setForm({ ...form, age: e.target.value })}
-                placeholder="e.g. 28"
+                placeholder={form.dob ? "From date of birth" : "If no date of birth"}
                 className="mt-1 h-9 text-xs"
               />
             </div>
@@ -436,6 +562,10 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
                 <option value="Widowed">Widowed</option>
               </select>
             </div>
+          </div>
+
+          {/* Phone & address */}
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div>
               <Label className="text-xs font-semibold">Phone Number</Label>
               <Input
@@ -449,17 +579,15 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
                 className="mt-1 h-9 text-xs"
               />
             </div>
-          </div>
-
-          {/* Address */}
-          <div>
-            <Label className="text-xs font-semibold">House Address</Label>
-            <Input
-              value={form.address}
-              onChange={(e) => setForm({ ...form, address: e.target.value })}
-              placeholder="Full residence address in Kaduna or state"
-              className="mt-1 h-9 text-xs"
-            />
+            <div className="sm:col-span-3">
+              <Label className="text-xs font-semibold">House Address</Label>
+              <Input
+                value={form.address}
+                onChange={(e) => setForm({ ...form, address: e.target.value })}
+                placeholder="Full residence address in Kaduna or state"
+                className="mt-1 h-9 text-xs"
+              />
+            </div>
           </div>
 
           {/* Next of Kin Section */}
@@ -555,7 +683,7 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
               <Input
                 value={form.doctor}
                 onChange={(e) => setForm({ ...form, doctor: e.target.value })}
-                placeholder="Dr. Amir Ibrahim"
+                placeholder="Amir Ibrahim (no Dr.)"
                 className="mt-1 h-9 text-xs"
               />
             </div>

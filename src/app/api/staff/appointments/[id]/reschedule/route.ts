@@ -6,6 +6,7 @@ import { appointments, doctors } from "@/db/schema";
 import { getNextAvailableSlots } from "@/lib/appointments/availability";
 import { dispatchAppointmentNotification } from "@/lib/notifications";
 import { isUniqueSlotViolation } from "@/lib/appointments/booking";
+import { withDoctorTitle } from "@/lib/doctor-title";
 
 export const dynamic = "force-dynamic";
 
@@ -59,7 +60,7 @@ export async function POST(
           patientName: updated.patientName,
           patientPhone: updated.patientPhone,
           patientEmail: updated.patientEmail,
-          doctorName: doctor.fullName,
+          doctorName: withDoctorTitle(doctor.fullName),
           appointmentTime: updated.startsAt,
           type: "reschedule",
         },

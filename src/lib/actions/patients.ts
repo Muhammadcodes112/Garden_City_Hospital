@@ -9,6 +9,7 @@ import { logEvent, type ActorRole } from "@/lib/activity";
 import { PatientDeletionBlocked, deletePatientsCascade } from "@/lib/patient-deletion";
 import { registerPatient } from "@/lib/accounts";
 import { patientSchema, type PatientInput } from "@/lib/validators/patient";
+import { personName } from "@/lib/person-name";
 
 export type PatientRow = {
   id: string;
@@ -63,7 +64,9 @@ export async function upsertPatientForForm(
   const session = await requireCan("clinical.write");
   // A brand-new patient is a registration: reception's (or a super admin's) job.
   if (!patientId) can(session, "patients.register");
-  const parsed = patientSchema.parse(input);
+  const raw = patientSchema.parse(input);
+  // Step 49: stored without titles, in natural case.
+  const parsed = { ...raw, surname: personName(raw.surname), firstNames: personName(raw.firstNames) };
 
   if (patientId) {
     await db

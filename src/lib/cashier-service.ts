@@ -33,6 +33,7 @@ import { postEntries, voidEntriesForReceipt } from "@/lib/accounts";
 import { dispenseStock, voidStockForReceipt } from "@/lib/stock";
 import { SCHEME_LABELS, type PatientScheme } from "@/lib/patient-scheme";
 import { ARRANGEMENT_LABELS, chargesGoOnAccount, hasPatientPortion, schemeForArrangement, type PaymentArrangement } from "@/lib/payment-arrangement";
+import { needsPrice, takesTypedAmount } from "@/lib/service-pricing";
 
 /**
  * Receipt issue/void rules and shift-report building, shared by the cashier
@@ -138,11 +139,13 @@ async function priceLines(
   for (const l of input) {
     const svc = l.serviceId ? byId.get(l.serviceId) : undefined;
     if (l.serviceId && (!svc || !svc.active)) return bad("An item on this receipt is no longer on the price list");
+    // Step 49: no service is charged without a price, typed or not.
+    if (svc && needsPrice(svc, svc.category)) return bad(`${svc.name} has no price yet. A super admin must set it on the price list before it can be charged.`);
     let unitPriceKobo: number;
     let description: string;
     // Allow custom amount if the item has no catalogue entry, if the service allows custom amount,
-    // if the service has no price set (priceKobo <= 0), or if the cashier provided a custom amount.
-    const isCustomOrUnpriced = !svc || svc.allowCustomAmount || svc.priceKobo <= 0 || Boolean(l.amount !== undefined);
+    // or if the cashier provided a custom amount. A service with no price never gets here (Step 49).
+    const isCustomOrUnpriced = !svc || takesTypedAmount(svc, svc.category) || Boolean(l.amount !== undefined);
     if (isCustomOrUnpriced) {
       const amount = l.amount !== undefined ? parseNairaToKobo(l.amount) : (svc && svc.priceKobo > 0 ? svc.priceKobo : null);
       if (amount === null || amount < 0) return bad(`Enter an amount for ${svc?.name ?? "the item"}`);

@@ -46,6 +46,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { bulkDeletePatients } from "@/lib/actions/patients";
 import { formatDate } from "@/lib/date";
 import { toast } from "sonner";
+import { withDoctorTitle } from "@/lib/doctor-title";
 
 export function PatientsView({ access }: { access: PatientAccess }) {
   const isSuperAdmin = access.delete;
@@ -61,7 +62,7 @@ export function PatientsView({ access }: { access: PatientAccess }) {
   const [query, setQuery] = useState(() => searchParams.get("q") ?? "");
   const [activeTab, setActiveTab] = useState<string>("all");
   // Step 45: per-tab counts from the server ("unset" is the Step 25 front-desk backlog).
-  const [counts, setCounts] = useState<Partial<Record<"all" | "outpatient" | "inpatient" | "awaiting" | "unset", number>>>({});
+  const [counts, setCounts] = useState<Partial<Record<"all" | "outpatient" | "inpatient" | "awaiting" | "unset" | "drafts", number>>>({});
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -249,6 +250,8 @@ export function PatientsView({ access }: { access: PatientAccess }) {
     { id: "inpatient", label: "Inpatient", count: counts.inpatient },
     { id: "awaiting", label: "Awaiting payment", count: counts.awaiting },
     { id: "unset", label: "Scheme not set", count: counts.unset },
+    // Step 49: a form's nameless placeholder patients live here, never in the main list; deleted after 24 hours.
+    { id: "drafts", label: "Drafts", count: counts.drafts },
   ];
 
   // Step 45 (docs/UI.md rules 1–4): header on one row, one tab strip with its own counts and no
@@ -377,8 +380,8 @@ export function PatientsView({ access }: { access: PatientAccess }) {
                           {p.registrationPaid === false ? <AwaitingPaymentChip className="hidden @min-[900px]:inline-flex" /> : null}
                         </div>
                       </td>
-                      <td className="col-fit px-[9px] py-[7px] text-[#4A524E] @max-[720px]:hidden dark:text-muted-foreground" title={p.doctor || undefined}>
-                        {p.doctor ? <span className="block max-w-[160px] truncate">{p.doctor}</span> : <span className="text-[#A7AFAB]">—</span>}
+                      <td className="col-fit px-[9px] py-[7px] text-[#4A524E] @max-[720px]:hidden dark:text-muted-foreground" title={withDoctorTitle(p.doctor) || undefined}>
+                        {p.doctor ? <span className="block max-w-[160px] truncate">{withDoctorTitle(p.doctor)}</span> : <span className="text-[#A7AFAB]">—</span>}
                       </td>
                       <td className="col-fit px-[9px] py-[7px] tabular-nums text-[#4A524E] @max-[640px]:hidden dark:text-muted-foreground">
                         {p.lastVisit ? formatDate(p.lastVisit) : <span className="text-[#A7AFAB]">—</span>}

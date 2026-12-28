@@ -1355,11 +1355,14 @@ export function CashierDesk({
                         key={t.key}
                         type="button"
                         onClick={() => addTile(t)}
+                        disabled={t.needsPrice && Boolean(t.service)}
+                        title={t.needsPrice && t.service ? "No price yet. A super admin sets it on the price list." : undefined}
                         aria-label={itemLabel(t, count)}
                         className={cn(
                           "relative flex min-h-[66px] flex-col justify-center gap-1 rounded-lg border bg-background px-2.5 py-2 text-left transition-colors hover:bg-brand-green/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:bg-brand-green/15",
                           count ? "border-brand-green/60" : "border-border hover:border-brand-green/60",
                           t.needsPrice && "bg-muted/60",
+                            "disabled:cursor-not-allowed disabled:bg-[#E3E6E4] disabled:hover:bg-[#E3E6E4] disabled:**:text-[#A7AFAB]!",
                         )}
                       >
                         <span className={cn("flex min-w-0 items-center gap-1.5", count ? "pr-6" : "")}>
@@ -1417,10 +1420,13 @@ export function CashierDesk({
                           key={t.key}
                           type="button"
                           onClick={() => addTile(t)}
+                          disabled={t.needsPrice && Boolean(t.service)}
+                          title={t.needsPrice && t.service ? "No price yet. A super admin sets it on the price list." : undefined}
                           aria-label={itemLabel(t, count)}
                           className={cn(
                             "relative flex min-h-[44px] min-w-0 items-center gap-2 border-b border-border px-2 py-1.5 text-left text-sm transition-colors hover:bg-brand-green/10 focus-visible:z-[5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-brand-green/15",
                             t.needsPrice && "bg-muted/60",
+                            "disabled:cursor-not-allowed disabled:bg-[#E3E6E4] disabled:hover:bg-[#E3E6E4] disabled:**:text-[#A7AFAB]!",
                           )}
                         >
                           {count ? <span className="absolute inset-y-0 left-0 w-[3px] bg-brand-green" aria-hidden /> : null}

@@ -48,6 +48,7 @@ import { formatReceiptNo, type PaymentMode } from "@/lib/validators/cashier";
 import type { PatientScheme } from "@/lib/patient-scheme";
 import { schemeForArrangement, type PaymentArrangement } from "@/lib/payment-arrangement";
 import { withPaymentAlert } from "@/lib/error-report";
+import { takesTypedAmount } from "@/lib/service-pricing";
 
 // Everything here runs through getCashierDb() — the restricted cashier_app
 // Postgres role — so patients/user can only ever be read via the explicit
@@ -634,7 +635,8 @@ export async function getSaleCatalogue(): Promise<SaleCategory[]> {
           name: s.name,
           priceKobo: s.priceKobo,
           folderColour: s.folderColour,
-          allowCustomAmount: s.allowCustomAmount,
+          // Step 49: a folder never takes a typed amount, so a folder at ₦0 shows as unpriced.
+          allowCustomAmount: takesTypedAmount(s, c.name),
         })),
     }))
     .filter((c) => c.services.length > 0);

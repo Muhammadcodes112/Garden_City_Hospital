@@ -3,6 +3,7 @@ import { requireCan } from "@/lib/authz";
 import { db } from "@/db";
 import { patients } from "@/db/schema";
 import { gte, lte, and, eq, desc, sql } from "drizzle-orm";
+import { withDoctorTitle } from "@/lib/doctor-title";
 
 export async function GET(req: NextRequest) {
   await requireCan("patients.export");
@@ -91,7 +92,7 @@ export async function GET(req: NextRequest) {
       escapeCsv(p.genotype || ""),
       escapeCsv(p.allergies || ""),
       escapeCsv(p.status || ""),
-      escapeCsv(p.doctor || ""),
+      escapeCsv(withDoctorTitle(p.doctor)),
       escapeCsv(p.paymentStatus || "pending"),
       escapeCsv(p.paymentAmount || ""),
       escapeCsv(p.paymentMethod || ""),

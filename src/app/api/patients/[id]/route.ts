@@ -10,6 +10,8 @@ import { schemeFieldsSchema } from "@/lib/patient-scheme";
 import { logEvent } from "@/lib/activity";
 import { billingApprovalError } from "@/lib/accounts";
 import { ARRANGEMENT_LABELS, PAYMENT_ARRANGEMENTS, schemeForArrangement, type PaymentArrangement } from "@/lib/payment-arrangement";
+import { personName } from "@/lib/person-name";
+import { stripDoctorTitle } from "@/lib/doctor-title";
 
 const CLINICAL_FIELDS = ["bloodGroup", "rhesus", "genotype", "allergies", "xRayNumber", "caseFileData", "doctor", "status"];
 
@@ -131,6 +133,14 @@ export async function PUT(
     delete rest.schemeSetAt; // stamped here, never taken from the request
     delete rest.accountId; // moving between accounts is a logged super-admin action (Step 29)
     delete rest.paymentArrangement; // set from `arrangement` below, against the account's
+    // Step 49: names are stored without titles, in natural case.
+    if (typeof rest.surname === "string") rest.surname = personName(rest.surname);
+    if (typeof rest.firstNames === "string") rest.firstNames = personName(rest.firstNames);
+    if (typeof rest.nextOfKinName === "string") rest.nextOfKinName = personName(rest.nextOfKinName);
+    if (typeof rest.doctor === "string") rest.doctor = stripDoctorTitle(rest.doctor);
+    if (rest.surname === "" || rest.firstNames === "") {
+      return NextResponse.json({ error: "Surname and First Name are required" }, { status: 400 });
+    }
     let schemeUpdate = {};
     let arrangementChange: { from: PaymentArrangement; to: PaymentArrangement; hospitalNo: string } | null = null;
     if (arrangement !== undefined && !PAYMENT_ARRANGEMENTS.includes(arrangement)) {

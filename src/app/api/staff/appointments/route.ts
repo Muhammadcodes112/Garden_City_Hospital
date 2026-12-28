@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { appointments, doctors } from "@/db/schema";
 import { lagosTimeToUtc, getLagosDateString } from "@/lib/appointments/availability";
 import { bookStaffAppointment } from "@/lib/appointments/booking";
+import { withDoctorTitle } from "@/lib/doctor-title";
 
 export const dynamic = "force-dynamic";
 
@@ -53,7 +54,7 @@ export async function GET(req: NextRequest) {
       .where(and(...conditions))
       .orderBy(appointments.startsAt);
 
-    return NextResponse.json({ appointments: dayAppointments, date: dateStr });
+    return NextResponse.json({ appointments: dayAppointments.map((a) => ({ ...a, doctorName: withDoctorTitle(a.doctorName) })), date: dateStr });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 403 });
   }

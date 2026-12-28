@@ -2,13 +2,18 @@ import { NextRequest, NextResponse } from "next/server";
 import { allows, getRole, requireCan } from "@/lib/authz";
 import { patientSummaries, patientSummary, withAccountMoney } from "@/lib/patient-summary";
 import { db } from "@/db";
-import { accounts, patients, formRecords } from "@/db/schema";
-import { eq, getTableColumns, ilike, isNull, or, desc, sql } from "drizzle-orm";
+import { accounts, patients, formRecords, serviceCategories, services } from "@/db/schema";
+import { eq, getTableColumns, ilike, isNull, not, or, desc, sql } from "drizzle-orm";
 import { NIGERIAN_PHONE_MESSAGE, isValidNigerianPhone } from "@/lib/validators/phone";
 import { schemeFieldsSchema } from "@/lib/patient-scheme";
 import { billingApprovalError, registerPatient } from "@/lib/accounts";
-import { PAYMENT_ARRANGEMENTS, arrangementForScheme, schemeForArrangement, type PaymentArrangement } from "@/lib/payment-arrangement";
+import { PAYMENT_ARRANGEMENTS, schemeForArrangement, type PaymentArrangement } from "@/lib/payment-arrangement";
 import { ACCOUNT_TYPES } from "@/lib/account-labels";
+import { personName } from "@/lib/person-name";
+import { stripDoctorTitle } from "@/lib/doctor-title";
+import { needsPrice } from "@/lib/service-pricing";
+import { findDuplicateCandidates } from "@/lib/duplicate-patients";
+import { logEvent } from "@/lib/activity";
 import { z } from "zod";
 
 // "New account, or add someone to an existing one?" Absent (older clients) = a new individual account.
@@ -59,7 +64,11 @@ export async function GET(req: NextRequest) {
     // Step 45: the tab counts follow the search but not the tab itself.
     const searchConditions = [...conditions];
 
-    if (statusFilter !== "all") {
+    // Step 49: a form's placeholder patient (DRAFT-...) is never in the main list, only under Drafts.
+    const isDraft = ilike(patients.hospitalNumber, "DRAFT-%");
+    conditions.push(statusFilter === "drafts" ? isDraft : not(isDraft));
+
+    if (statusFilter !== "all" && statusFilter !== "drafts") {
       if (statusFilter === "awaiting") {
         conditions.push(eq(accounts.registrationPaid, false));
       } else if (statusFilter === "unset") {
@@ -98,11 +107,12 @@ export async function GET(req: NextRequest) {
 
     const [c] = await db
       .select({
-        all: sql<number>`count(*)`,
-        outpatient: sql<number>`count(*) filter (where ${patients.status} ilike '%Outpatient%')`,
-        inpatient: sql<number>`count(*) filter (where ${patients.status} ilike '%Inpatient%' or ${patients.status} ilike '%Admitted%')`,
-        awaiting: sql<number>`count(*) filter (where ${accounts.registrationPaid} = false)`,
-        unset: sql<number>`count(*) filter (where ${patients.schemeSetAt} is null)`,
+        all: sql<number>`count(*) filter (where not ${isDraft})`,
+        outpatient: sql<number>`count(*) filter (where not ${isDraft} and ${patients.status} ilike '%Outpatient%')`,
+        inpatient: sql<number>`count(*) filter (where not ${isDraft} and (${patients.status} ilike '%Inpatient%' or ${patients.status} ilike '%Admitted%'))`,
+        awaiting: sql<number>`count(*) filter (where not ${isDraft} and ${accounts.registrationPaid} = false)`,
+        unset: sql<number>`count(*) filter (where not ${isDraft} and ${patients.schemeSetAt} is null)`,
+        drafts: sql<number>`count(*) filter (where ${isDraft})`,
       })
       .from(patients)
       .innerJoin(accounts, eq(patients.accountId, accounts.id))
@@ -158,8 +168,18 @@ export async function POST(req: NextRequest) {
       caseFileData,
     } = body;
 
-    if (!surname || !firstNames) {
+    // Step 49: stored without titles, in natural case ("MRS FATIMA YUSUF" -> "Fatima Yusuf").
+    const cleanSurname = personName(surname);
+    const cleanFirstNames = personName(firstNames);
+    if (!cleanSurname || !cleanFirstNames) {
       return NextResponse.json({ error: "Surname and First Name are required" }, { status: 400 });
+    }
+    // Step 49: these three are required, with no blank default.
+    if (!String(dob ?? "").trim() && !String(age ?? "").trim()) {
+      return NextResponse.json({ error: "Enter the date of birth, or the age if the date isn't known" }, { status: 400 });
+    }
+    if (!PAYMENT_ARRANGEMENTS.includes(body.arrangement)) {
+      return NextResponse.json({ error: "Choose how the patient pays. Pick Cash if you don't know; it can be changed later." }, { status: 400 });
     }
 
     if (phone && !isValidNigerianPhone(phone)) {
@@ -169,10 +189,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: `Next of Kin Phone: ${NIGERIAN_PHONE_MESSAGE}` }, { status: 400 });
     }
 
-    // Step 31: the desk picks one payment arrangement; the scheme follows from it. Older clients send a scheme.
-    const arrangement: PaymentArrangement = PAYMENT_ARRANGEMENTS.includes(body.arrangement)
-      ? body.arrangement
-      : arrangementForScheme(body.scheme);
+    // Step 31: the desk picks one payment arrangement; the scheme follows from it.
+    const arrangement: PaymentArrangement = body.arrangement;
     const allowBillingBalance = body.allowBillingBalance !== false;
     const scheme = schemeFieldsSchema.safeParse({
       scheme: schemeForArrangement(arrangement),
@@ -188,6 +206,36 @@ export async function POST(req: NextRequest) {
     if (!choice.success) {
       return NextResponse.json({ error: choice.error.issues[0]?.message ?? "Choose a new or existing account" }, { status: 400 });
     }
+    // Step 49: a new account names its folder, and only a folder with a price (an existing account already has one, or is legacy).
+    if (choice.data.mode === "new") {
+      const folderId = choice.data.folderServiceId;
+      const [folder] = folderId
+        ? await db
+            .select({ priceKobo: services.priceKobo, allowCustomAmount: services.allowCustomAmount, active: services.active, category: serviceCategories.name })
+            .from(services)
+            .innerJoin(serviceCategories, eq(services.categoryId, serviceCategories.id))
+            .where(eq(services.id, folderId))
+        : [];
+      if (!folder || !folder.active || !/^registration/i.test(folder.category)) {
+        return NextResponse.json({ error: "Choose the folder type" }, { status: 400 });
+      }
+      if (needsPrice(folder, folder.category)) {
+        return NextResponse.json({ error: "That folder has no price yet. A super admin must set it on the price list first." }, { status: 400 });
+      }
+    }
+
+    // Step 49: someone already on file? Reception must say so before a second record is made.
+    const duplicates = await findDuplicateCandidates({
+      firstNames: cleanFirstNames,
+      surname: cleanSurname,
+      dob,
+      phone,
+      accountId: choice.data.mode === "existing" ? choice.data.accountId : null,
+    });
+    const duplicateChoice = body.duplicateChoice === "different" || body.duplicateChoice === "added_to_account" ? body.duplicateChoice : null;
+    if (duplicates.length > 0 && !duplicateChoice) {
+      return NextResponse.json({ error: "This may be someone already registered", duplicates }, { status: 409 });
+    }
 
     // Auto-generate the account's Hospital Number if not provided (new accounts only).
     let mrn = hospitalNumber?.trim();
@@ -199,15 +247,15 @@ export async function POST(req: NextRequest) {
 
     const values = {
       label: typeof body.label === "string" ? body.label.trim().toUpperCase() || null : null,
-      surname: surname.trim(),
-      firstNames: firstNames.trim(),
+      surname: cleanSurname,
+      firstNames: cleanFirstNames,
       age: age || "",
       sex: sex || "",
       dob: dob || "",
       maritalStatus: maritalStatus || "",
       phone: phone || "",
       address: address || "",
-      nextOfKinName: nextOfKinName || "",
+      nextOfKinName: personName(nextOfKinName),
       nextOfKinRelationship: nextOfKinRelationship || "",
       nextOfKinPhone: nextOfKinPhone || "",
       nextOfKinAddress: nextOfKinAddress || "",
@@ -221,10 +269,9 @@ export async function POST(req: NextRequest) {
       genotype: (clinical && genotype) || "",
       allergies: (clinical && allergies) || "",
       status: status || "Outpatient",
-      doctor: doctor || "",
+      doctor: stripDoctorTitle(doctor),
       ...scheme.data,
-      // Registered without a scheme in the request (older clients): leave it in the "not set" backlog.
-      schemeSetAt: body.scheme || body.arrangement ? new Date() : null,
+      schemeSetAt: new Date(),
       lastVisit: new Date().toISOString().split("T")[0],
       caseFileData: (clinical && caseFileData) || {
         hospitalHistory: [],
@@ -256,6 +303,21 @@ export async function POST(req: NextRequest) {
           : { mode: "new", account: { ...c, hospitalNo: mrn, arrangement, allowBillingBalance } },
       );
       if (!res.ok) return res;
+      if (duplicates.length > 0) {
+        // A second record under a name already on file is a decision someone made: keep it on the record.
+        await logEvent({
+          tx,
+          category: "records",
+          action: "patient.duplicate_confirmed",
+          summary: `${actor.name} registered ${cleanFirstNames} ${cleanSurname} (${res.value.hospitalNo}) ${duplicateChoice === "added_to_account" ? "on the account of a matching patient" : "as a different person"}, despite ${duplicates.length} similar record${duplicates.length === 1 ? "" : "s"}: ${duplicates.map((d) => d.hospitalNumber).join(", ")}`,
+          actorId: actor.id,
+          actorRoleAtTime: actor.role,
+          actorLabel: actor.name,
+          targetType: "patient",
+          targetId: res.value.patientId,
+          metadata: { choice: duplicateChoice, matches: duplicates.map((d) => ({ id: d.id, hospitalNumber: d.hospitalNumber, reasons: d.reasons })) },
+        });
+      }
       const [row] = await tx
         .select({ ...getTableColumns(patients), registrationPaid: accounts.registrationPaid })
         .from(patients)

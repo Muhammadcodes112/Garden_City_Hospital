@@ -14,7 +14,7 @@ const GLUED = /^dr(?=[^aeiouy\s.\W])/i;
 const OWN_TITLE = /^(prof|professor)\b/i;
 
 /** A whole word in one case (AMINU, amir) gets a capital first letter; a mixed-case word (McDonald, O'Neil) is left alone. */
-function naturalCase(word: string): string {
+export function naturalCase(word: string): string {
   const letters = word.replace(/[^A-Za-z]/g, "");
   if (!letters || (letters !== letters.toUpperCase() && letters !== letters.toLowerCase())) return word;
   return word.toLowerCase().replace(/(^|[-'’])([a-z])/g, (_, sep: string, c: string) => sep + c.toUpperCase());

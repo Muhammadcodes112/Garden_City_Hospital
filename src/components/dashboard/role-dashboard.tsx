@@ -481,7 +481,7 @@ function Super({ d, date }: { d: Of<"super_admin">; date: string }) {
             {d.unpriced.length} service{d.unpriced.length === 1 ? " has" : "s have"} no price:
           </span>
           <span className="truncate">{d.unpriced.join(", ")}.</span>
-          <span className={`shrink-0 ${MUTED}`}>The cashier types these from memory. Set prices →</span>
+          <span className={`shrink-0 ${MUTED}`}>The cashier can&apos;t charge these until they have one. Set prices →</span>
         </Link>
       ) : null}
       <FigureBand

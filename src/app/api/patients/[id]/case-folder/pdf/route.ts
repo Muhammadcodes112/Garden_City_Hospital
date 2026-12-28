@@ -5,6 +5,7 @@ import { patients } from "@/db/schema";
 import { caseFolderPdfHtml, caseFolderPdfFilename } from "@/lib/pdf-templates/case-folder";
 import { renderPdf } from "@/lib/pdf";
 import { requireCan } from "@/lib/authz";
+import { withDoctorTitle } from "@/lib/doctor-title";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -58,7 +59,7 @@ export async function GET(
       genotype: p.genotype ?? "",
       allergies: p.allergies ?? "",
       status: p.status ?? "",
-      doctor: p.doctor ?? "",
+      doctor: withDoctorTitle(p.doctor),
       caseFolderPreparedBy: caseFileData.caseFolderPreparedBy ?? "Medical Records Officer",
       hasOperations: Boolean(caseFileData.hasOperations),
       hospitalHistory: caseFileData.hospitalHistory ?? [],

@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { appointments, doctors } from "@/db/schema";
 import { getNextAvailableSlots } from "./availability";
 import { dispatchAppointmentNotification } from "@/lib/notifications";
+import { withDoctorTitle } from "@/lib/doctor-title";
 
 export interface BookAppointmentInput {
   doctorId: string;
@@ -103,7 +104,7 @@ export async function bookPublicAppointment(
         patientName: inserted.patientName,
         patientPhone: inserted.patientPhone,
         patientEmail: inserted.patientEmail,
-        doctorName: doctor.fullName,
+        doctorName: withDoctorTitle(doctor.fullName),
         appointmentTime: inserted.startsAt,
         type: "booking",
       },
@@ -183,7 +184,7 @@ export async function bookStaffAppointment(
         patientName: inserted.patientName,
         patientPhone: inserted.patientPhone,
         patientEmail: inserted.patientEmail,
-        doctorName: doctor.fullName,
+        doctorName: withDoctorTitle(doctor.fullName),
         appointmentTime: inserted.startsAt,
         type: "booking",
       },
@@ -270,7 +271,7 @@ export async function cancelPatientAppointment(
         patientName: updated.patientName,
         patientPhone: updated.patientPhone,
         patientEmail: updated.patientEmail,
-        doctorName: doctor.fullName,
+        doctorName: withDoctorTitle(doctor.fullName),
         appointmentTime: updated.startsAt,
         type: "cancellation",
       },
@@ -351,7 +352,7 @@ export async function reschedulePatientAppointment(
         patientName: updated.patientName,
         patientPhone: updated.patientPhone,
         patientEmail: updated.patientEmail,
-        doctorName: doctor.fullName,
+        doctorName: withDoctorTitle(doctor.fullName),
         appointmentTime: updated.startsAt,
         type: "reschedule",
       },
@@ -404,7 +405,7 @@ export async function getPatientAppointments(patientUserId: string) {
     .where(eq(appointments.patientUserId, patientUserId))
     .orderBy(desc(appointments.startsAt));
 
-  return userAppointments;
+  return userAppointments.map((a) => ({ ...a, doctorName: withDoctorTitle(a.doctorName) }));
 }
 
 /**

@@ -12,7 +12,7 @@ import {
   type PaymentArrangement,
 } from "@/lib/payment-arrangement";
 
-/** "" = not set yet: a record from before Step 25 that the desk hasn't confirmed. */
+/** "" = not chosen yet: a new registration (Step 49: no default), or a record from before Step 25. */
 export type SchemeFormValue = {
   arrangement: PaymentArrangement | "";
   schemeNumber: string;
@@ -22,7 +22,8 @@ export type SchemeFormValue = {
   allowBillingBalance: boolean;
 };
 
-export const EMPTY_SCHEME: SchemeFormValue = { arrangement: "cash", schemeNumber: "", schemeValidTo: "", companyName: "", allowBillingBalance: true };
+// Step 49: no default. Reception chooses, and picks Cash when they don't know.
+export const EMPTY_SCHEME: SchemeFormValue = { arrangement: "", schemeNumber: "", schemeValidTo: "", companyName: "", allowBillingBalance: true };
 
 /** The client-side twin of schemeFieldsSchema's rule, for an instant message. */
 export function schemeFormError(v: SchemeFormValue): string | null {
@@ -64,7 +65,7 @@ export function SchemeFields({
           className={"w-full rounded-md border border-input bg-background px-3 " + field}
           title={a ? ARRANGEMENT_HINTS[a] : undefined}
         >
-          {a === "" ? <option value="">Not set: choose…</option> : null}
+          {a === "" ? <option value="" disabled>Choose… (Cash if unsure)</option> : null}
           {PAYMENT_ARRANGEMENTS.map((x) => (
             <option key={x} value={x}>{ARRANGEMENT_LABELS[x]}</option>
           ))}

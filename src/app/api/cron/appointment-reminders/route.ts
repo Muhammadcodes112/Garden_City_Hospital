@@ -7,6 +7,7 @@ import { dispatchAppointmentNotification } from "@/lib/notifications";
 import { checkSmsBalanceAndAlertAdmins } from "@/lib/notifications/sms";
 import { cronRoute } from "@/lib/authz";
 import { monitorCron } from "@/lib/cron-monitor";
+import { withDoctorTitle } from "@/lib/doctor-title";
 
 export const dynamic = "force-dynamic";
 
@@ -55,7 +56,7 @@ async function sendReminders() {
           patientName: appointment.patientName,
           patientPhone: appointment.patientPhone,
           patientEmail: appointment.patientEmail,
-          doctorName: doctor.fullName,
+          doctorName: withDoctorTitle(doctor.fullName),
           appointmentTime: appointment.startsAt,
           type: "reminder",
         },

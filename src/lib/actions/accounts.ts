@@ -31,6 +31,7 @@ import { parseNairaToKobo } from "@/lib/money";
 import { formatReceiptNo } from "@/lib/validators/cashier";
 import type { PatientScheme } from "@/lib/patient-scheme";
 import { PAYMENT_ARRANGEMENTS, type PaymentArrangement } from "@/lib/payment-arrangement";
+import { needsPrice } from "@/lib/service-pricing";
 
 // Reads and ledger writes run on the restricted cashier_app connection, so the
 // account page shows no clinical data whoever opens it (a cashier or a doctor).
@@ -290,14 +291,16 @@ export async function findAccountForRegistration(hospitalNo: string): Promise<Re
 export type RegistrationFolder = { id: string; name: string; folderColour: string | null; priceKobo: number };
 
 /** The registration folders on the price list (pink/family, white/single, blue/NHIS, ...). */
+/** Step 49: only folders with a price; an unpriced one waits on the price list for a super admin. */
 export async function getRegistrationFolders(): Promise<RegistrationFolder[]> {
   await requireCan("patients.register");
-  return db
-    .select({ id: services.id, name: services.name, folderColour: services.folderColour, priceKobo: services.priceKobo })
+  const rows = await db
+    .select({ id: services.id, name: services.name, folderColour: services.folderColour, priceKobo: services.priceKobo, allowCustomAmount: services.allowCustomAmount, category: serviceCategories.name })
     .from(services)
     .innerJoin(serviceCategories, eq(services.categoryId, serviceCategories.id))
     .where(and(ilike(serviceCategories.name, "registration%"), eq(services.active, true)))
     .orderBy(asc(services.sortOrder), asc(services.name));
+  return rows.filter((f) => !needsPrice(f, f.category)).map(({ id, name, folderColour, priceKobo }) => ({ id, name, folderColour, priceKobo }));
 }
 
 // ---------------------------------------------------------------------------

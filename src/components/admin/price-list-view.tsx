@@ -23,6 +23,7 @@ import {
 import { formatKobo, koboToNairaInput } from "@/lib/money";
 import { formatDate } from "@/lib/date";
 import { FOLDER_SWATCH } from "@/lib/folder-colours";
+import { needsPrice, takesTypedAmount } from "@/lib/service-pricing";
 
 
 /** canEdit: a super admin. Everyone else who may open the page reads it (Step 37). */
@@ -35,8 +36,9 @@ export function PriceListView({ categories, canEdit }: { categories: PriceListCa
   const [historyFor, setHistoryFor] = useState<PriceListService | null>(null);
   const [history, setHistory] = useState<PriceHistoryEntry[] | null>(null);
 
-  const needsPrice = categories.flatMap((c) =>
-    c.services.filter((s) => s.priceKobo === 0).map((s) => ({ ...s, category: c.name })),
+  // Step 49: the same rule the cashier desk and registration use. A typed-amount service ("Others") is fine at ₦0; a folder never is.
+  const unpriced = categories.flatMap((c) =>
+    c.services.filter((s) => s.active && needsPrice(s, c.name)).map((s) => ({ ...s, category: c.name })),
   );
 
   function run(action: () => Promise<{ success: true } | { success: false; error: string }>, onDone?: () => void) {
@@ -88,16 +90,15 @@ export function PriceListView({ categories, canEdit }: { categories: PriceListCa
     <div className="max-w-5xl mx-auto space-y-4">
       <PageHeader title="Price list" count={categories.reduce((n, c) => n + c.services.filter((x) => canEdit || x.active).length, 0)} />
 
-      {canEdit && needsPrice.length > 0 ? (
+      {canEdit && unpriced.length > 0 ? (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs">
           <p className="flex items-center gap-2 font-bold text-amber-800 dark:text-amber-300">
-            <AlertTriangle className="h-4 w-4" /> {needsPrice.length} service{needsPrice.length === 1 ? "" : "s"} still need a price
+            <AlertTriangle className="h-4 w-4" /> {unpriced.length} service{unpriced.length === 1 ? "" : "s"} with no price: the cashier can&apos;t charge {unpriced.length === 1 ? "it" : "them"} and registration doesn&apos;t offer {unpriced.length === 1 ? "it" : "them"}. Set a price below.
           </p>
           <ul className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2 text-foreground">
-            {needsPrice.map((s) => (
+            {unpriced.map((s) => (
               <li key={s.id}>
                 <span className="text-muted-foreground">{s.category}:</span> {s.name}
-                {!s.active ? <span className="text-muted-foreground"> (inactive)</span> : null}
               </li>
             ))}
           </ul>
@@ -166,7 +167,7 @@ export function PriceListView({ categories, canEdit }: { categories: PriceListCa
                             <span className="font-semibold text-foreground">{s.name}</span>
                             {s.code ? <span className="font-mono text-[10px] text-muted-foreground">{s.code}</span> : null}
                           </div>
-                          {s.allowCustomAmount ? (
+                          {takesTypedAmount(s, cat.name) ? (
                             <p className="mt-0.5 text-[11px] text-muted-foreground">Cashier can type the amount at the point of sale.</p>
                           ) : null}
                           {s.notes ? <p className="mt-0.5 text-[11px] text-muted-foreground">{s.notes}</p> : null}
@@ -208,12 +209,15 @@ export function PriceListView({ categories, canEdit }: { categories: PriceListCa
                             </div>
                           ) : (
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono font-bold text-sm text-foreground">{formatKobo(s.priceKobo)}</span>
-                              {s.priceKobo === 0 ? (
+                              {needsPrice(s, cat.name) ? (
                                 <Badge className="bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/40 text-[10px]">
-                                  Needs price
+                                  Price not set
                                 </Badge>
-                              ) : null}
+                              ) : takesTypedAmount(s, cat.name) && s.priceKobo === 0 ? (
+                                <span className="text-xs text-muted-foreground">Typed at the desk</span>
+                              ) : (
+                                <span className="font-bold text-sm tabular-nums text-foreground">{formatKobo(s.priceKobo)}</span>
+                              )}
                             </div>
                           )}
                         </td>

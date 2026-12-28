@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { requireRole } from "@/lib/authz";
 import { db } from "@/db";
 import { appointments, doctors } from "@/db/schema";
+import { withDoctorTitle } from "@/lib/doctor-title";
 
 export const dynamic = "force-dynamic";
 
@@ -53,7 +54,7 @@ export async function GET(
       );
     }
 
-    return NextResponse.json({ appointment: row });
+    return NextResponse.json({ appointment: { ...row, doctorName: withDoctorTitle(row.doctorName) } });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 401 });
   }

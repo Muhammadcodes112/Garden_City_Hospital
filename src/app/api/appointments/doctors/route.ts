@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { doctors } from "@/db/schema";
 import { publicRoute } from "@/lib/authz";
+import { withDoctorTitle } from "@/lib/doctor-title";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,8 @@ export async function GET() {
       .from(doctors)
       .where(eq(doctors.active, true));
 
-    return NextResponse.json({ doctors: activeDoctors });
+    // Step 49: names are stored without "Dr."; it is added here, once.
+    return NextResponse.json({ doctors: activeDoctors.map((d) => ({ ...d, fullName: withDoctorTitle(d.fullName) })) });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

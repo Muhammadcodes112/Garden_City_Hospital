@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, gte, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lt, lte, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { getCashierDb } from "@/db/cashier";
 import { accounts, activityEvents, admissions, appointments, cashierShifts, dischargeBills, doctors, formRecords, patients, receipts, serviceCategories, services, stockMovements, user } from "@/db/schema";
@@ -16,6 +16,8 @@ import { getStaleShiftCount } from "@/lib/actions/cash-metrics";
 import type { PatientScheme } from "@/lib/patient-scheme";
 import type { PaymentArrangement } from "@/lib/payment-arrangement";
 import { ROLE_LABELS, type Role, type StaffRole } from "@/lib/permissions";
+import { needsPrice } from "@/lib/service-pricing";
+import { withDoctorTitle } from "@/lib/doctor-title";
 
 /**
  * The dashboard for each role (Step 41): each opens on the question that role
@@ -129,7 +131,7 @@ async function todaysAppointments(doctorUserId?: string): Promise<TodayAppointme
     id: r.id,
     time: r.startsAt.toLocaleTimeString("en-GB", { timeZone: "Africa/Lagos", hour: "2-digit", minute: "2-digit" }),
     patientName: r.patientName,
-    doctorName: r.doctorName,
+    doctorName: withDoctorTitle(r.doctorName),
     status: r.status,
     reason: r.reason,
   }));
@@ -336,26 +338,15 @@ async function superAdmin(): Promise<RoleDashboard> {
   };
 }
 
-/**
- * Active services with no price that should have one: a fixed-price service,
- * or any registration folder (a folder is always a set fee, even where the
- * desk was allowed to type it). Services meant to be typed at the desk
- * (drugs, a lab test, "Others") are left out.
- */
+/** Active services the desk can't charge until a super admin prices them (src/lib/service-pricing.ts, Step 49). */
 async function unpricedDeskServices(): Promise<string[]> {
   const rows = await db
-    .select({ name: services.name })
+    .select({ name: services.name, priceKobo: services.priceKobo, allowCustomAmount: services.allowCustomAmount, category: serviceCategories.name })
     .from(services)
     .innerJoin(serviceCategories, eq(services.categoryId, serviceCategories.id))
-    .where(
-      and(
-        eq(services.active, true),
-        eq(services.priceKobo, 0),
-        sql`(${services.allowCustomAmount} = false OR ${serviceCategories.name} ILIKE 'registration%')`,
-      ),
-    )
+    .where(and(eq(services.active, true), lte(services.priceKobo, 0)))
     .orderBy(asc(serviceCategories.sortOrder), asc(services.sortOrder));
-  return rows.map((r) => r.name);
+  return rows.filter((r) => needsPrice(r, r.category)).map((r) => r.name);
 }
 
 export async function loadRoleDashboard(role: StaffRole, userId: string): Promise<RoleDashboard> {
