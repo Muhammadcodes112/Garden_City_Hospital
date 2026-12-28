@@ -158,9 +158,15 @@ export async function settleBill(input: {
   paymentMode: PaymentMode;
   tellerOrTransferRef?: string;
   chequeNo?: string;
+  /** Step 54: from the desk PC's block. */
+  receiptNo?: number;
+  deviceId?: string;
 }): Promise<{ success: true; receiptId: string | null; receiptNo: string | null; paidKobo: number } | { success: false; error: string }> {
   const session = await requireCan("cashier.desk");
   const role = session.role as "cashier" | "super_admin";
+  if (role === "cashier" && (typeof input.receiptNo !== "number" || typeof input.deviceId !== "string")) {
+    return { success: false, error: "This desk page is out of date. Reload it to settle bills." };
+  }
   const res = await settleBillAs({ id: session.user.id, name: session.user.name, role }, input, getCashierDb());
   if (!res.ok) return { success: false, error: res.error };
   revalidatePath("/admissions");

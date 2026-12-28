@@ -74,6 +74,34 @@ export async function reportError(
   }
 }
 
+/** Who alerts go to: every active super admin, else SUPER_ADMIN_EMAIL. */
+async function superAdminRecipients(): Promise<string[]> {
+  let to: string[] = [];
+  try {
+    const rows = await db
+      .select({ email: user.email })
+      .from(user)
+      .where(and(eq(user.role, "super_admin"), ne(user.banned, true), isNull(user.deletedAt)));
+    to = rows.map((r) => r.email).filter(Boolean);
+  } catch {
+    /* database down: fall back to the configured owner below */
+  }
+  if (to.length === 0 && process.env.SUPER_ADMIN_EMAIL) to = [process.env.SUPER_ADMIN_EMAIL];
+  return to;
+}
+
+/** Step 54: a plain alert that isn't an error (a PC ran out of receipt numbers). Never throws. */
+export async function alertSuperAdmins(subject: string, lines: string[]): Promise<void> {
+  try {
+    const to = await superAdminRecipients();
+    const env = process.env.VERCEL_ENV ?? "development";
+    const full = `Garden City Hospital${env === "production" ? "" : ` (${env})`}: ${subject}`;
+    await Promise.all(to.map((addr) => emailProvider.sendEmail(addr, full, [...lines, "", "No patient data is included in this email."].join("\n"))));
+  } catch (err) {
+    console.error("[alert email] not sent:", err instanceof Error ? err.message : err);
+  }
+}
+
 async function emailSuperAdmins(kind: ErrorKind, e: { route: string | null; role: string | null; message: string; rowId: string | null }) {
   const now = Date.now();
   if (now - (lastEmailed.get(kind) ?? 0) < EMAIL_EVERY_MS) return;
@@ -90,17 +118,7 @@ async function emailSuperAdmins(kind: ErrorKind, e: { route: string | null; role
       /* fall through on the in-memory throttle */
     }
   }
-  let to: string[] = [];
-  try {
-    const rows = await db
-      .select({ email: user.email })
-      .from(user)
-      .where(and(eq(user.role, "super_admin"), ne(user.banned, true), isNull(user.deletedAt)));
-    to = rows.map((r) => r.email).filter(Boolean);
-  } catch {
-    /* database down: fall back to the configured owner below */
-  }
-  if (to.length === 0 && process.env.SUPER_ADMIN_EMAIL) to = [process.env.SUPER_ADMIN_EMAIL];
+  const to = await superAdminRecipients();
   if (to.length === 0) return;
 
   const when = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lagos", dateStyle: "medium", timeStyle: "short" }).format(new Date(now));

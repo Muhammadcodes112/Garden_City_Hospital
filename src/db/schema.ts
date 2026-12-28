@@ -877,6 +877,15 @@ export const receipts = pgTable(
     scheme: patientScheme("scheme"),
     schemeNumber: text("scheme_number"),
     companyName: text("company_name"),
+    // Step 54: the PC's block the number came from (null before blocks).
+    blockId: uuid("block_id").references(() => receiptBlocks.id),
+    // Step 54: issued on a PC with no internet and accepted as printed when it arrived.
+    issuedOffline: boolean("issued_offline").notNull().default(false),
+    clientIssuedAt: timestamp("client_issued_at", { withTimezone: true }),
+    // What had changed by the time it arrived (prices, shift, scheme), for the super admin.
+    offlineFlags: jsonb("offline_flags").$type<string[]>(),
+    flagsReviewedAt: timestamp("flags_reviewed_at", { withTimezone: true }),
+    flagsReviewedBy: text("flags_reviewed_by").references(() => user.id),
   },
   (table) => [
     index("receipts_shift_idx").on(table.shiftId, table.issuedAt),
@@ -1291,4 +1300,31 @@ export const syncFailures = pgTable("sync_failures", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
   reportedAt: timestamp("reported_at", { withTimezone: true }).notNull().defaultNow(),
   resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+});
+
+/**
+ * Step 54: 200 receipt numbers reserved for one cashier on one PC, carved off
+ * receipt_no_seq by reserve_receipt_block() (scripts/migrate-step54.ts). The PC
+ * issues from it online and offline; every number ends up a receipt or a
+ * returned number with a reason.
+ */
+export const receiptBlocks = pgTable("receipt_blocks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  cashierId: text("cashier_id").notNull().references(() => user.id),
+  deviceId: text("device_id").notNull(),
+  firstNo: bigint("first_no", { mode: "number" }).notNull().unique(),
+  lastNo: bigint("last_no", { mode: "number" }).notNull(),
+  reservedAt: timestamp("reserved_at", { withTimezone: true }).notNull().defaultNow(),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  closedBy: text("closed_by").references(() => user.id),
+  closeReason: text("close_reason"),
+});
+
+/** Step 54: a number from a block that will never be a receipt, and why. */
+export const receiptNumberReturns = pgTable("receipt_number_returns", {
+  receiptNo: bigint("receipt_no", { mode: "number" }).primaryKey(),
+  blockId: uuid("block_id").notNull().references(() => receiptBlocks.id),
+  reason: text("reason").notNull(),
+  returnedBy: text("returned_by").notNull().references(() => user.id),
+  returnedAt: timestamp("returned_at", { withTimezone: true }).notNull().defaultNow(),
 });

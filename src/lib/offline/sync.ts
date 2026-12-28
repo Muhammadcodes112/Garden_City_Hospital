@@ -19,7 +19,8 @@
  * `failed`, kept, reported.
  */
 import { checkConnection, deviceId, getConnection, reportOffline, whenOnline } from "@/lib/offline/connectivity";
-import { listOutbox, nextToSend, purgeOld, touchPatient, updateRecord, type OutboxRecord, type ServerCopy } from "@/lib/offline/store";
+import { formatReceiptNo } from "@/lib/validators/cashier";
+import { isFormRecord, listOutbox, nextToSend, purgeOld, touchPatient, updateRecord, type FormOutboxRecord, type OutboxRecord, type ReceiptOutboxRecord, type ServerCopy } from "@/lib/offline/store";
 
 export const MAX_ATTEMPTS = 5;
 const EVERY_MS = 120_000;
@@ -103,6 +104,52 @@ type SyncBody = { version: number; updatedAt: string; formStatus: string; hospit
 export async function sendOne(r: OutboxRecord): Promise<boolean> {
   const sent = await updateRecord(r.id, (x) => ({ ...x, sync_state: "syncing" }));
   if (!sent) return true;
+  return isFormRecord(sent) ? sendForm(sent) : sendReceipt(sent);
+}
+
+/**
+ * Phase 3: a sale receipt issued with no internet. Its number (from the PC's
+ * block) is its idempotency key: sent twice, the server answers with the
+ * receipt it already made. The server accepts it as printed; a refusal means
+ * the number itself is wrong, and goes to the super admin's stuck list.
+ */
+async function sendReceipt(sent: ReceiptOutboxRecord): Promise<boolean> {
+  let res: Response;
+  try {
+    res = await fetch("/api/cashier/receipts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      body: JSON.stringify(sent.payload.body),
+    });
+  } catch {
+    await retryLater(sent, "No answer from the server");
+    reportOffline();
+    void checkConnection();
+    return false;
+  }
+  const body = (await res.json().catch(() => ({}))) as { receiptId?: string; error?: string };
+  if (res.ok && body.receiptId) {
+    await updateRecord(sent.id, () => null);
+    announce(sent.record_id, { ok: true, version: 0 });
+    return true;
+  }
+  if (res.status === 401) {
+    await updateRecord(sent.id, (x) => ({ ...x, sync_state: "pending", last_error: "Signed out on the server. Sign in again to send this." }));
+    return false;
+  }
+  if (res.status >= 400 && res.status < 500) {
+    // The number leads, so the super admin's list says which paper receipt this is.
+    await fail(sent, `Receipt Nº ${formatReceiptNo(sent.payload.body.receiptNo)}: ${body.error ?? `refused (${res.status})`}`);
+    announce(sent.record_id, { ok: false, error: body.error ?? "Refused" });
+    return true;
+  }
+  await retryLater(sent, body.error ?? `Server error (${res.status})`);
+  return true;
+}
+
+async function sendForm(sent: FormOutboxRecord): Promise<boolean> {
   let res: Response;
   try {
     res = await fetch("/api/offline/sync", {
@@ -207,9 +254,9 @@ export async function retryRecord(staffId: string, id: string) {
  * Sent as a save on top of the online version, so it can't conflict again unless the
  * record moves once more; the server logs the choice.
  */
-export async function resolveConflict(staffId: string, id: string, resolution: "mine" | "theirs" | "merge", payload: OutboxRecord["payload"]) {
+export async function resolveConflict(staffId: string, id: string, resolution: "mine" | "theirs" | "merge", payload: FormOutboxRecord["payload"]) {
   await updateRecord(id, (x) =>
-    x.conflict
+    x.conflict && isFormRecord(x)
       ? { ...x, payload, rev: x.rev + 1, base_version: x.conflict.version, conflict: undefined, resolution, sync_state: "pending", attempts: 0, last_error: null, next_attempt_at: 0 }
       : x,
   );

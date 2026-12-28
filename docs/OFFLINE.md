@@ -10,7 +10,7 @@ Built in five phases. This file says what each one does and what it does not.
 |---|---|---|
 | 1 | The app opens offline; Online/Offline pill; outage log | built |
 | 2 | Local store, forms offline, sync, idempotency, conflicts, stuck-sync list | built |
-| 3 | Receipt number blocks | to do |
+| 3 | Receipt number blocks, offline sales at the cashier desk | built |
 | 4 | Hospital number blocks, offline registration | to do |
 | 5 | Offline dispensing, the rest of the online-only greying | to do |
 
@@ -156,3 +156,54 @@ field. The choice is saved on top of the online version and logged
 (`record.sync_conflict_resolved`). A save identical to what is stored is a retry
 of one that went through, not a conflict. A form completed online while a PC had
 changes refuses them; they stay on the PC until the form is reopened.
+
+## Phase 3: receipt numbers and offline sales
+
+Every receipt number, online and offline, comes from a **block of 200 held by
+one cashier on one PC** (`receipt_blocks`). The PC hands them out itself
+(`src/lib/offline/receipt-numbers.ts`, one at a time across tabs with a Web
+Lock); the server reserves blocks and checks each number it is given
+(`src/lib/receipt-blocks.ts`).
+
+- **Blocks** are carved off the existing `receipt_no_seq` by
+  `reserve_receipt_block(200)` (a SECURITY DEFINER function, so `cashier_app`
+  needs no rights on the sequence beyond what it had). Numbering stays one
+  series. A PC holds at most two open blocks; below 40 numbers left it reserves
+  the next quietly while online. Two tabs asking together get one block.
+- **Every number is accounted for:** it becomes a receipt, or it is returned
+  with why (`receipt_number_returns`: a sale the server refused, a bill settled
+  with nothing to pay, no answer while taking an account payment). A used number
+  can't be returned; a returned one can't become a receipt.
+- **The number is the request's idempotency key.** The same number from the
+  same cashier again is a retry: the server answers with that receipt and
+  writes nothing (so a deposit retried after a timeout credits the account once).
+- **Sales with no internet:** the sale is saved on the PC and printed there,
+  with the server's own receipt template (`src/components/cashier/offline-receipt.ts`),
+  numbered from the block. "Receipts on this PC" shows what is waiting. It goes
+  online through the sync queue like a form. A sale whose request got no answer
+  online is queued the same way, with the same number.
+- **Accepted as printed, never refused for what changed meanwhile.** The
+  server records the printed amounts, the print count and the time on the
+  paper, marks it `issued_offline`, and lists any difference in `offline_flags`:
+  a price since changed, the shift closed before it arrived (it stays in that
+  shift, so that shift's report doesn't include it), the patient's scheme
+  changed, the patient record deleted, the block closed. **Settings → Offline**,
+  "Issued offline with differences", lists them until a super admin marks each
+  Reviewed. A refusal (the number isn't that PC's) goes to "Stuck on a PC".
+- **Online only:** account deposits and payments, settling discharge bills,
+  posting to an account, a scheme patient's portion to the account, and starting
+  or closing a shift. They are greyed out offline with the reason. Online, they
+  still take their number from the block. The shift can't be closed while
+  receipts are waiting on the PC.
+- **Running out offline:** the sale is refused in words (take payment on paper
+  or wait), and when the PC is back online the server is told: logged
+  (`receipt.block_exhausted`) and emailed to the super admins.
+- **Closing a block** (Settings → Offline → Receipt number blocks, with a
+  reason): a lost or replaced PC. Its unused numbers are never issued online;
+  a receipt that PC already printed offline is still accepted, flagged. The PC
+  drops the block the next time it checks in.
+- **Finding a patient offline at the desk:** the patients that cashier served
+  on that PC (the same 50-patient cache as forms).
+- **An old desk page** (before blocks) sends no number: the server answers
+  "reload the desk", rather than numbering it itself.
+

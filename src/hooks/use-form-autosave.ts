@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import { useStaffId } from "@/components/offline/offline-provider";
 import { getConnection } from "@/lib/offline/connectivity";
-import { getForRecord, saveFormDraft, subscribeOutbox, touchPatient, type FormPayload, type OutboxRecord } from "@/lib/offline/store";
+import { getForRecord, saveFormDraft, subscribeOutbox, touchPatient, type FormOutboxRecord, type FormPayload } from "@/lib/offline/store";
 import { knownVersion, resolveConflict, retryRecord, syncNow } from "@/lib/offline/sync";
 import { patientSchema } from "@/lib/validators/patient";
 import { labRequestCompleteSchema } from "@/lib/validators/lab-request";
@@ -57,7 +57,7 @@ export type FormAutosave = ReturnType<typeof useFormAutosave>;
  */
 export function useFormAutosave<TPayload extends FormPayload>({ formType, recordId, enabled, getPayload, serverVersion, applyPayload, debounceMs = 1500 }: Options<TPayload>) {
   const staffId = useStaffId();
-  const [record, setRecord] = useState<OutboxRecord | null>(null);
+  const [record, setRecord] = useState<FormOutboxRecord | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [sentOnce, setSentOnce] = useState(false);
   const lastSavedRef = useRef<string | null>(null);

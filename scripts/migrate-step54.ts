@@ -5,6 +5,12 @@
  *            a draft edited on a PC from an older version is caught, not saved over;
  *            client_ops, the idempotency keys (a retried request is answered from here);
  *            sync_failures, work a PC gave up on, for the super admin.
+ *   Phase 3: receipt number blocks. reserve_receipt_block() carves 200 numbers
+ *            off receipt_no_seq, so numbering carries on where it is and a block
+ *            can never meet a number issued any other way; receipt_blocks (who,
+ *            which PC); receipt_number_returns (every unused number, with why);
+ *            receipts.block_id and the "issued offline" columns. Grants for
+ *            cashier_app, if that role exists here.
  *
  *   npx tsx scripts/migrate-step54.ts            dry run: create, show, roll back
  *   npx tsx scripts/migrate-step54.ts --apply    create and commit
@@ -75,7 +81,58 @@ async function main() {
         )`;
       await tx`CREATE INDEX IF NOT EXISTS sync_failures_open_idx ON sync_failures (reported_at DESC) WHERE resolved_at IS NULL`;
 
-      for (const table of ["device_outages", "client_ops", "sync_failures"]) {
+      // Phase 3.
+      await tx`
+        CREATE OR REPLACE FUNCTION reserve_receipt_block(size integer) RETURNS bigint
+        LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+        DECLARE first_no bigint;
+        BEGIN
+          IF size < 1 OR size > 1000 THEN RAISE EXCEPTION 'block size % out of range', size; END IF;
+          -- One reservation at a time, so nextval..setval is never interleaved with another block.
+          PERFORM pg_advisory_xact_lock(hashtext('receipt_no_seq'));
+          first_no := nextval('receipt_no_seq');
+          PERFORM setval('receipt_no_seq', first_no + size - 1);
+          RETURN first_no;
+        END $$`;
+      await tx`REVOKE ALL ON FUNCTION reserve_receipt_block(integer) FROM PUBLIC`;
+      await tx`
+        CREATE TABLE IF NOT EXISTS receipt_blocks (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          cashier_id text NOT NULL REFERENCES "user"(id),
+          device_id text NOT NULL,
+          first_no bigint NOT NULL UNIQUE,
+          last_no bigint NOT NULL,
+          reserved_at timestamptz NOT NULL DEFAULT now(),
+          closed_at timestamptz,
+          closed_by text REFERENCES "user"(id),
+          close_reason text,
+          CHECK (last_no >= first_no)
+        )`;
+      await tx`CREATE INDEX IF NOT EXISTS receipt_blocks_holder_idx ON receipt_blocks (cashier_id, device_id) WHERE closed_at IS NULL`;
+      await tx`
+        CREATE TABLE IF NOT EXISTS receipt_number_returns (
+          receipt_no bigint PRIMARY KEY,
+          block_id uuid NOT NULL REFERENCES receipt_blocks(id),
+          reason text NOT NULL,
+          returned_by text NOT NULL REFERENCES "user"(id),
+          returned_at timestamptz NOT NULL DEFAULT now()
+        )`;
+      await tx`ALTER TABLE receipts ADD COLUMN IF NOT EXISTS block_id uuid REFERENCES receipt_blocks(id)`;
+      await tx`ALTER TABLE receipts ADD COLUMN IF NOT EXISTS issued_offline boolean NOT NULL DEFAULT false`;
+      await tx`ALTER TABLE receipts ADD COLUMN IF NOT EXISTS client_issued_at timestamptz`;
+      await tx`ALTER TABLE receipts ADD COLUMN IF NOT EXISTS offline_flags jsonb`;
+      await tx`ALTER TABLE receipts ADD COLUMN IF NOT EXISTS flags_reviewed_at timestamptz`;
+      await tx`ALTER TABLE receipts ADD COLUMN IF NOT EXISTS flags_reviewed_by text REFERENCES "user"(id)`;
+      await tx`CREATE INDEX IF NOT EXISTS receipts_block_idx ON receipts (block_id)`;
+      await tx`CREATE INDEX IF NOT EXISTS receipts_offline_flags_idx ON receipts (issued_at DESC) WHERE offline_flags IS NOT NULL AND flags_reviewed_at IS NULL`;
+      const [cashierRole] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_roles WHERE rolname = 'cashier_app'`;
+      if (cashierRole!.n > 0) {
+        await tx`GRANT EXECUTE ON FUNCTION reserve_receipt_block(integer) TO cashier_app`;
+        await tx`GRANT SELECT, INSERT ON receipt_blocks, receipt_number_returns TO cashier_app`;
+        console.log("cashier_app: granted the block function and tables");
+      } else console.log("cashier_app: no such role here (grants skipped)");
+
+      for (const table of ["device_outages", "client_ops", "sync_failures", "receipt_blocks", "receipt_number_returns"]) {
         const cols = await tx<{ column_name: string; data_type: string }[]>`
           SELECT column_name, data_type FROM information_schema.columns WHERE table_name = ${table} ORDER BY ordinal_position`;
         console.log(table);
@@ -83,6 +140,8 @@ async function main() {
       }
       const [v] = await tx<{ n: number; max: number }[]>`SELECT count(*)::int AS n, coalesce(max(version), 0)::int AS max FROM form_records`;
       console.log(`form_records: ${v!.n} rows, version column present (max ${v!.max})`);
+      const [seq] = await tx<{ last: string }[]>`SELECT last_value::text AS last FROM receipt_no_seq`;
+      console.log(`receipt_no_seq at ${seq!.last}: the first block starts after it`);
       if (!apply) throw new DryRun();
     });
     console.log(apply ? "\nCommitted." : "\nRolled back (dry run).");

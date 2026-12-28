@@ -1,7 +1,8 @@
 /**
  * Step 54, phase 1: the app opens offline, knows when it is offline, and
  * counts outages. Phase 2: forms save to the PC first and sync with an
- * idempotency key and a version check.
+ * idempotency key and a version check. Phase 3: receipt numbers come from
+ * blocks of 200 per cashier PC, and a sale made offline is accepted as printed.
  *
  *   npx tsx --conditions=react-server scripts/test-step54.ts
  *       the warm-up rules, the connection check driven through an outage with a
@@ -124,7 +125,7 @@ async function main() {
   check("every request carries the idempotency key", syncSrc.includes("key: `${sent.id}:${sent.rev}`"));
   check("a choice, a retry or a refused completion is a new key", (syncSrc.match(/rev: x\.rev \+ 1/g) ?? []).length === 3);
   check("oldest first", read("src/lib/offline/store.ts").includes("a.created_at.localeCompare(b.created_at)"));
-  check("store keeps the spec's fields", ["id", "type", "payload", "created_by", "created_at", "device_id", "sync_state", "attempts", "last_error"].every((f) => new RegExp(`\\n  ${f}: `).test(read("src/lib/offline/store.ts"))));
+  check("store keeps the spec's fields", ["id", "type", "payload", "created_by", "created_at", "device_id", "sync_state", "attempts", "last_error"].every((f) => new RegExp(`(\\n  |\\{ |; )${f}: `).test(read("src/lib/offline/store.ts"))));
   check("store reads only the signed-in person's work", read("src/lib/offline/store.ts").includes('getAllFromIndex("outbox", "by_staff", staffId)'));
   check("store deletes after 7 days", read("src/lib/offline/store.ts").includes("KEEP_DAYS = 7"));
   check("sync runs when the connection returns", syncSrc.includes("whenOnline(() => void syncNow(staffId))"));
@@ -140,6 +141,19 @@ async function main() {
   check("draft pages are warmable", isWarmable("/lab/draft") && isWarmable("/medical-report/draft"));
   check("the version is bumped by the database, not the app", read("scripts/migrate-step54.ts").includes("CREATE TRIGGER form_records_version"));
   check("sync endpoint answers retries from client_ops", read("src/app/api/offline/sync/route.ts").includes("runOnce(key"));
+
+  // --- Phase 3: receipt numbers -----------------------------------------------
+  check("blocks of 200, more reserved below 40", read("src/lib/receipt-blocks.ts").includes("BLOCK_SIZE = 200") && read("src/lib/offline/receipt-numbers.ts").includes("LOW_WATER = 40"));
+  check("the receipt route requires the PC's number", read("src/app/api/cashier/receipts/route.ts").includes('typeof body?.receiptNo !== "number"'));
+  check("account payments require it", read("src/lib/actions/cashier.ts").includes('typeof n?.receiptNo !== "number"'));
+  check("bill settlement requires it", read("src/lib/actions/admissions.ts").includes('typeof input.receiptNo !== "number"'));
+  check("one number at a time across tabs", read("src/lib/offline/receipt-numbers.ts").includes("navigator.locks.request(`gch-receipt-no:${staffId}`"));
+  const desk = read("src/components/cashier/cashier-desk.tsx");
+  check("the desk sells offline from its block", desk.includes("await takeReceiptNumber(staffId)") && desk.includes("await issueOnPc(body, finalMode)"));
+  check("the desk greys out what needs the internet", (desk.match(/disabled=\{offline/g) ?? []).length >= 4 && desk.includes("!offline && Boolean(shift) && postsToAccount"));
+  check("the shift can't close with receipts on the PC", desk.includes("still on this PC. Close the shift once"));
+  check("a refused sale returns its number", desk.includes("returnReceiptNumber(staffId, receiptNo, `Sale refused:"));
+  check("the cashier area works offline", read("src/app/(cashier)/layout.tsx").includes('<OfflineProvider staffId={session.user.id} hrefs={["/cashier"]}>'));
 
   check("OFFLINE.md says the store is not encrypted", /NOT encrypted/.test(read("docs/OFFLINE.md")) && read("docs/OFFLINE.md").includes("separate Windows account"));
 
@@ -184,6 +198,133 @@ async function onBranch() {
     await db.delete(deviceOutages).where(eq(deviceOutages.id, id));
   }
   await formSyncOnBranch();
+  await receiptBlocksOnBranch();
+}
+
+class Rollback extends Error {}
+
+/**
+ * Phase 3 on the branch: blocks, number checks, replay, accept-and-flag and
+ * returns, through the service functions the routes call, in a transaction
+ * that is rolled back. (reserve_receipt_block moves the branch's real
+ * sequence: those numbers are simply skipped.) Then two PCs reserving at the
+ * same moment, committed and cleaned up.
+ */
+async function receiptBlocksOnBranch() {
+  const { and, eq, sql } = await import("drizzle-orm");
+  const { db } = await import("../src/db");
+  const schema = await import("../src/db/schema");
+  const { reserveBlock, deviceBlocks, checkNumber, returnNumbers, BLOCK_SIZE } = await import("../src/lib/receipt-blocks");
+  const { issueReceiptAs, recordAccountPaymentAs } = await import("../src/lib/cashier-service");
+  type Client = Parameters<typeof reserveBlock>[0];
+
+  try {
+    await db.transaction(async (tx) => {
+      const c = tx as unknown as Client;
+      const id = `test54-cashier-${crypto.randomUUID()}`;
+      await tx.insert(schema.user).values({ id, name: "Block Cashier", email: `${id}@test.invalid`, role: "cashier" });
+      const cashier = { id, name: "Block Cashier", role: "cashier" as const };
+      const [shift] = await tx.insert(schema.cashierShifts).values({ cashierId: id, cashierName: "Desk", openingFloatKobo: 0 }).returning({ id: schema.cashierShifts.id });
+      const [cat] = await tx.insert(schema.serviceCategories).values({ name: `T54 ${crypto.randomUUID().slice(0, 6)}` }).returning({ id: schema.serviceCategories.id });
+      const [svc] = await tx.insert(schema.services).values({ categoryId: cat!.id, name: "T54 Consultation", priceKobo: 100_000 }).returning({ id: schema.services.id });
+      const pc = crypto.randomUUID();
+      const otherPc = crypto.randomUUID();
+
+      // Blocks: 200 each, contiguous, at most two open per PC.
+      const one = await reserveBlock(c, cashier, pc);
+      const two = await reserveBlock(c, cashier, pc);
+      const three = await reserveBlock(c, cashier, pc);
+      const [b1, b2] = two;
+      check("a block holds 200 numbers", one.length === 1 && b1!.last - b1!.first + 1 === BLOCK_SIZE);
+      check("the next block follows on", b2!.first === b1!.last + 1, `${b1?.last} → ${b2?.first}`);
+      check("a PC holds at most two open blocks", three.length === 2 && three.every((b) => two.some((t) => t.id === b.id)));
+      check("another PC sees none of them", (await deviceBlocks(c, id, otherPc)).length === 0);
+
+      const sale = (receiptNo: number | undefined, extra: Record<string, unknown> = {}) =>
+        issueReceiptAs(cashier, { receiptNo, deviceId: pc, patientId: null, payerName: "Walk In", paymentMode: "cash", lines: [{ serviceId: svc!.id, qty: 1 }], ...extra }, c);
+
+      // A number from the block becomes the receipt's number.
+      const n1 = b1!.first;
+      const r1 = await sale(n1);
+      const [row1] = r1.status === 200 ? await tx.select().from(schema.receipts).where(eq(schema.receipts.id, r1.body.receiptId)) : [];
+      check("a sale takes the PC's number", r1.status === 200 && row1?.receiptNo === n1 && row1.blockId === b1!.id, JSON.stringify(r1.body));
+      const r1b = await sale(n1);
+      const count = async (n: number) => (await tx.select({ n: sql<number>`count(*)::int` }).from(schema.receipts).where(eq(schema.receipts.receiptNo, n)))[0]!.n;
+      check("the same number again is the same receipt (a retry)", r1b.status === 200 && r1.status === 200 && r1b.body.receiptId === r1.body.receiptId && (await count(n1)) === 1);
+
+      const fromOther = await issueReceiptAs(cashier, { receiptNo: n1 + 1, deviceId: otherPc, patientId: null, payerName: "X", paymentMode: "cash", lines: [{ serviceId: svc!.id, qty: 1 }] }, c);
+      check("a number from another PC's block is refused", fromOther.status === 409 && /another PC/.test((fromOther.body as { error: string }).error));
+      const outside = await sale(b2!.last + 5000);
+      check("a number outside the cashier's blocks is refused", outside.status === 409);
+      const noNumber = await issueReceiptAs(cashier, { deviceId: pc, patientId: null, payerName: "X", paymentMode: "cash", lines: [{ serviceId: svc!.id, qty: 1 }], offline: { issuedAt: new Date().toISOString(), shiftId: shift!.id, lines: [{ description: "X", qty: 1, unitPriceKobo: 1, lineTotalKobo: 1, coveredKobo: 0, paidKobo: 1 }], printCount: 0 } }, c);
+      check("an offline receipt without its number is refused", noNumber.status === 400);
+
+      // Returned numbers: never a receipt afterwards; a used number can't be returned.
+      const back = await returnNumbers(c as never, cashier, pc, [n1, n1 + 1], "Sale refused: test");
+      check("a returned number is recorded, a used one skipped", back.returned.length === 1 && back.returned[0] === n1 + 1);
+      const reuse = await sale(n1 + 1);
+      check("a returned number can't become a receipt", reuse.status === 409 && /returned/.test((reuse.body as { error: string }).error));
+      check("the server's count moves past used and returned numbers", (await deviceBlocks(c, id, pc))[0]?.next === n1 + 2);
+
+      // Offline: accepted exactly as printed, with the differences flagged.
+      const n3 = n1 + 2;
+      const printed = { description: "T54 Consultation", qty: 1, unitPriceKobo: 50_000, lineTotalKobo: 50_000, coveredKobo: 0, paidKobo: 50_000 };
+      const off = await sale(n3, { offline: { issuedAt: new Date(Date.now() - 3600_000).toISOString(), shiftId: shift!.id, lines: [printed], printCount: 2 } });
+      const [row3] = off.status === 200 ? await tx.select().from(schema.receipts).where(eq(schema.receipts.id, off.body.receiptId)) : [];
+      check("an offline sale at an old price is accepted as printed", off.status === 200 && row3?.totalKobo === 50_000 && row3.issuedOffline === true, JSON.stringify(off.body));
+      check("...with the price difference flagged", Boolean(row3?.offlineFlags?.some((f) => /printed ₦500,.*now gives ₦1,000/.test(f))), JSON.stringify(row3?.offlineFlags));
+      const prints = row3 ? await tx.select().from(schema.receiptPrints).where(eq(schema.receiptPrints.receiptId, row3.id)) : [];
+      check("...and its prints on the PC counted", prints.length === 2);
+      check("...under the hour it was printed", Boolean(row3 && Math.abs(row3.issuedAt.getTime() - (Date.now() - 3600_000)) < 60_000));
+
+      await tx.update(schema.cashierShifts).set({ status: "closed", closedAt: new Date() }).where(eq(schema.cashierShifts.id, shift!.id));
+      const late = await sale(n1 + 3, { offline: { issuedAt: new Date().toISOString(), shiftId: shift!.id, lines: [{ ...printed, unitPriceKobo: 100_000, lineTotalKobo: 100_000, paidKobo: 100_000 }], printCount: 1 } });
+      const [row4] = late.status === 200 ? await tx.select().from(schema.receipts).where(eq(schema.receipts.id, late.body.receiptId)) : [];
+      check("an offline sale arriving after its shift closed is accepted", late.status === 200 && row4?.shiftId === shift!.id, JSON.stringify(late.body));
+      check("...flagged, with no price flag when the price matches", row4?.offlineFlags?.length === 1 && /shift was closed/.test(row4.offlineFlags[0]!), JSON.stringify(row4?.offlineFlags));
+      const onlineNoShift = await sale(n1 + 4);
+      check("online, a closed shift still refuses", onlineNoShift.status === 409);
+      await tx.insert(schema.cashierShifts).values({ cashierId: id, cashierName: "Desk", openingFloatKobo: 0 });
+
+      // A super admin closed the block: online refused, a receipt already printed offline accepted.
+      await tx.update(schema.receiptBlocks).set({ closedAt: new Date(), closeReason: "PC replaced" }).where(eq(schema.receiptBlocks.id, b1!.id));
+      const closedOnline = await sale(n1 + 5);
+      check("a closed block's number is refused online", closedOnline.status === 409 && /withdrawn/.test((closedOnline.body as { error: string }).error));
+      const closedOffline = await sale(n1 + 6, { offline: { issuedAt: new Date().toISOString(), shiftId: shift!.id, lines: [{ ...printed, unitPriceKobo: 100_000, lineTotalKobo: 100_000, paidKobo: 100_000 }], printCount: 1 } });
+      check("...but a receipt printed offline with one is accepted, flagged", closedOffline.status === 200 && (await checkNumber(c, id, pc, n1 + 6)).ok);
+      check("a closed block is no longer offered to the PC", (await deviceBlocks(c, id, pc)).every((b) => b.id !== b1!.id));
+
+      // A deposit retried with the same number credits the account once.
+      const [acct] = await tx.insert(schema.accounts).values({ hospitalNo: `T54-${crypto.randomUUID().slice(0, 8)}`, displayName: "T54 Account", holderName: "T54 Holder", type: "individual" }).returning({ id: schema.accounts.id });
+      const dep = () => recordAccountPaymentAs(cashier, { receiptNo: b2!.first, deviceId: pc, accountId: acct!.id, kind: "deposit", amount: "5000", payerName: "T54", paymentMode: "cash" }, c);
+      const d1 = await dep();
+      const d2 = await dep();
+      const credits = (await tx.select({ n: sql<number>`count(*)::int` }).from(schema.accountEntries).where(and(eq(schema.accountEntries.accountId, acct!.id))))[0]!.n;
+      check("a deposit sent twice with one number credits the account once", d1.status === 200 && d2.status === 200 && credits === 1, `${d1.status} ${d2.status} ${credits}`);
+
+      throw new Rollback();
+    });
+  } catch (e) {
+    if (!(e instanceof Rollback)) throw e;
+  }
+
+  // Two tabs (or PCs racing on one login) asking at once: two blocks, not overlapping, not four.
+  const [cashierUser] = await db.select({ id: schema.user.id, name: schema.user.name }).from(schema.user).where(eq(schema.user.role, "cashier")).limit(1);
+  if (!cashierUser) {
+    console.log("  (no cashier on the branch: the concurrent reservation check skipped)");
+    return;
+  }
+  const pc = crypto.randomUUID();
+  const actor = { id: cashierUser.id, name: cashierUser.name, role: "cashier" as const };
+  try {
+    const all = await Promise.all([reserveBlock(db as never, actor, pc), reserveBlock(db as never, actor, pc), reserveBlock(db as never, actor, pc)]);
+    const held = await db.select().from(schema.receiptBlocks).where(eq(schema.receiptBlocks.deviceId, pc));
+    const sorted = held.sort((p, q) => p.firstNo - q.firstNo);
+    check("three reservations at once give two blocks", held.length === 2 && all.every((r) => r.length >= 1), String(held.length));
+    check("...that don't overlap", sorted.length === 2 && sorted[1]!.firstNo > sorted[0]!.lastNo);
+  } finally {
+    await db.delete(schema.receiptBlocks).where(eq(schema.receiptBlocks.deviceId, pc));
+  }
 }
 
 /** Phase 2 on the branch: the server half of form sync, through the same functions the endpoint calls. */

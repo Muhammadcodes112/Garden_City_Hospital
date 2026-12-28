@@ -348,7 +348,7 @@ export async function dischargeAdmission(client: Client, actor: LedgerActor, adm
  */
 export async function settleBillAs(
   actor: LedgerActor & { role: "cashier" | "super_admin" },
-  input: { billId: string; payerName: string; paymentMode: PaymentMode; tellerOrTransferRef?: string; chequeNo?: string },
+  input: { billId: string; payerName: string; paymentMode: PaymentMode; tellerOrTransferRef?: string; chequeNo?: string; receiptNo?: number; deviceId?: string },
   client: Client,
 ): Promise<LedgerResult<{ receiptId: string | null; receiptNo: string | null; paidKobo: number }>> {
   if (actor.role !== "cashier") return fail(403, "Bills are settled at the cashier desk");
@@ -377,6 +377,9 @@ export async function settleBillAs(
             paymentMode: input.paymentMode,
             tellerOrTransferRef: input.tellerOrTransferRef,
             chequeNo: input.chequeNo,
+            // Step 54: the number from the desk PC's block.
+            receiptNo: input.receiptNo,
+            deviceId: input.deviceId,
           },
           tx,
         );

@@ -15,6 +15,7 @@
  * The `patients` store is the last 50 patients each staff member touched, so a
  * patient seen this morning can still be found this afternoon with no internet.
  */
+import type { CashierPatient } from "@/lib/actions/cashier";
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import { deviceId } from "@/lib/offline/connectivity";
 import type { FormType } from "@/lib/validators/form-data";
@@ -25,11 +26,33 @@ export type FormPatientFields = { id: string; surname: string; firstNames: strin
 export type FormPayload = { patient: FormPatientFields; data: Record<string, unknown> };
 export type ServerCopy = FormPayload & { version: number; updatedAt: string; status: "draft" | "completed"; updatedBy: string | null };
 
-export type OutboxRecord = {
+/** Step 54 phase 3: a sale receipt issued with no internet: the request as it will be sent, and what the list shows. */
+export type ReceiptPayload = {
+  body: Record<string, unknown> & { receiptNo: number };
+  payerName: string;
+  totalKobo: number;
+  /** What was printed, so it can be printed again (DUPLICATE) before it goes online. */
+  print: ReceiptPrint;
+};
+
+/** A receipt as printed on the PC (src/components/cashier/offline-receipt.ts). */
+export type ReceiptPrint = {
+  receiptNo: number;
+  issuedAt: string;
+  payerName: string;
+  totalKobo: number;
+  scheme: { label: string; schemeNumber: string | null; numberLabel: "enrollee" | "HMO no." } | null;
+  paymentMode: "cash" | "transfer" | "pos" | "cheque";
+  tellerOrTransferRef: string | null;
+  chequeNo: string | null;
+  issuedByName: string;
+  lines: { description: string; qty: number; lineTotalKobo: number; coveredKobo: number }[];
+  copies: number;
+};
+
+type Common = {
   id: string;
-  type: `form.${FormType}`;
   record_id: string;
-  payload: FormPayload;
   created_by: string;
   created_at: string;
   device_id: string;
@@ -47,7 +70,13 @@ export type OutboxRecord = {
   resolution?: "mine" | "theirs" | "merge";
 };
 
-export type CachedPatient = FormPatientFields & { staff_id: string; touched_at: number };
+export type FormOutboxRecord = Common & { type: `form.${FormType}`; payload: FormPayload };
+export type ReceiptOutboxRecord = Common & { type: "receipt"; payload: ReceiptPayload };
+export type OutboxRecord = FormOutboxRecord | ReceiptOutboxRecord;
+export const isFormRecord = (r: OutboxRecord): r is FormOutboxRecord => r.type.startsWith("form.");
+
+/** `desk`: the cashier desk's own view of the patient (phase 3), so the desk can find them offline. */
+export type CachedPatient = FormPatientFields & { staff_id: string; touched_at: number; desk?: CashierPatient };
 
 interface OfflineDB extends DBSchema {
   outbox: { key: string; value: OutboxRecord; indexes: { by_staff: string; by_record: [string, string] } };
@@ -92,8 +121,9 @@ function changed() {
 }
 
 // --- Outbox ----------------------------------------------------------------------
-export async function getForRecord(staffId: string, recordId: string): Promise<OutboxRecord | undefined> {
-  return (await db()).getFromIndex("outbox", "by_record", [staffId, recordId]);
+export async function getForRecord(staffId: string, recordId: string): Promise<FormOutboxRecord | undefined> {
+  const r = await (await db()).getFromIndex("outbox", "by_record", [staffId, recordId]);
+  return r && isFormRecord(r) ? r : undefined;
 }
 
 export async function listOutbox(staffId: string): Promise<OutboxRecord[]> {
@@ -105,12 +135,13 @@ export async function listOutbox(staffId: string): Promise<OutboxRecord[]> {
  * Autosave lands here first, online or not. One record per form per person: a
  * later change replaces the waiting payload and bumps rev.
  */
-export async function saveFormDraft(input: { staffId: string; type: FormType; recordId: string; payload: FormPayload; baseVersion: number | null; complete?: boolean }): Promise<OutboxRecord> {
+export async function saveFormDraft(input: { staffId: string; type: FormType; recordId: string; payload: FormPayload; baseVersion: number | null; complete?: boolean }): Promise<FormOutboxRecord> {
   const d = await db();
   const tx = d.transaction("outbox", "readwrite");
   const now = new Date().toISOString();
-  const existing = await tx.store.index("by_record").get([input.staffId, input.recordId]);
-  const next: OutboxRecord = existing
+  const found = await tx.store.index("by_record").get([input.staffId, input.recordId]);
+  const existing = found && isFormRecord(found) ? found : undefined;
+  const next: FormOutboxRecord = existing
     ? {
         ...existing,
         payload: input.payload,
@@ -142,6 +173,31 @@ export async function saveFormDraft(input: { staffId: string; type: FormType; re
   await tx.done;
   changed();
   return next;
+}
+
+/** Step 54 phase 3: a receipt issued with no internet, queued to send. Its number is already printed. */
+export async function queueReceipt(staffId: string, payload: ReceiptPayload): Promise<ReceiptOutboxRecord> {
+  const now = new Date().toISOString();
+  const r: ReceiptOutboxRecord = {
+    id: crypto.randomUUID(),
+    type: "receipt",
+    record_id: crypto.randomUUID(),
+    payload,
+    created_by: staffId,
+    created_at: now,
+    device_id: deviceId(),
+    sync_state: "pending",
+    attempts: 0,
+    last_error: null,
+    rev: 1,
+    base_version: null,
+    complete: false,
+    next_attempt_at: 0,
+    updated_at: now,
+  };
+  await (await db()).put("outbox", r);
+  changed();
+  return r;
 }
 
 /** Applies a change to one record if it still exists; returns the new record. */
@@ -185,11 +241,12 @@ export async function purgeOld(now = Date.now()): Promise<number> {
 }
 
 // --- Patients this person touched ----------------------------------------------------
-export async function touchPatient(staffId: string, p: FormPatientFields): Promise<void> {
+export async function touchPatient(staffId: string, p: FormPatientFields, desk?: CashierPatient): Promise<void> {
   if (!p.id || !p.hospitalNumber || p.hospitalNumber.startsWith("DRAFT-") || !(p.surname || p.firstNames)) return;
   const d = await db();
   const tx = d.transaction("patients", "readwrite");
-  await tx.store.put({ ...p, staff_id: staffId, touched_at: Date.now() });
+  const before = await tx.store.get([staffId, p.id]);
+  await tx.store.put({ ...p, staff_id: staffId, touched_at: Date.now(), desk: desk ?? before?.desk });
   const mine = await tx.store.index("by_staff").getAll(staffId);
   for (const old of mine.sort((a, b) => b.touched_at - a.touched_at).slice(KEEP_PATIENTS)) await tx.store.delete([staffId, old.id]);
   await tx.done;

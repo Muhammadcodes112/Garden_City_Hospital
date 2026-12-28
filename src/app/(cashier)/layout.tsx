@@ -9,6 +9,8 @@ import { MessagesPollProvider } from "@/hooks/use-messages-poll";
 import { CashierMessagesLink } from "@/components/cashier/messages-link";
 import { PageHeaderProvider, PageHeaderSlot } from "@/components/layout/page-header";
 import { SentryRole } from "@/components/layout/sentry-role";
+import { OfflineProvider } from "@/components/offline/offline-provider";
+import { ConnectionPill } from "@/components/offline/connection-pill";
 
 /**
  * In production the cashier area must run on the restricted cashier_app login
@@ -55,7 +57,9 @@ export default async function CashierLayout({ children }: { children: React.Reac
 
   // The page itself never scrolls: the shell is pinned to the viewport and
   // only <main> (or the desk's own lists inside it) scrolls.
+  // Step 54: the desk opens and sells with no internet (receipt blocks); the pill says which it is.
   return (
+    <OfflineProvider staffId={session.user.id} hrefs={["/cashier"]}>
     <MessagesPollProvider>
     <SentryRole role={role} />
     <PageHeaderProvider dark>
@@ -74,6 +78,7 @@ export default async function CashierLayout({ children }: { children: React.Reac
           {/* Step 47: other cashier-area pages (the super admin's shifts view) put their heading here. */}
           <PageHeaderSlot className="flex min-w-0 items-center gap-3 empty:hidden" />
           <div className="flex shrink-0 items-center gap-3">
+            <ConnectionPill staffId={session.user.id} />
             {/* Step 42: a cashier never admits anyone; messages is what she needs one click away. */}
             <CashierMessagesLink />
             <Link href="/dashboard" className="text-xs font-semibold text-white/80 hover:text-white underline-offset-2 hover:underline">
@@ -92,5 +97,6 @@ export default async function CashierLayout({ children }: { children: React.Reac
     </div>
     </PageHeaderProvider>
     </MessagesPollProvider>
+    </OfflineProvider>
   );
 }

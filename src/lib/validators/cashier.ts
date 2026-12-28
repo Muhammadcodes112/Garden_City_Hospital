@@ -30,6 +30,29 @@ export const receiptLineInputSchema = z.object({
   drugId: z.string().uuid().nullish(),
 });
 
+/** Step 54: a receipt number handed out by a PC from its block. */
+export const receiptNumberSchema = z.number().int().positive().max(9_999_999);
+
+/** Step 54: what a PC printed with no internet: the server records these figures, whatever has changed. */
+export const offlineReceiptSchema = z.object({
+  issuedAt: z.string().datetime(),
+  shiftId: z.string().uuid(),
+  lines: z
+    .array(
+      z.object({
+        description: z.string().trim().min(1).max(200),
+        qty: z.number().int().min(1).max(999),
+        unitPriceKobo: z.number().int().min(0),
+        lineTotalKobo: z.number().int().min(0),
+        coveredKobo: z.number().int().min(0),
+        paidKobo: z.number().int().min(0),
+      }),
+    )
+    .min(1)
+    .max(50),
+  printCount: z.number().int().min(0).max(20),
+});
+
 export const issueReceiptSchema = z
   .object({
     patientId: z.string().uuid().nullable(),
@@ -46,6 +69,11 @@ export const issueReceiptSchema = z
     schemeCompanyName: z.string().trim().max(120).optional(),
     // Step 31, NHIS/KACHMA: what the patient owes goes on their account instead of being paid now.
     patientPortionToAccount: z.boolean().optional(),
+    // Step 54: the number, from this PC's block (src/lib/offline/receipt-numbers.ts), and the PC.
+    receiptNo: receiptNumberSchema.optional(),
+    deviceId: z.string().uuid().optional(),
+    // Step 54: issued with no internet. Accepted exactly as printed when it arrives.
+    offline: offlineReceiptSchema.optional(),
   })
   .refine((v) => v.paymentMode !== "cheque" || Boolean(v.chequeNo), {
     message: "Enter the cheque number",
@@ -64,6 +92,9 @@ export const postToAccountSchema = z.object({
 /** Step 29: money taken at the desk onto an account: a real receipt AND a credit on the account. */
 export const accountPaymentSchema = z
   .object({
+    // Step 54: from this PC's block, as for a sale.
+    receiptNo: receiptNumberSchema.optional(),
+    deviceId: z.string().uuid().optional(),
     accountId: z.string().uuid(),
     patientId: z.string().uuid().nullish(),
     kind: z.enum(["deposit", "payment"]),

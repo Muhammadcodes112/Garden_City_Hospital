@@ -1,13 +1,22 @@
 import { PageHeader } from "@/components/layout/page-header";
-import { outageMonths, stuckSyncs } from "@/lib/outages";
+import { flaggedOfflineReceipts, outageMonths, receiptBlockRows, stuckSyncs } from "@/lib/outages";
+import { formatKobo } from "@/lib/money";
+import { formatReceiptNo } from "@/lib/validators/cashier";
+import { CloseBlockButton, ReviewedButton } from "./offline-actions";
 
 /**
  * Step 54: Settings → Offline. How often the internet went, per month, from
  * every PC's own record. After a month this says whether a server at the
- * hospital is justified. Above it, work a PC couldn't send, with the reason.
+ * hospital is justified. Above it, work a PC couldn't send, with the reason;
+ * receipts issued offline that arrived with differences; and the receipt
+ * number blocks each cashier PC holds (phase 3).
  */
 
-const KIND: Record<string, string> = { "form.lab": "Lab request", "form.prescription": "Prescription", "form.medical_report": "Medical report" };
+const KIND: Record<string, string> = { "form.lab": "Lab request", "form.prescription": "Prescription", "form.medical_report": "Medical report", receipt: "Receipt" };
+
+const HEAD = "border-b border-[#EEF0EF] text-[11px] font-semibold uppercase tracking-wider text-[#767E7A] dark:border-border";
+const ROW = "h-[44px] border-b border-[#EEF0EF] last:border-0 dark:border-border";
+const MUTED = "text-[#4A524E] dark:text-muted-foreground";
 
 const monthName = (m: string) =>
   new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${m}-01T00:00:00Z`));
@@ -20,7 +29,7 @@ function minutes(n: number) {
 }
 
 export async function OfflineView({ nav }: { nav: React.ReactNode }) {
-  const [months, stuck] = await Promise.all([outageMonths(), stuckSyncs()]);
+  const [months, stuck, blocks, flagged] = await Promise.all([outageMonths(), stuckSyncs(), receiptBlockRows(), flaggedOfflineReceipts()]);
 
   return (
     <div className="space-y-4">
@@ -57,6 +66,97 @@ export async function OfflineView({ nav }: { nav: React.ReactNode }) {
                   <td className="col-fit px-4 font-mono text-[12px] text-[#4A524E] dark:text-muted-foreground">{when.format(f.reportedAt)}</td>
                 </tr>
               ))}
+            </tbody>
+          </table>
+        </section>
+      ) : null}
+      {flagged && flagged.length > 0 ? (
+        <section className="rounded-xl border border-[#E3E6E4] bg-card dark:border-border">
+          <div className="flex items-center justify-between gap-4 border-b border-[#EEF0EF] px-4 py-3 dark:border-border">
+            <h2 className="text-[14px] font-semibold text-[#141917] dark:text-foreground">Issued offline with differences ({flagged.length})</h2>
+            <p className={`truncate text-[13px] ${MUTED}`}>Recorded exactly as printed. Check each, then mark it reviewed.</p>
+          </div>
+          <table className="w-full text-left text-[13px]">
+            <thead className={HEAD}>
+              <tr>
+                <th className="col-fit px-4 py-2.5">Receipt</th>
+                <th className="col-fit px-3 py-2.5">Cashier</th>
+                <th className="col-fit px-3 py-2.5">Payer</th>
+                <th className="col-fit px-3 py-2.5 text-right">Total</th>
+                <th className="col-name px-3 py-2.5">Differences</th>
+                <th className="col-fit px-3 py-2.5">Issued</th>
+                <th className="col-fit px-4 py-2.5" />
+              </tr>
+            </thead>
+            <tbody>
+              {flagged.map((r) => (
+                <tr key={r.id} className={ROW}>
+                  <td className="col-fit px-4 font-mono text-[12px] text-[#141917] dark:text-foreground">{formatReceiptNo(r.receiptNo)}</td>
+                  <td className="col-fit px-3">{r.who}</td>
+                  <td className="col-fit px-3">{r.payer}</td>
+                  <td className="col-fit px-3 text-right tabular-nums">{formatKobo(r.totalKobo)}</td>
+                  <td className={`col-name px-3 py-2 ${MUTED}`}>
+                    {r.flags.map((f) => (
+                      <p key={f}>{f}</p>
+                    ))}
+                  </td>
+                  <td className={`col-fit px-3 font-mono text-[12px] ${MUTED}`}>{when.format(r.issuedAt)}</td>
+                  <td className="col-fit px-4 text-right">
+                    <ReviewedButton receiptId={r.id} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ) : null}
+      {blocks && blocks.length > 0 ? (
+        <section className="rounded-xl border border-[#E3E6E4] bg-card dark:border-border">
+          <div className="flex items-center justify-between gap-4 border-b border-[#EEF0EF] px-4 py-3 dark:border-border">
+            <h2 className="text-[14px] font-semibold text-[#141917] dark:text-foreground">Receipt number blocks</h2>
+            <p className={`truncate text-[13px] ${MUTED}`}>200 per cashier PC. &ldquo;Used&rdquo; counts receipts that have arrived; a PC offline may have printed more.</p>
+          </div>
+          <table className="w-full text-left text-[13px]">
+            <thead className={HEAD}>
+              <tr>
+                <th className="col-fit px-4 py-2.5">Numbers</th>
+                <th className="col-name px-3 py-2.5">Cashier</th>
+                <th className="col-fit px-3 py-2.5">PC</th>
+                <th className="col-fit px-3 py-2.5 text-right">Used</th>
+                <th className="col-fit px-3 py-2.5 text-right">Returned</th>
+                <th className="col-fit px-3 py-2.5 text-right">Left</th>
+                <th className="col-status px-3 py-2.5">Status</th>
+                <th className="col-fit px-4 py-2.5" />
+              </tr>
+            </thead>
+            <tbody>
+              {blocks.map((b) => {
+                const label = `${formatReceiptNo(b.first)}–${formatReceiptNo(b.last)}`;
+                return (
+                  <tr key={b.id} className={ROW}>
+                    <td className="col-fit px-4 font-mono text-[12px] text-[#141917] dark:text-foreground">{label}</td>
+                    <td className="col-name truncate px-3">{b.who}</td>
+                    <td className={`col-fit px-3 font-mono text-[12px] ${MUTED}`} title={b.deviceId}>
+                      {b.deviceId.slice(0, 8)}
+                    </td>
+                    <td className="col-fit px-3 text-right tabular-nums">{b.used}</td>
+                    <td className="col-fit px-3 text-right tabular-nums">{b.returned}</td>
+                    <td className="col-fit px-3 text-right tabular-nums">{b.left}</td>
+                    <td className="col-status px-3">
+                      {b.closedAt ? (
+                        <span className="inline-flex h-6 items-center rounded-full bg-[#EEF0EF] px-2 text-[12px] font-semibold text-[#4A524E]" title={b.closeReason ?? undefined}>
+                          Closed {when.format(b.closedAt)}
+                        </span>
+                      ) : b.left === 0 ? (
+                        <span className="inline-flex h-6 items-center rounded-full bg-[#EEF0EF] px-2 text-[12px] font-semibold text-[#4A524E]">Used up</span>
+                      ) : (
+                        <span className="inline-flex h-6 items-center rounded-full bg-[#E6F1EA] px-2 text-[12px] font-semibold text-[#053B22]">In use</span>
+                      )}
+                    </td>
+                    <td className="col-fit px-4 text-right">{!b.closedAt && b.left > 0 ? <CloseBlockButton blockId={b.id} label={label} left={b.left} /> : null}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </section>

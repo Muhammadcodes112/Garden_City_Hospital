@@ -39,12 +39,22 @@ import { BILL_STATUS, PrepareDialog, openBill } from "@/components/admissions/ad
 import { STALE_SHIFT_HOURS, SHIFT_VOID_ALERT_THRESHOLD, describeVariance } from "@/lib/cashier-policy";
 import { formatKobo, koboToNairaInput, parseNairaToKobo } from "@/lib/money";
 import { FOLDER_SWATCH } from "@/lib/folder-colours";
-import { PAYMENT_MODES, PAYMENT_MODE_LABELS, type PaymentMode } from "@/lib/validators/cashier";
+import { PAYMENT_MODES, PAYMENT_MODE_LABELS, formatReceiptNo, type PaymentMode } from "@/lib/validators/cashier";
 import { PATIENT_SCHEMES, SCHEME_LABELS, type PatientScheme } from "@/lib/patient-scheme";
 import { SchemeChip } from "@/components/patients/scheme-chip";
 import { ReceiptList, printReceipt } from "./receipt-list";
 import { BillingDesk, type PaymentIssued } from "./billing-desk";
 import { chargesGoOnAccount, hasPatientPortion } from "@/lib/payment-arrangement";
+import { useStaffId } from "@/components/offline/offline-provider";
+import { useConnection } from "@/components/offline/connection-pill";
+import { useOutbox } from "@/hooks/use-outbox";
+import { deviceId, whenOnline } from "@/lib/offline/connectivity";
+import { NoNumbersError, remainingNumbers, returnReceiptNumber, takeReceiptNumber, topUpNumbers } from "@/lib/offline/receipt-numbers";
+import { queueReceipt, searchCachedPatients, touchPatient, updateRecord, type ReceiptOutboxRecord, type ReceiptPrint } from "@/lib/offline/store";
+import { offlineReceiptHtml, printHtml } from "./offline-receipt";
+
+/** Step 54 F: what a control needs the internet for, said where it is greyed out. */
+const NEEDS_INTERNET = "Needs the internet: account balances and bills live on the server.";
 
 type DeskLine = {
   key: string;
@@ -199,6 +209,35 @@ function BarField({ label, children, className }: { label: string; children: Rea
   );
 }
 
+/**
+ * Step 54 F: with no internet, what still works and what doesn't, in words;
+ * and the receipts issued offline that are still on this PC.
+ */
+function OfflineStrip({ offline, onPc, left }: { offline: boolean; onPc: ReceiptOutboxRecord[]; left: number }) {
+  const failed = onPc.filter((r) => r.sync_state === "failed");
+  return (
+    <div role="status" className="shrink-0 space-y-1 rounded-lg border border-[#E3E6E4] bg-[#FFF4E5] px-3 py-2 text-[13px] text-[#8A5A00]">
+      {offline ? (
+        <p className="font-semibold">
+          No internet. Sales still print, numbered from this PC&apos;s receipt block (<span className="font-mono">{left}</span> left). The billing desk, settling bills,
+          posting to an account and closing the shift wait for the connection.
+        </p>
+      ) : null}
+      {onPc.length ? (
+        <p>
+          {onPc.length} receipt{onPc.length === 1 ? "" : "s"} issued offline {onPc.length === 1 ? "is" : "are"} on this PC, waiting to go online:{" "}
+          <span className="font-mono">{onPc.map((r) => formatReceiptNo(r.payload.body.receiptNo)).join(", ")}</span>
+        </p>
+      ) : null}
+      {failed.map((r) => (
+        <p key={r.id} className="font-semibold">
+          {r.last_error}. It is listed for the super admin under Settings → Offline.
+        </p>
+      ))}
+    </div>
+  );
+}
+
 export function CashierDesk({
   initialShift,
   initialReceipts,
@@ -268,7 +307,8 @@ export function CashierDesk({
   const [mode, setMode] = useState<PaymentMode | null>(null);
   const [ref, setRef] = useState("");
   const [chequeNo, setChequeNo] = useState("");
-  const [issued, setIssued] = useState<{ id: string; receiptNo: string; payer: string; totalKobo: number } | null>(null);
+  /** `local`: issued with no internet: the outbox record it waits in on this PC (Step 54). */
+  const [issued, setIssued] = useState<{ id: string; receiptNo: string; payer: string; totalKobo: number; local?: string } | null>(null);
   const [issuedHtml, setIssuedHtml] = useState<string | null>(null);
 
   // Shift start / close
@@ -292,6 +332,24 @@ export function CashierDesk({
     () => document.getElementById("cashier-bar"),
     () => null,
   );
+
+  // Step 54: receipt numbers come from this PC's block; with no internet a sale is printed here and sent later.
+  const staffId = useStaffId();
+  const connection = useConnection();
+  const offline = connection === "offline";
+  const outbox = useOutbox(staffId);
+  const onPc = useMemo(() => (outbox ?? []).filter((r): r is ReceiptOutboxRecord => r.type === "receipt"), [outbox]);
+  const sentCount = useRef<number | null>(null);
+  useEffect(() => {
+    if (!staffId) return;
+    void topUpNumbers(staffId);
+    return whenOnline(() => void topUpNumbers(staffId));
+  }, [staffId]);
+  // A receipt from this PC just went online: the shift's totals now include it.
+  useEffect(() => {
+    if (sentCount.current !== null && onPc.length < sentCount.current) refresh().catch((err) => console.error("Refresh after sync failed:", err));
+    sentCount.current = onPc.length;
+  }, [onPc.length]);
 
   const [awaitingFolders, setAwaitingFolders] = useState(initialAwaitingFolders);
   const [discharges, setDischarges] = useState(initialDischarges);
@@ -325,7 +383,8 @@ export function CashierDesk({
     if (q.length < 2) return;
     let cancelled = false;
     const t = setTimeout(() => {
-      searchPatientsForCashier(q)
+      // Offline: the patients this cashier has served on this PC (Step 54).
+      (offline && staffId ? searchCachedPatients(staffId, q).then((rows) => rows.flatMap((r) => (r.desk ? [r.desk] : []))) : searchPatientsForCashier(q))
         .then((rows) => !cancelled && setResults(rows))
         .catch((err) => console.error("Patient search failed:", err))
         .finally(() => !cancelled && setSearching(false));
@@ -334,7 +393,7 @@ export function CashierDesk({
       cancelled = true;
       clearTimeout(t);
     };
-  }, [query]);
+  }, [query, offline, staffId]);
 
   function pickPatient(p: CashierPatient) {
     setPatient(p);
@@ -346,6 +405,14 @@ export function CashierDesk({
     setSchemeOverride(null);
     dropPaymentIfCovered(p.scheme);
     setDeskAccount(null);
+    if (staffId) {
+      const fields = { id: p.id, surname: p.surname, firstNames: p.firstNames, age: p.age, sex: p.sex, phone: p.phone, address: "", hospitalNumber: p.hospitalNumber };
+      void touchPatient(staffId, fields, p).catch(() => {});
+    }
+    if (offline) {
+      setHistory([]);
+      return;
+    }
     getDeskAccount(p.accountId)
       .then(setDeskAccount)
       .catch((err) => console.error("Account failed:", err));
@@ -582,44 +649,157 @@ export function CashierDesk({
     if (m !== "cash") requestAnimationFrame(() => refInputRef.current?.focus());
   }
 
+  /** The sale's lines, as the server reads them. */
+  function saleLines() {
+    return lines.map((l) => {
+      const description = l.description.trim();
+      return {
+        serviceId: l.serviceId || null,
+        qty: l.qty,
+        // The value: the server splits it into covered and paid.
+        amount: l.amount,
+        paid: onScheme ? l.patientPays.trim() || "0" : undefined,
+        // Step 33: a drug sold leaves pharmacy stock. (A drug from the offline fallback list has no real id.)
+        drugId: l.drugId && !l.drugId.startsWith("fallback-") ? l.drugId : undefined,
+        description: l.serviceId === null && description ? `${l.name} (${description})` : description || (l.serviceId === null ? l.name : undefined),
+      };
+    });
+  }
+
+  /**
+   * Step 54: no internet (or none reached the server). The sale is printed from
+   * this PC with its block number, and sent when the connection returns; the
+   * server takes it exactly as printed.
+   */
+  async function issueOnPc(body: Record<string, unknown> & { receiptNo: number }, paymentMode: PaymentMode) {
+    if (!staffId || !shift) return;
+    const issuedAt = new Date().toISOString();
+    const printed = lines.map((l) => {
+      const unit = parseNairaToKobo(l.amount) ?? 0;
+      const desc = l.description.trim();
+      const lineTotalKobo = unit * l.qty;
+      const paidKobo = linePaid(l);
+      return {
+        description: l.serviceId === null ? (desc ? `${l.name} (${desc})` : l.name) : desc ? `${l.name}: ${desc}` : l.name,
+        qty: l.qty,
+        unitPriceKobo: unit,
+        lineTotalKobo,
+        coveredKobo: lineTotalKobo - paidKobo,
+        paidKobo,
+      };
+    });
+    const print: ReceiptPrint = {
+      receiptNo: body.receiptNo,
+      issuedAt,
+      payerName: payerName.trim(),
+      totalKobo: total,
+      scheme:
+        saleScheme !== "self_paying"
+          ? {
+              label: saleScheme === "company" && (schemeOverride?.companyName || patient?.companyName) ? (schemeOverride?.companyName || patient?.companyName)! : SCHEME_LABELS[saleScheme],
+              schemeNumber: schemeOverride ? null : patient?.schemeNumber ?? null,
+              numberLabel: saleScheme === "company" ? "HMO no." : "enrollee",
+            }
+          : null,
+      paymentMode,
+      tellerOrTransferRef: ref.trim() || null,
+      chequeNo: chequeNo.trim() || null,
+      issuedByName: shift.cashierName,
+      lines: printed.map(({ description, qty, lineTotalKobo, coveredKobo }) => ({ description, qty, lineTotalKobo, coveredKobo })),
+      copies: 0,
+    };
+    const record = await queueReceipt(staffId, {
+      body: { ...body, offline: { issuedAt, shiftId: shift.id, lines: printed, printCount: 0 } },
+      payerName: print.payerName,
+      totalKobo: total,
+      print,
+    });
+    setIssued({ id: record.id, receiptNo: formatReceiptNo(body.receiptNo), payer: print.payerName, totalKobo: total, local: record.id });
+    setIssuedHtml(null);
+    resetReceipt();
+    // The sale is safe on the PC from here: a preview that fails to load must not read as a failed sale.
+    offlineReceiptHtml(print, 1)
+      .then(setIssuedHtml)
+      .catch((err) => {
+        console.error("Offline receipt preview failed:", err);
+        toast.error(`Receipt Nº ${formatReceiptNo(body.receiptNo)} is saved on this PC, but it can't be shown here. Write it by hand; the record goes online by itself.`, { duration: 15_000 });
+      });
+  }
+
+  /** Prints a receipt still on this PC; each print is counted, so the second says DUPLICATE. */
+  async function printOnPc(id: string) {
+    const r = onPc.find((x) => x.id === id);
+    if (!r) {
+      toast.message("That receipt has gone online: re-print it from the shift's receipts.");
+      return;
+    }
+    const copies = r.payload.print.copies + 1;
+    printHtml(await offlineReceiptHtml(r.payload.print, copies));
+    await updateRecord(id, (x) =>
+      x.type === "receipt"
+        ? {
+            ...x,
+            payload: {
+              ...x.payload,
+              print: { ...x.payload.print, copies },
+              body: { ...x.payload.body, offline: { ...(x.payload.body.offline as object), printCount: copies } },
+            },
+          }
+        : x,
+    );
+  }
+
   /** `portionToAccount`: NHIS/KACHMA, the patient's portion goes on their account and nothing is taken now. */
   async function handleIssue(portionToAccount = false) {
-    if (!(portionToAccount ? canPortionToAccount : canIssue) || busy) return;
+    if (!(portionToAccount ? canPortionToAccount : canIssue) || busy || !staffId) return;
+    if (portionToAccount && offline) return;
     const finalMode = portionToAccount || total === 0 ? (mode ?? "cash") : mode;
     if (!finalMode) return;
     setBusy(true);
+    let receiptNo: number;
     try {
-      const response = await fetch("/api/cashier/receipts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          patientId: notRegistered ? null : patient?.id ?? null,
-          payerName: payerName.trim(),
-          paymentMode: finalMode,
-          tellerOrTransferRef: ref.trim() || undefined,
-          chequeNo: chequeNo.trim() || undefined,
-          scheme: saleScheme,
-          schemeOverrideReason: schemeOverride?.reason,
-          schemeCompanyName: schemeOverride?.scheme === "company" ? schemeOverride.companyName : undefined,
-          patientPortionToAccount: portionToAccount || undefined,
-          lines: lines.map((l) => {
-            const description = l.description.trim();
-            return {
-              serviceId: l.serviceId || null,
-              qty: l.qty,
-              // The value: the server splits it into covered and paid.
-              amount: l.amount,
-              paid: onScheme ? l.patientPays.trim() || "0" : undefined,
-              // Step 33: a drug sold leaves pharmacy stock. (A drug from the offline fallback list has no real id.)
-              drugId: l.drugId && !l.drugId.startsWith("fallback-") ? l.drugId : undefined,
-              description: l.serviceId === null && description ? `${l.name} (${description})` : description || (l.serviceId === null ? l.name : undefined),
-            };
-          }),
-        }),
-      });
+      receiptNo = await takeReceiptNumber(staffId);
+    } catch (err) {
+      setBusy(false);
+      if (err instanceof NoNumbersError) toast.error(err.message, { duration: 15_000 });
+      else toast.error("Could not get a receipt number. Nothing was charged; try again.");
+      return;
+    }
+    const body = {
+      receiptNo,
+      deviceId: deviceId(),
+      patientId: notRegistered ? null : patient?.id ?? null,
+      payerName: payerName.trim(),
+      paymentMode: finalMode,
+      tellerOrTransferRef: ref.trim() || undefined,
+      chequeNo: chequeNo.trim() || undefined,
+      scheme: saleScheme,
+      schemeOverrideReason: schemeOverride?.reason,
+      schemeCompanyName: schemeOverride?.scheme === "company" ? schemeOverride.companyName : undefined,
+      patientPortionToAccount: portionToAccount || undefined,
+      lines: saleLines(),
+    };
+    try {
+      if (offline) {
+        await issueOnPc(body, finalMode);
+        return;
+      }
+      let response: Response;
+      try {
+        response = await fetch("/api/cashier/receipts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      } catch {
+        // No answer: the same number goes in the PC's queue. If the server did record it, sending it again returns that receipt.
+        if (portionToAccount) {
+          toast.error("No answer from the server. Try again: the receipt number is kept for this sale.");
+          return;
+        }
+        await issueOnPc(body, finalMode);
+        return;
+      }
       const res = (await response.json().catch(() => ({}))) as { receiptId?: string; receiptNo?: string; onAccountKobo?: number; stockWarnings?: string[]; error?: string };
       if (!response.ok || !res.receiptId || !res.receiptNo) {
         toast.error(res.error ?? "Could not issue the receipt");
+        void returnReceiptNumber(staffId, receiptNo, `Sale refused: ${res.error ?? `HTTP ${response.status}`}`);
         return;
       }
       const receiptId = res.receiptId;
@@ -648,9 +828,10 @@ export function CashierDesk({
   // A posted sale is owed, not paid: no receipt, no cash, no payment mode.
   // Step 31: only where charges go on the account (Billing, Corporate), or for an admitted patient.
   const postsToAccount = Boolean(patient) && (chargesGoOnAccount(patient!.arrangement) || patient!.admitted);
-  const canPostToAccount = Boolean(shift) && postsToAccount && !notRegistered && !schemeOverride && linesValid && valueTotal > 0;
+  const canPostToAccount = !offline && Boolean(shift) && postsToAccount && !notRegistered && !schemeOverride && linesValid && valueTotal > 0;
   // NHIS/KACHMA with a billing balance allowed: what the patient owes may stay on the account.
   const canPortionToAccount =
+    !offline &&
     Boolean(shift) &&
     Boolean(patient) &&
     hasPatientPortion(patient!.arrangement) &&
@@ -746,10 +927,20 @@ export function CashierDesk({
     (settleForm.mode !== "cheque" || settleForm.chequeNo.trim().length > 0);
 
   async function handleSettle() {
-    if (!billToSettle || !canSettle || busy) return;
+    if (!billToSettle || !canSettle || busy || !staffId) return;
     setBusy(true);
+    let receiptNo: number;
+    try {
+      receiptNo = await takeReceiptNumber(staffId);
+    } catch (err) {
+      setBusy(false);
+      toast.error(err instanceof NoNumbersError ? err.message : "Could not get a receipt number. Nothing was taken; try again.");
+      return;
+    }
     try {
       const res = await settleBill({
+        receiptNo,
+        deviceId: deviceId(),
         billId: billToSettle.billId,
         payerName: settleForm.payer.trim(),
         paymentMode: settleForm.mode ?? "cash",
@@ -758,10 +949,12 @@ export function CashierDesk({
       });
       if (!res.success) {
         toast.error(res.error);
+        void returnReceiptNumber(staffId, receiptNo, `Bill settlement refused: ${res.error}`);
         return;
       }
       setBillToSettle(null);
       if (!res.receiptId || !res.receiptNo) {
+        void returnReceiptNumber(staffId, receiptNo, `Bill ${billToSettle.billNo} settled with nothing left to pay`);
         toast.success(`Bill ${billToSettle.billNo} settled: nothing left to pay. ${billToSettle.patientName} is discharged.`);
         return;
       }
@@ -776,6 +969,8 @@ export function CashierDesk({
     } catch (err) {
       console.error("Settle failed:", err);
       toast.error("Could not settle the bill. Nothing was taken; try again.");
+      // If it did reach the server, the number is a receipt now and the server keeps it.
+      void returnReceiptNumber(staffId, receiptNo, "No answer while settling a bill");
     } finally {
       setBusy(false);
     }
@@ -840,6 +1035,11 @@ export function CashierDesk({
   }
 
   async function openCloseDialog() {
+    // Step 54: the shift report must include every receipt; the ones on this PC haven't arrived yet.
+    if (onPc.length) {
+      toast.error(`${onPc.length} receipt${onPc.length === 1 ? " is" : "s are"} still on this PC. Close the shift once ${onPc.length === 1 ? "it has" : "they have"} gone online.`);
+      return;
+    }
     setClosing(true);
     setCloseSummary(null);
     setCounted("");
@@ -897,9 +1097,10 @@ export function CashierDesk({
             <Input id="float" className="h-14 pl-7 text-lg" inputMode="decimal" placeholder="0" value={openingFloat} onChange={(e) => setOpeningFloat(e.target.value)} />
           </div>
         </div>
-        <Button type="button" onClick={handleStart} disabled={busy || cashierName.trim().length < 2 || (openingFloat.trim() !== "" && parseNairaToKobo(openingFloat) === null)} className="h-16 w-full gap-2 bg-brand-green text-lg font-bold text-white hover:bg-emerald-700">
+        <Button type="button" onClick={handleStart} disabled={busy || offline || cashierName.trim().length < 2 || (openingFloat.trim() !== "" && parseNairaToKobo(openingFloat) === null)} className="h-16 w-full gap-2 bg-brand-green text-lg font-bold text-white hover:bg-emerald-700">
           {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Clock className="h-5 w-5" />} Start shift
         </Button>
+        {offline ? <p className="text-sm text-[#8A5A00]">No internet: a shift starts on the server. Start it when the connection returns.</p> : null}
         <Link href="/cashier/reports" className="flex min-h-[44px] items-center gap-1.5 text-sm font-semibold text-muted-foreground hover:text-foreground">
           <History className="h-4 w-4" /> Past shift reports
         </Link>
@@ -908,7 +1109,7 @@ export function CashierDesk({
   }
 
   const barButton =
-    "flex h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-md border border-white/20 px-3 text-xs font-semibold text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white";
+    "flex h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-md border border-white/20 px-3 text-xs font-semibold text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:cursor-not-allowed disabled:text-white/40 disabled:hover:bg-transparent";
 
   const topBar = (
     <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -947,7 +1148,8 @@ export function CashierDesk({
           className={cn(barButton, view === "billing" && "bg-white/15")}
           onClick={() => (view === "billing" ? setView("sale") : openBilling(billingAccountId))}
           aria-pressed={view === "billing"}
-          title={view === "billing" ? "Back to the sale" : "Take payments against accounts"}
+          disabled={offline && view !== "billing"}
+          title={view === "billing" ? "Back to the sale" : offline ? NEEDS_INTERNET : "Take payments against accounts"}
         >
           {view === "billing" ? <Receipt className="h-4 w-4" /> : <Wallet className="h-4 w-4" />}
           <span className="hidden sm:inline">{view === "billing" ? "Sale" : "Billing desk"}</span>
@@ -955,7 +1157,14 @@ export function CashierDesk({
         <Link href="/cashier/reports" className={barButton} aria-label="Past shifts">
           <History className="h-4 w-4" /> <span className="hidden lg:inline">Past shifts</span>
         </Link>
-        <button type="button" className={barButton} onClick={openCloseDialog} aria-label="Close shift">
+        <button
+          type="button"
+          className={barButton}
+          onClick={openCloseDialog}
+          aria-label="Close shift"
+          disabled={offline}
+          title={offline ? "Needs the internet: the shift's report is made on the server." : undefined}
+        >
           <Lock className="h-4 w-4" /> <span className="hidden sm:inline">Close shift</span>
         </button>
       </div>
@@ -991,6 +1200,7 @@ export function CashierDesk({
             </Notice>
           ) : null}
           {priceNotice ? <Notice onDismiss={() => setPriceNotice(null)}>{priceNotice}</Notice> : null}
+          {offline || onPc.length ? <OfflineStrip offline={offline} onPc={onPc} left={staffId ? remainingNumbers(staffId) : 0} /> : null}
 
           {/* Step 37: registrations from reception waiting for their folder fee. */}
           {!patient && awaitingFolders.length > 0 ? (
@@ -1038,12 +1248,12 @@ export function CashierDesk({
                       </Button>
                     ) : null}
                     {!a.bill || a.bill.stale || a.bill.status !== "settled" ? (
-                      <Button type="button" variant="outline" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={() => setPrepareFor(a)}>
+                      <Button type="button" variant="outline" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={() => setPrepareFor(a)} disabled={offline} title={offline ? NEEDS_INTERNET : undefined}>
                         {a.bill ? "Revise" : "Prepare bill"}
                       </Button>
                     ) : null}
                     {a.bill?.status === "approved" && !a.bill.stale ? (
-                      <Button type="button" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={() => openSettle(a.bill!.id)}>
+                      <Button type="button" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={() => openSettle(a.bill!.id)} disabled={offline} title={offline ? NEEDS_INTERNET : undefined}>
                         Settle
                       </Button>
                     ) : null}
@@ -1095,8 +1305,9 @@ export function CashierDesk({
                     <button
                       type="button"
                       onClick={() => openBilling(deskAccount.id)}
-                      className="flex h-[44px] shrink-0 items-center gap-1 px-2 text-xs font-semibold underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      title="Take a payment against this patient's account (billing desk)"
+                      disabled={offline}
+                      className="flex h-[44px] shrink-0 items-center gap-1 px-2 text-xs font-semibold underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:text-[#A7AFAB] disabled:no-underline"
+                      title={offline ? NEEDS_INTERNET : "Take a payment against this patient's account (billing desk)"}
                     >
                       <Wallet className="h-3.5 w-3.5" aria-hidden /> Pay in
                     </button>
@@ -1736,7 +1947,7 @@ export function CashierDesk({
                 disabled={!canPostToAccount || busy}
                 onClick={handlePostToAccount}
                 className="h-[44px] w-full gap-2 text-sm font-bold"
-                title="Put this sale on the patient's account, to be settled later. No cash."
+                title={offline ? NEEDS_INTERNET : "Put this sale on the patient's account, to be settled later. No cash."}
               >
                 <BookUser className="h-4 w-4" aria-hidden /> Post to account{deskAccount ? ` ${deskAccount.hospitalNo}` : ""} (no cash)
               </Button>
@@ -1748,7 +1959,7 @@ export function CashierDesk({
                 disabled={!canPortionToAccount || busy}
                 onClick={() => handleIssue(true)}
                 className="h-[44px] w-full gap-2 text-sm font-bold"
-                title="Issue the scheme's receipt for the claim, and put what the patient owes on their account instead of taking it now"
+                title={offline ? NEEDS_INTERNET : "Issue the scheme's receipt for the claim, and put what the patient owes on their account instead of taking it now"}
               >
                 <BookUser className="h-4 w-4" aria-hidden /> Patient&apos;s {formatKobo(total)} to account (no cash)
               </Button>
@@ -1781,7 +1992,8 @@ export function CashierDesk({
           <DialogHeader>
             <DialogTitle>Receipt Nº {issued?.receiptNo} issued</DialogTitle>
             <DialogDescription>
-              {issued ? `${issued.payer} · ${formatKobo(issued.totalKobo)}. ` : ""}Print it if a copy is wanted. Closing starts the next sale.
+              {issued ? `${issued.payer} · ${formatKobo(issued.totalKobo)}. ` : ""}
+              {issued?.local ? "Saved on this PC: it goes online by itself when the connection returns. " : ""}Print it if a copy is wanted. Closing starts the next sale.
             </DialogDescription>
           </DialogHeader>
           {issuedHtml ? (
@@ -1799,7 +2011,7 @@ export function CashierDesk({
               ref={printButtonRef}
               type="button"
               className="h-[44px] gap-1.5"
-              onClick={() => issued && printReceipt(issued.id).then(refresh)}
+              onClick={() => issued && (issued.local ? void printOnPc(issued.local) : printReceipt(issued.id).then(refresh))}
             >
               <Printer className="h-4 w-4" /> Print
             </Button>

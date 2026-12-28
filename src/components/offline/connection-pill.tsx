@@ -39,7 +39,7 @@ export function ConnectionPill({ staffId }: { staffId: string }) {
         return;
       }
       await runQueue(staffId);
-      if (attention) toast.message(`${attention} item${attention === 1 ? " needs" : "s need"} you: open ${attention === 1 ? "it" : "them"} from the form list to see why.`);
+      if (attention) toast.message(`${attention} item${attention === 1 ? " needs" : "s need"} you: see why on the form list or the cashier desk.`);
     } finally {
       setBusy(false);
     }
@@ -57,7 +57,7 @@ export function ConnectionPill({ staffId }: { staffId: string }) {
         )}
         title={
           attention
-            ? `${attention} of these can't be sent until you look at ${attention === 1 ? "it" : "them"}: open it from the form list.`
+            ? `${attention} of these can't be sent until you look at ${attention === 1 ? "it" : "them"}: the form list or the cashier desk says why.`
             : connection === "offline"
               ? "No internet. Work you save stays on this PC and goes online when the connection returns."
               : undefined

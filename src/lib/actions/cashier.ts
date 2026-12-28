@@ -721,6 +721,11 @@ export async function postSaleToAccount(input: unknown): Promise<{ success: true
 export async function recordAccountPayment(input: unknown): Promise<{ success: true; receiptId: string; receiptNo: string } | Fail> {
   const session = await requireCan("cashier.desk");
   const role = session.role as "cashier" | "super_admin";
+  // Step 54: the receipt number comes from the desk PC's block.
+  const n = input as { receiptNo?: unknown; deviceId?: unknown } | null;
+  if (role === "cashier" && (typeof n?.receiptNo !== "number" || typeof n?.deviceId !== "string")) {
+    return { success: false, error: "This desk page is out of date. Reload it to take payments." };
+  }
   const res = await withPaymentAlert({ route: "action: recordAccountPayment", role }, () =>
     recordAccountPaymentAs({ id: session.user.id, name: session.user.name, role }, input),
   );

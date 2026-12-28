@@ -5,7 +5,7 @@ import { useStaffId } from "@/components/offline/offline-provider";
 import { useConnection } from "@/components/offline/connection-pill";
 import { useOutbox } from "@/hooks/use-outbox";
 import { FORM_ROUTES, formEditHref } from "@/lib/routes";
-import type { OutboxRecord } from "@/lib/offline/store";
+import { isFormRecord, type OutboxRecord } from "@/lib/offline/store";
 import type { FormType } from "@/lib/validators/form-data";
 import { cn } from "@/lib/utils";
 
@@ -27,7 +27,7 @@ function stateWords(r: OutboxRecord, offline: boolean): { text: string; tone: st
 export function LocalWork({ type }: { type: FormType }) {
   const staffId = useStaffId();
   const connection = useConnection();
-  const rows = (useOutbox(staffId) ?? []).filter((r) => r.type === `form.${type}`);
+  const rows = (useOutbox(staffId) ?? []).filter(isFormRecord).filter((r) => r.type === `form.${type}`);
   if (rows.length === 0) return null;
 
   return (

@@ -14,6 +14,9 @@ import { PAYMENT_MODE_LABELS, type PaymentMode } from "@/lib/validators/cashier"
 import { getBillingAccount, recordAccountPayment, searchBillingAccounts, type BillingAccountView } from "@/lib/actions/cashier";
 import type { AccountSearchResult } from "@/lib/accounts";
 import { SchemeChip } from "@/components/patients/scheme-chip";
+import { useStaffId } from "@/components/offline/offline-provider";
+import { deviceId } from "@/lib/offline/connectivity";
+import { NoNumbersError, returnReceiptNumber, takeReceiptNumber } from "@/lib/offline/receipt-numbers";
 import { AccountPaymentsTable } from "@/components/accounts/account-payments";
 
 const MONEY = "font-sans tabular-nums [font-feature-settings:'tnum']";
@@ -57,6 +60,7 @@ export function BillingDesk({
   const [openId, setOpenId] = useState<string | null>(initialAccountId);
   const [view, setView] = useState<BillingAccountView | null>(null);
   const [busy, setBusy] = useState(false);
+  const staffId = useStaffId();
   const [form, setForm] = useState({ amount: "", payer: "", member: "", mode: null as PaymentMode | null, ref: "" });
 
   useEffect(() => {
@@ -120,10 +124,21 @@ export function BillingDesk({
   const canPay = Boolean(view) && validAmount && form.payer.trim().length > 0 && form.mode !== null && view?.account.status === "open";
 
   async function takePayment() {
-    if (!view || !canPay || busy || !form.mode) return;
+    if (!view || !canPay || busy || !form.mode || !staffId) return;
     setBusy(true);
+    // Step 54: the number comes from this PC's block, as for a sale (deposits themselves need the internet).
+    let receiptNo: number;
+    try {
+      receiptNo = await takeReceiptNumber(staffId);
+    } catch (err) {
+      setBusy(false);
+      toast.error(err instanceof NoNumbersError ? err.message : "Could not get a receipt number. Nothing was taken; try again.");
+      return;
+    }
     try {
       const res = await recordAccountPayment({
+        receiptNo,
+        deviceId: deviceId(),
         accountId: view.account.id,
         patientId: form.member || null,
         kind: "payment",
@@ -134,6 +149,7 @@ export function BillingDesk({
       });
       if (!res.success) {
         toast.error(res.error);
+        void returnReceiptNumber(staffId, receiptNo, `Account payment refused: ${res.error}`);
         return;
       }
       onPaid({ id: res.receiptId, receiptNo: res.receiptNo, payer: form.payer.trim(), totalKobo: paid ?? 0 });
@@ -141,6 +157,8 @@ export function BillingDesk({
     } catch (err) {
       console.error("Payment failed:", err);
       toast.error("Could not take the payment. Nothing was taken; try again.");
+      // If it did reach the server, the number is a receipt now and the server keeps it.
+      void returnReceiptNumber(staffId, receiptNo, "No answer while taking an account payment");
     } finally {
       setBusy(false);
     }

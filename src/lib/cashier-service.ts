@@ -9,6 +9,7 @@ import {
   cashierShifts,
   patients,
   receiptLines,
+  receiptPrints,
   receipts,
   serviceCategories,
   services,
@@ -34,6 +35,7 @@ import { dispenseStock, voidStockForReceipt } from "@/lib/stock";
 import { SCHEME_LABELS, type PatientScheme } from "@/lib/patient-scheme";
 import { ARRANGEMENT_LABELS, chargesGoOnAccount, hasPatientPortion, schemeForArrangement, type PaymentArrangement } from "@/lib/payment-arrangement";
 import { needsPrice, takesTypedAmount } from "@/lib/service-pricing";
+import { checkNumber } from "@/lib/receipt-blocks";
 
 /**
  * Receipt issue/void rules and shift-report building, shared by the cashier
@@ -198,20 +200,66 @@ async function priceLines(
 }
 
 
-/** `client` defaults to the cashier connection; the shift test passes its own transaction. */
+/**
+ * `client` defaults to the cashier connection; the shift test passes its own transaction.
+ *
+ * Step 54: the number comes from the PC's block (receiptNo + deviceId); the
+ * routes require one. The number is also the request's idempotency key: the
+ * same number from the same cashier again is the same receipt, answered
+ * without writing anything. A receipt issued offline (`offline`) is accepted
+ * exactly as printed: anything that changed meanwhile (prices, the shift
+ * closed, the patient's scheme) is recorded in offline_flags for the super
+ * admin, never refused. Called without a number (scripts only), the number
+ * comes from receipt_no_seq as before.
+ */
 export async function issueReceiptAs(
   actor: Actor,
   input: unknown,
   client: Db | Tx = getCashierDb(),
-): Promise<ServiceResult<{ receiptId: string; receiptNo: string; onAccountKobo: number; stockWarnings: string[] }>> {
+): Promise<ServiceResult<{ receiptId: string; receiptNo: string; onAccountKobo: number; stockWarnings: string[]; replayed?: true }>> {
   if (actor.role !== "cashier") return fail(403, "Only cashier accounts issue receipts");
   const parsed = issueReceiptSchema.safeParse(input);
   if (!parsed.success) return fail(400, parsed.error.issues[0]?.message ?? "Invalid receipt");
   const v = parsed.data;
-
   const db = client;
-  const shift = await openShiftOf(actor.id, db);
+  const offline = v.offline ?? null;
+  const flags: string[] = [];
+
+  // Step 54: the PC's number. The same number again is a retry: the receipt it already made.
+  let blockId: string | null = null;
+  if (v.receiptNo !== undefined) {
+    if (!v.deviceId) return fail(400, "A receipt number needs the PC it came from");
+    const [existing] = await db
+      .select({ id: receipts.id, issuedBy: receipts.issuedBy })
+      .from(receipts)
+      .where(eq(receipts.receiptNo, v.receiptNo));
+    if (existing) {
+      if (existing.issuedBy !== actor.id) return fail(409, `Receipt Nº ${formatReceiptNo(v.receiptNo)} was issued by someone else`);
+      return { status: 200, body: { receiptId: existing.id, receiptNo: formatReceiptNo(v.receiptNo), onAccountKobo: 0, stockWarnings: [], replayed: true } };
+    }
+    const check = await checkNumber(db, actor.id, v.deviceId, v.receiptNo);
+    if (!check.ok) return fail(409, check.error);
+    if (check.blockClosed) {
+      if (!offline) return fail(409, "This PC's receipt numbers were withdrawn by a super admin. Reload the desk to get new ones.");
+      flags.push("Its block of numbers had been closed by a super admin before it arrived");
+    }
+    blockId = check.blockId;
+  } else if (offline) return fail(400, "A receipt issued offline must carry its number");
+
+  // Offline: the shift it was issued in, even if closed since; online: the open one.
+  let shift = await openShiftOf(actor.id, db);
+  if (offline) {
+    const [then] = await db
+      .select({ id: cashierShifts.id, status: cashierShifts.status })
+      .from(cashierShifts)
+      .where(and(eq(cashierShifts.id, offline.shiftId), eq(cashierShifts.cashierId, actor.id)));
+    if (then) {
+      shift = { id: then.id };
+      if (then.status !== "open") flags.push("Its shift was closed before it arrived: that shift's report doesn't include it");
+    } else if (shift) flags.push("The shift it was issued in wasn't found; filed under the shift open when it arrived");
+  }
   if (!shift) return fail(409, "Start a shift before issuing receipts");
+  const shiftId = shift.id;
 
   // The scheme the patient's payment arrangement implies (Step 31); a walk-in with no record is self-paying.
   let recorded: { scheme: PatientScheme; schemeNumber: string | null; companyName: string | null } = {
@@ -219,10 +267,14 @@ export async function issueReceiptAs(
     schemeNumber: null,
     companyName: null,
   };
-  const billing = v.patientId ? await patientBilling(db, v.patientId) : null;
-  if (v.patientId) {
-    if (!billing) return fail(404, "That patient no longer exists");
-    recorded = billing;
+  let patientId = v.patientId;
+  const billing = patientId ? await patientBilling(db, patientId) : null;
+  if (patientId) {
+    if (!billing) {
+      if (!offline) return fail(404, "That patient no longer exists");
+      flags.push("The patient's record was deleted before it arrived: filed under the payer's name only");
+      patientId = null;
+    } else recorded = billing;
   }
   const recordedScheme = recorded.scheme;
   // A different scheme for this sale is a deliberate override: it needs a reason and
@@ -230,14 +282,44 @@ export async function issueReceiptAs(
   const overridden = v.scheme !== recordedScheme;
   const overrideReason = v.schemeOverrideReason?.trim() ?? "";
   if (overridden && overrideReason.length < 3) {
-    return fail(400, `This patient is ${SCHEME_LABELS[recordedScheme]} on their record. Give a reason to change the scheme for this sale.`);
+    if (!offline) return fail(400, `This patient is ${SCHEME_LABELS[recordedScheme]} on their record. Give a reason to change the scheme for this sale.`);
+    flags.push(`Sold as ${SCHEME_LABELS[v.scheme]}; the patient's record now says ${SCHEME_LABELS[recordedScheme]}`);
   }
   const onScheme = v.scheme !== "self_paying";
   // Snapshotted on the receipt for claims. An override has no enrollee number on file.
   const schemeNumber = onScheme && !overridden ? recorded.schemeNumber : null;
   const companyName = v.scheme !== "company" ? null : overridden ? v.schemeCompanyName?.trim() || null : recorded.companyName;
 
-  const priced = await priceLines(db, v.lines, onScheme);
+  let priced = await priceLines(db, v.lines, onScheme);
+  if (offline) {
+    // What was printed is what was paid. The price list today only decides whether to flag it.
+    if (offline.lines.length !== v.lines.length) return fail(400, "The printed receipt doesn't match its items");
+    if (!priced.ok) flags.push(`The price list no longer takes it as sold (${priced.error})`);
+    else {
+      offline.lines.forEach((p, i) => {
+        const now = (priced as { ok: true; lines: PricedLine[] }).lines[i]!;
+        if (now.lineTotalKobo !== p.lineTotalKobo || now.paidKobo !== p.paidKobo) {
+          flags.push(`${p.description}: printed ${formatKobo(p.lineTotalKobo)}${p.paidKobo !== p.lineTotalKobo ? ` (patient paid ${formatKobo(p.paidKobo)})` : ""}, the price list now gives ${formatKobo(now.lineTotalKobo)}`);
+        }
+      });
+    }
+    const known = priced.ok ? priced.lines : null;
+    priced = {
+      ok: true,
+      lines: offline.lines.map((p, i) => ({
+        serviceId: known ? known[i]!.serviceId : null,
+        description: p.description,
+        qty: p.qty,
+        unitPriceKobo: p.unitPriceKobo,
+        lineTotalKobo: p.lineTotalKobo,
+        coveredKobo: p.coveredKobo,
+        paidKobo: p.paidKobo,
+        drugId: known ? known[i]!.drugId : v.lines[i]!.drugId ?? null,
+        category: known ? known[i]!.category : v.lines[i]!.drugId ? "drugs" : "other",
+      })),
+    };
+    if (v.patientPortionToAccount) return fail(400, "A patient's portion can't go on their account offline");
+  }
   if (!priced.ok) return fail(400, priced.error);
   // The ledger category only matters when a sale is posted to an account; a receipt line has none.
   let lines: PricedLine[] = priced.lines.map((l) => ({
@@ -296,14 +378,18 @@ export async function issueReceiptAs(
     const [r] = await tx
       .insert(receipts)
       .values({
-        patientId: v.patientId,
+        ...(v.receiptNo !== undefined ? { receiptNo: v.receiptNo, blockId } : {}),
+        ...(offline
+          ? { issuedOffline: true, clientIssuedAt: new Date(offline.issuedAt), issuedAt: clampedIssuedAt(offline.issuedAt), offlineFlags: flags.length ? flags : null }
+          : {}),
+        patientId,
         payerName: v.payerName,
         totalKobo,
         amountInWords: nairaAmountInWords(totalKobo),
         paymentMode: v.paymentMode,
         tellerOrTransferRef: ref,
         chequeNo,
-        shiftId: shift.id,
+        shiftId: shiftId,
         issuedBy: actor.id,
         scheme: v.scheme,
         schemeNumber,
@@ -321,7 +407,7 @@ export async function issueReceiptAs(
       ...actorFields(actor),
       targetType: "receipt",
       targetId: r!.id,
-      metadata: { receiptNo: r!.receiptNo, totalKobo, valueKobo, coveredKobo, onAccountKobo, paymentMode: v.paymentMode, patientId: v.patientId, shiftId: shift.id, scheme: v.scheme },
+      metadata: { receiptNo: r!.receiptNo, totalKobo, valueKobo, coveredKobo, onAccountKobo, paymentMode: v.paymentMode, patientId: patientId, shiftId: shiftId, scheme: v.scheme },
     });
     if (portion.length > 0) {
       const posted = await postEntries(
@@ -329,7 +415,7 @@ export async function issueReceiptAs(
         actor,
         billing!.accountId,
         portion.map((l) => ({
-          patientId: v.patientId,
+          patientId: patientId,
           kind: "charge" as const,
           category: l.category,
           drugId: l.drugId,
@@ -352,18 +438,37 @@ export async function issueReceiptAs(
         targetId: r!.id,
         metadata: {
           receiptNo: r!.receiptNo,
-          patientId: v.patientId,
+          patientId: patientId,
           recordedScheme,
           appliedScheme: v.scheme,
           reason: overrideReason,
-          shiftId: shift.id,
+          shiftId: shiftId,
         },
       });
     }
+    if (offline) {
+      // Printed on the PC with no internet: those prints count, so the next one says DUPLICATE.
+      const at = clampedIssuedAt(offline.issuedAt);
+      if (offline.printCount > 0) {
+        await tx.insert(receiptPrints).values(Array.from({ length: offline.printCount }, () => ({ receiptId: r!.id, printedBy: actor.id, printedAt: at })));
+      }
+      await logEvent({
+        tx,
+        category: "billing",
+        action: "receipt.issued_offline",
+        summary: `Receipt ${formatReceiptNo(r!.receiptNo)} was issued by ${actor.name} with no internet and accepted as printed when it arrived${
+          flags.length ? `; ${flags.length} difference${flags.length === 1 ? "" : "s"} for review` : ""
+        }`,
+        ...actorFields(actor),
+        targetType: "receipt",
+        targetId: r!.id,
+        metadata: { receiptNo: r!.receiptNo, issuedAt: offline.issuedAt, flags, deviceId: v.deviceId },
+      });
+    }
     // The drugs leave the pharmacy with this receipt (FEFO); a void puts them back.
-    const stock = await dispenseStock(tx, actor, { lines: drugLines(v.lines), receiptId: r!.id, patientId: v.patientId });
+    const stock = await dispenseStock(tx, actor, { lines: drugLines(v.lines), receiptId: r!.id, patientId: patientId });
     // Step 37: a receipt for the account's registration folder is the folder fee.
-    if (v.patientId) await settleRegistrationFee(tx, actor, v.patientId, priced.lines, r!);
+    if (patientId) await settleRegistrationFee(tx, actor, patientId, priced.lines, r!);
     return { ...r!, stockWarnings: stock.warnings };
   });
 
@@ -371,6 +476,13 @@ export async function issueReceiptAs(
     status: 200,
     body: { receiptId: created.id, receiptNo: formatReceiptNo(created.receiptNo), onAccountKobo, stockWarnings: created.stockWarnings },
   };
+}
+
+/** Step 54: when an offline receipt says it was issued; never in the future, never before its 8-day window. */
+function clampedIssuedAt(iso: string): Date {
+  const t = new Date(iso).getTime();
+  const now = Date.now();
+  return new Date(Math.min(now, Math.max(t, now - 8 * 24 * 3600 * 1000)));
 }
 
 /**
@@ -525,6 +637,8 @@ export async function recordAccountPaymentAs(
       const issued = await issueReceiptAs(
         actor,
         {
+          receiptNo: v.receiptNo,
+          deviceId: v.deviceId,
           patientId: null,
           payerName: v.payerName,
           paymentMode: v.paymentMode,
@@ -536,6 +650,8 @@ export async function recordAccountPaymentAs(
         tx,
       );
       if (issued.status !== 200) return issued;
+      // Step 54: the same receipt number again is a retry of a payment already taken: credit it once.
+      if (issued.body.replayed) return issued;
       const posted = await postEntries(
         tx,
         actor,

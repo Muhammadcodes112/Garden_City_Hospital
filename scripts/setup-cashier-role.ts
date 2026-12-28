@@ -68,6 +68,9 @@ const GRANTS = `
   GRANT SELECT, INSERT ON "receipt_lines", "receipt_prints" TO "${ROLE}";
 
   GRANT USAGE ON SEQUENCE "receipt_no_seq" TO "${ROLE}";
+  -- Step 54: receipt numbers come from per-PC blocks (scripts/migrate-step54.ts).
+  GRANT EXECUTE ON FUNCTION reserve_receipt_block(integer) TO "${ROLE}";
+  GRANT SELECT, INSERT ON "receipt_blocks", "receipt_number_returns" TO "${ROLE}";
 
   GRANT SELECT ON "accounts" TO "${ROLE}";
   GRANT UPDATE ("registration_paid", "registration_receipt_id") ON "accounts" TO "${ROLE}";
