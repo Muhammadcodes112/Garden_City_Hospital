@@ -1,13 +1,16 @@
 /**
  * Step 54, phase 1: the app opens offline, knows when it is offline, and
- * counts outages.
+ * counts outages. Phase 2: forms save to the PC first and sync with an
+ * idempotency key and a version check.
  *
  *   npx tsx --conditions=react-server scripts/test-step54.ts
  *       the warm-up rules, the connection check driven through an outage with a
  *       fake network, and the wiring. No database. Checks the built service
  *       worker too if .next/ has a build (`next build` first).
  *   STEP54_DB=1, run through the Neon-branch wrapper:
- *       also stores an outage twice and checks it is there once. Refuses live.
+ *       also stores an outage twice and checks it is there once, and drives the
+ *       form sync through replays, a two-PC conflict, a choice and completion.
+ *       Refuses live.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -112,6 +115,32 @@ async function main() {
   check("sign-out forgets saved pages (both buttons)", shell.includes("await forgetSavedPages()") && read("src/components/layout/user-menu.tsx").includes("await forgetSavedPages()"));
   check("pill words", read("src/components/offline/connection-pill.tsx").includes("`Offline — ${waiting ? items : \"nothing waiting\"}`"));
   check("Settings has an Offline tab", read("src/app/(staff)/(super)/settings/page.tsx").includes('id: "offline"'));
+  // Phase 2: the queue.
+  const { backoffMs, MAX_ATTEMPTS } = await import("../src/lib/offline/sync");
+  check("backoff 30s, 1m, 2m, 4m", [1, 2, 3, 4].map(backoffMs).join() === "30000,60000,120000,240000");
+  check("backoff capped at 10 minutes", backoffMs(20) === 600_000);
+  check("failed after 5 attempts", MAX_ATTEMPTS === 5);
+  const syncSrc = read("src/lib/offline/sync.ts");
+  check("every request carries the idempotency key", syncSrc.includes("key: `${sent.id}:${sent.rev}`"));
+  check("a choice, a retry or a refused completion is a new key", (syncSrc.match(/rev: x\.rev \+ 1/g) ?? []).length === 3);
+  check("oldest first", read("src/lib/offline/store.ts").includes("a.created_at.localeCompare(b.created_at)"));
+  check("store keeps the spec's fields", ["id", "type", "payload", "created_by", "created_at", "device_id", "sync_state", "attempts", "last_error"].every((f) => new RegExp(`\\n  ${f}: `).test(read("src/lib/offline/store.ts"))));
+  check("store reads only the signed-in person's work", read("src/lib/offline/store.ts").includes('getAllFromIndex("outbox", "by_staff", staffId)'));
+  check("store deletes after 7 days", read("src/lib/offline/store.ts").includes("KEEP_DAYS = 7"));
+  check("sync runs when the connection returns", syncSrc.includes("whenOnline(() => void syncNow(staffId))"));
+  check("sync runs every 2 minutes with work waiting", syncSrc.includes("EVERY_MS = 120_000"));
+  const statusSrc = read("src/components/forms/save-status.tsx");
+  check("form status words", statusSrc.includes("Saved on this PC") && statusSrc.includes("Syncing…") && statusSrc.includes("Saved online ✓"));
+  check("pill counts this person's waiting work", read("src/components/layout/app-shell.tsx").includes("<ConnectionPill staffId={sidebar.userId} />"));
+  for (const f of ["src/components/lab/lab-form-editor.tsx", "src/components/prescription/prescription-form-editor.tsx", "src/components/medical-report/medical-report-editor.tsx"]) {
+    const src = read(f);
+    check(`${f.split("/").pop()} saves through the queue`, src.includes("useFormAutosave({") && src.includes("autosave.complete()") && !/save(Lab|Prescription|MedicalReport)Form\(/.test(src));
+  }
+  check("new forms start on the PC", read("src/lib/routes.ts").includes("return `${FORM_ROUTES[type]}/draft`;"));
+  check("draft pages are warmable", isWarmable("/lab/draft") && isWarmable("/medical-report/draft"));
+  check("the version is bumped by the database, not the app", read("scripts/migrate-step54.ts").includes("CREATE TRIGGER form_records_version"));
+  check("sync endpoint answers retries from client_ops", read("src/app/api/offline/sync/route.ts").includes("runOnce(key"));
+
   check("OFFLINE.md says the store is not encrypted", /NOT encrypted/.test(read("docs/OFFLINE.md")) && read("docs/OFFLINE.md").includes("separate Windows account"));
 
   // --- The built worker, if there is a build ---------------------------------
@@ -153,6 +182,119 @@ async function onBranch() {
     check("the monthly summary counts it", Boolean(months?.[0] && months[0].outages >= 1 && months[0].longestMinutes >= 59));
   } finally {
     await db.delete(deviceOutages).where(eq(deviceOutages.id, id));
+  }
+  await formSyncOnBranch();
+}
+
+/** Phase 2 on the branch: the server half of form sync, through the same functions the endpoint calls. */
+async function formSyncOnBranch() {
+  const { and, eq, inArray, sql } = await import("drizzle-orm");
+  const { db } = await import("../src/db");
+  const { activityEvents, clientOps, formRecords, patients, user } = await import("../src/db/schema");
+  const { runOnce } = await import("../src/lib/offline/idempotency");
+  const { applyFormSave } = await import("../src/lib/forms/form-sync");
+  const { defaultMedicalReportData } = await import("../src/lib/validators/medical-report");
+
+  const staff = await db.select({ id: user.id, name: user.name, role: user.role }).from(user).where(inArray(user.role, ["doctor", "super_admin"])).limit(2);
+  if (staff.length < 1) {
+    check("branch has a doctor to act as", false);
+    return;
+  }
+  const a = { id: staff[0]!.id, name: staff[0]!.name, role: staff[0]!.role as "doctor" };
+  const other = staff[1] ?? staff[0]!;
+  const recordId = crypto.randomUUID();
+  const patientId = crypto.randomUUID();
+  const keys: string[] = [];
+  const key = () => {
+    const k = `${crypto.randomUUID()}:1`;
+    keys.push(k);
+    return k;
+  };
+  const patient = { id: patientId, surname: "Steptest", firstNames: "Offline", age: "40", sex: "Female", phone: "", address: "", hospitalNumber: "" };
+  const data0 = { ...defaultMedicalReportData(""), addressee: "To whom it may concern" };
+  // jsonb keeps its own key order: compare answers by content.
+  const same = (p: unknown, q: unknown) => JSON.stringify(p, Object.keys(p as object).sort()) === JSON.stringify(q, Object.keys(q as object).sort());
+  const send = (k: string, input: Partial<Parameters<typeof applyFormSave>[2]>) =>
+    runOnce(k, a.id, "form", (tx) => applyFormSave(tx, a, { type: "medical_report", recordId, patient, data: data0, baseVersion: null, complete: false, ...input }));
+  const events = async (action: string) =>
+    (await db.select({ n: sql<number>`count(*)::int` }).from(activityEvents).where(and(eq(activityEvents.targetId, recordId), eq(activityEvents.action, action))))[0]!.n;
+
+  try {
+    // 1. A form made offline: its first sync creates it, with the PC's ids.
+    const k1 = key();
+    const r1 = await send(k1, {});
+    const body1 = r1.body as { version: number; hospitalNumber: string; refNo?: string };
+    check("first sync creates the form made offline", r1.status === 200 && body1.version === 1, JSON.stringify(r1.body));
+    check("...and its patient, with the PC's id, as a draft", body1.hospitalNumber?.startsWith("DRAFT-"));
+    check("...and a report number", /^GCSH\/MR\/\d{4}\/\d{4}$/.test(body1.refNo ?? ""), body1.refNo);
+
+    // 2. The same request again (a timeout, then a retry): answered, nothing written twice.
+    const r1b = await send(k1, {});
+    const rows = await db.select({ id: formRecords.id }).from(formRecords).where(eq(formRecords.id, recordId));
+    const pats = await db.select({ id: patients.id }).from(patients).where(eq(patients.id, patientId));
+    check("a replayed request is answered from the first", r1b.replayed && same(r1b.body, r1.body));
+    check("...and creates exactly one form and one patient", rows.length === 1 && pats.length === 1);
+    check("...logged once", (await events("record.created")) === 1);
+
+    // 3. Two copies of one request at the same moment: one applies.
+    const k2 = key();
+    const data1 = { ...data0, refNo: body1.refNo!, addressee: "The Medical Director" };
+    const [x, y] = await Promise.all([send(k2, { data: data1, baseVersion: 1 }), send(k2, { data: data1, baseVersion: 1 })]);
+    check("two copies at once: same answer", x.status === 200 && same(x.body, y.body));
+    check("...one of them a replay", x.replayed !== y.replayed);
+    check("...one edit logged", (await events("record.edited")) === 1);
+    const v2 = (x.body as { version: number }).version;
+    check("an edit moves the version", v2 === 2, String(v2));
+
+    // 4. Another PC, still on version 1, saves something else: a conflict, nothing written.
+    const data2 = { ...data0, addressee: "Written on the other PC" };
+    const r4 = await send(key(), { data: data2, baseVersion: 1 });
+    const c = (r4.body as { conflict?: { version: number; data: { addressee: string } } }).conflict;
+    check("a stale save is a conflict (409)", r4.status === 409, String(r4.status));
+    check("...carrying the online version", c?.version === 2 && c?.data.addressee === "The Medical Director");
+    const [still] = await db.select({ version: formRecords.version, data: formRecords.data }).from(formRecords).where(eq(formRecords.id, recordId));
+    check("...and nothing was overwritten", still!.version === 2 && (still!.data as { addressee: string }).addressee === "The Medical Director");
+    check("...the conflict is logged", (await events("record.sync_conflict")) === 1);
+
+    // 5. A stale save identical to what's stored is a retry that went through: fine.
+    const r5 = await send(key(), { data: data1, baseVersion: 1 });
+    check("a stale save matching the record is not a conflict", r5.status === 200);
+
+    // 6. The person chooses field by field: saved on top of version 2, the choice logged.
+    const merged = { ...data1, addressee: "Written on the other PC" };
+    const r6 = await send(key(), { data: merged, baseVersion: 2, resolution: "merge" });
+    check("the choice saves on top of the online version", r6.status === 200 && (r6.body as { version: number }).version === 3);
+    check("...and is logged", (await events("record.sync_conflict_resolved")) === 1);
+
+    // 7. Completing: refused while a required field is empty, then done once.
+    const r7 = await send(key(), { data: { ...merged, doctorName: "" }, baseVersion: 3, complete: true });
+    check("completion with a field missing is refused (422) with the reason", r7.status === 422 && /Doctor/.test((r7.body as { error: string }).error));
+    const k8 = key();
+    const done = { ...merged, doctorName: "Dr Test", reportDate: "2026-12-28", sections: { ...merged.sections, diagnosis: { enabled: true, content: "Test only" } } };
+    const r8 = await send(k8, { data: done, baseVersion: 3, complete: true });
+    check("completion goes through", r8.status === 200 && (r8.body as { formStatus: string }).formStatus === "completed", JSON.stringify(r8.body));
+    const r8b = await send(k8, { data: done, baseVersion: 3, complete: true });
+    check("...a replayed completion completes once", r8b.replayed && (await events("record.completed")) === 1);
+    const r9 = await send(key(), { data: { ...done, addressee: "Late change" }, baseVersion: 4 });
+    check("a change to a form completed online is refused, kept on the PC", r9.status === 422 && /completed online/.test((r9.body as { error: string }).error));
+
+    // 8. A key is the person's own.
+    const r10 = await runOnce(k8, other.id === a.id ? "someone-else" : other.id, "form", async () => ({ status: 200, body: {} }));
+    check("someone else's key is refused, not answered", r10.status === 409 && !r10.replayed);
+
+    // 9. Stuck work reaches the super admin's list, and leaves it when it goes through.
+    const { syncFailures } = await import("../src/db/schema");
+    const { stuckSyncs } = await import("../src/lib/outages");
+    const fkey = crypto.randomUUID();
+    keys.push(fkey);
+    await db.insert(syncFailures).values({ key: fkey, userId: a.id, deviceId: crypto.randomUUID(), kind: "form.lab", recordId, reason: "Server error (503)", attempts: 5, createdAt: new Date() });
+    check("stuck work is listed for the super admin", Boolean((await stuckSyncs())?.some((f) => f.key === fkey && f.reason === "Server error (503)")));
+    await db.update(syncFailures).set({ resolvedAt: new Date() }).where(eq(syncFailures.key, fkey));
+    check("...and leaves the list once through", !(await stuckSyncs())?.some((f) => f.key === fkey));
+    await db.delete(syncFailures).where(eq(syncFailures.key, fkey));
+  } finally {
+    await db.delete(clientOps).where(inArray(clientOps.key, keys));
+    await db.delete(formRecords).where(eq(formRecords.id, recordId));
   }
 }
 

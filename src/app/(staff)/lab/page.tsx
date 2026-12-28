@@ -6,6 +6,7 @@ import { formatDate } from "@/lib/date";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { formEditHref, formNewHref } from "@/lib/routes";
+import { LocalWork } from "@/components/offline/local-work";
 import { FlaskConical } from "lucide-react";
 import { createLabDraftRecord, getLabFormRecord } from "@/lib/actions/lab-form";
 import { allows, requireCan } from "@/lib/authz";
@@ -65,6 +66,8 @@ export default async function LabFormPage(props: {
         </Button>
         ) : null}
       </div>
+
+      <LocalWork type="lab" />
 
       <Card>
         <CardContent className="p-0">

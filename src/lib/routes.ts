@@ -16,8 +16,9 @@ export function formEditHref(type: FormType, recordId: string) {
   return `${FORM_ROUTES[type]}?recordId=${recordId}`;
 }
 
+/** Step 54: a new form starts on the PC (src/components/offline/local-form.tsx), so it works with no internet. */
 export function formNewHref(type: FormType) {
-  return `${FORM_ROUTES[type]}?new=1`;
+  return `${FORM_ROUTES[type]}/draft`;
 }
 
 export const PAGE_TITLES: Record<string, string> = {

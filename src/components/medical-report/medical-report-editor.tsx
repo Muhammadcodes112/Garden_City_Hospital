@@ -16,8 +16,6 @@ import { saveToClinicalHistory } from "@/lib/clinical-history-storage";
 import { useFormAutosave } from "@/hooks/use-form-autosave";
 import { MedicalReportLetterheadPreview } from "./medical-report-letterhead-preview";
 import {
-  completeMedicalReportForm,
-  saveMedicalReportForm,
   type MedicalReportFormBundle,
 } from "@/lib/actions/medical-report-form";
 import { medicalReportPdfFilename } from "@/lib/pdf-templates/medical-report";
@@ -46,7 +44,7 @@ export function MedicalReportEditor({ initial }: Props) {
   const router = useRouter();
   // Step 37: a nurse reads the form; only a doctor (or super admin) edits, completes, shares or reopens it.
   const canEdit = initial.canEdit;
-  const readOnly = initial.status === "completed" || !canEdit;
+  const locked = initial.status === "completed" || !canEdit;
   const [patient, setPatient] = useState<PatientFields>(initial.patient);
   const [data, setData] = useState<MedicalReportData>(initial.data);
   const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
@@ -54,39 +52,28 @@ export function MedicalReportEditor({ initial }: Props) {
   const [shareRefreshKey, setShareRefreshKey] = useState(0);
   const [reopening, setReopening] = useState(false);
   const [completeError, setCompleteError] = useState<string | null>(null);
-  const [serverUpdatedAt, setServerUpdatedAt] = useState(initial.updatedAt);
 
   const getPayload = useCallback((): AutosavePayload => ({ patient, data }), [patient, data]);
 
-  const onSave = useCallback(
-    async (payload: AutosavePayload) => {
-      const result = await saveMedicalReportForm({
-        recordId: initial.recordId,
-        patient: payload.patient,
-        data: payload.data,
-      });
-      setServerUpdatedAt(result.updatedAt);
-      return result;
-    },
-    [initial.recordId],
-  );
+  const applyPayload = useCallback((p: AutosavePayload) => {
+    setPatient(p.patient);
+    setData(p.data);
+  }, []);
 
-  const { status, scheduleSave, flushSave, restoreFromLocalIfNewer } = useFormAutosave({
+  // Step 54: saved to this PC first, then online through the sync queue.
+  const autosave = useFormAutosave({
     formType: "medical_report",
     recordId: initial.recordId,
-    enabled: !readOnly,
+    enabled: !locked,
     getPayload,
-    serverUpdatedAt,
-    onSave,
+    serverVersion: initial.version,
+    applyPayload,
   });
-
-  useEffect(() => {
-    const restored = restoreFromLocalIfNewer();
-    if (restored) {
-      setPatient(restored.patient);
-      setData(restored.data);
-    }
-  }, [restoreFromLocalIfNewer]);
+  const { scheduleSave } = autosave;
+  // Completed on this PC and waiting to go online: locked like a completed form.
+  const readOnly = locked || autosave.completingOffline;
+  // Made on this PC and never yet opened from the server: sharing needs the online record.
+  const onServer = initial.version !== null;
 
   useEffect(() => {
     if (!readOnly) scheduleSave();
@@ -131,14 +118,9 @@ export function MedicalReportEditor({ initial }: Props) {
 
   async function handleComplete() {
     setCompleteError(null);
-    await flushSave();
     try {
-      const res = await completeMedicalReportForm({
-        recordId: initial.recordId,
-        patient,
-        data,
-      });
-      if (!res.success) {
+      const res = await autosave.complete();
+      if (!res.ok) {
         setCompleteError(res.error);
         toast.error(res.error);
         return;
@@ -148,6 +130,10 @@ export function MedicalReportEditor({ initial }: Props) {
       }
       if (data.sections.examinationFindings?.content?.trim()) {
         saveToClinicalHistory(data.sections.examinationFindings.content);
+      }
+      if (res.queued) {
+        toast.success("Completed on this PC. It goes online when the internet returns.");
+        return;
       }
       toast.success("Medical report marked as completed!");
       router.refresh();
@@ -202,7 +188,7 @@ export function MedicalReportEditor({ initial }: Props) {
 
       {/* ACTION BAR */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <SaveStatus status={status} />
+        <SaveStatus autosave={autosave} />
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
@@ -213,7 +199,7 @@ export function MedicalReportEditor({ initial }: Props) {
             <Eye className="mr-1.5 h-4 w-4" />
             {mobilePreviewOpen ? "Hide Live Preview" : "Live Preview"}
           </Button>
-          {readOnly ? (
+          {readOnly && !autosave.completingOffline ? (
             <Button asChild variant="outline">
               <a
                 href={`/api/forms/${initial.recordId}/pdf?download=1`}
@@ -224,7 +210,7 @@ export function MedicalReportEditor({ initial }: Props) {
               </a>
             </Button>
           ) : null}
-          {canEdit ? (
+          {canEdit && onServer ? (
           <Button type="button" variant="outline" onClick={() => setShareOpen(true)}>
             <Share2 className="mr-1.5 h-4 w-4" /> Share
           </Button>
@@ -235,6 +221,8 @@ export function MedicalReportEditor({ initial }: Props) {
             <Button type="button" onClick={handleComplete}>
               Mark as Completed
             </Button>
+          ) : autosave.completingOffline ? (
+            <Badge variant="completed">Completed on this PC</Badge>
           ) : (
             <div className="flex items-center gap-2">
               <Badge variant="completed">Completed</Badge>
@@ -572,8 +560,12 @@ export function MedicalReportEditor({ initial }: Props) {
             </CardContent>
           </Card>
 
-          <ActiveShareLinks recordId={initial.recordId} refreshKey={shareRefreshKey} />
-          <SharedWithLine recordId={initial.recordId} refreshKey={shareRefreshKey} />
+          {onServer ? (
+            <>
+              <ActiveShareLinks recordId={initial.recordId} refreshKey={shareRefreshKey} />
+              <SharedWithLine recordId={initial.recordId} refreshKey={shareRefreshKey} />
+            </>
+          ) : null}
         </div>
 
         {/* RIGHT PANE: LIVE LETTERHEAD PREVIEW (DESKTOP STICKY) */}

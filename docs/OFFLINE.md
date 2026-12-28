@@ -9,10 +9,10 @@ Built in five phases. This file says what each one does and what it does not.
 | Phase | What | State |
 |---|---|---|
 | 1 | The app opens offline; Online/Offline pill; outage log | built |
-| 2 | Local store, forms offline, sync, idempotency, conflicts | to do |
+| 2 | Local store, forms offline, sync, idempotency, conflicts, stuck-sync list | built |
 | 3 | Receipt number blocks | to do |
 | 4 | Hospital number blocks, offline registration | to do |
-| 5 | Offline dispensing, stuck-sync list for the super admin | to do |
+| 5 | Offline dispensing, the rest of the online-only greying | to do |
 
 ## The local store is NOT encrypted
 
@@ -31,6 +31,11 @@ files. Don't assume otherwise.
 What else is kept on the PC:
 - **Saved pages** (the service worker's caches): the screens of the person
   signed in. Deleted on sign-out.
+- **Unsent form work** (IndexedDB `gch-offline`, store `outbox`): the form and
+  its patient's details, until the server has it; never more than 7 days.
+- **The last 50 patients each person worked on** (IndexedDB, store `patients`):
+  name, age, sex, phone, address, hospital number, so they can be found offline.
+- **Form version numbers** (localStorage `gch-form-versions`): numbers only.
 - **Outages not yet sent** (localStorage): times only, no patient data.
 - **A device id** (localStorage): a random id for the PC, so outages are counted per PC.
 
@@ -91,3 +96,63 @@ seen offline.
 **Settings → Offline** shows each month: outages, PCs affected, total minutes,
 the longest. A PC that was switched off saw nothing, so short of a PC running
 all day, the figures are a lower bound.
+
+## Phase 2: forms offline
+
+Lab requests, prescriptions and medical reports.
+
+- **Saved to the PC first, always.** Every change goes to IndexedDB
+  (`src/lib/offline/store.ts`, with [idb](https://github.com/jakearchibald/idb),
+  a 1 KB wrapper: one store and two indexes need nothing bigger, so not Dexie),
+  then to the server through the sync queue, online too. The offline path is
+  the one used every day, so it is the one that is tested every day.
+- **One store, one record per form per person**, with the fields the spec
+  names: id (made on the PC), type, payload, created_by, created_at, device_id,
+  sync_state (pending, syncing, synced, failed, plus conflict), attempts,
+  last_error. A later change replaces the waiting one. Deleted the moment the
+  server confirms; anything older than 7 days is deleted regardless.
+- **New forms start on the PC:** "New lab request" opens `/lab/draft` (and
+  `/prescription/draft`, `/medical-report/draft`), a page saved on the PC. The
+  form's id and its new patient's id are made there; the first sync creates
+  both online with those ids. The report number is given then. Sharing and the
+  medication chart appear once the form is opened from the list after that.
+- **On each form list**, "On this PC, not yet online" lists the person's unsent
+  work of that kind, each row opening the form with it.
+- **Status, in words, on every form:** Saved on this PC · Syncing… · Saved
+  online ✓. A refusal says why, with Try again. The pill counts the work waiting.
+- **Completing offline:** checked on the PC with the server's own rules first,
+  then "Completed on this PC": the form is locked until it goes online. If the
+  server still refuses (it checks again), it goes back to a draft with the reason.
+- **Finding a patient offline:** the last 50 patients that person worked on, on
+  that PC. Anyone else waits for the connection.
+
+### Sync (`src/lib/offline/sync.ts`, `/api/offline/sync`)
+
+- **When:** each time the PC is confirmed online (the browser's event and a
+  real `/api/health` answer), at app open, every 2 minutes while online with
+  work waiting, soon after each save, and on Sync now.
+- **Order:** oldest first, one at a time. One tab per person per PC sends.
+- **Idempotency:** every request carries `record id:rev` as its key. The server
+  claims the key, does the write and stores its answer in one transaction
+  (`client_ops`, `src/lib/offline/idempotency.ts`): a retry gets the first
+  answer and writes nothing; two copies at once, the second waits and gets the
+  first's answer; a write that fails takes its key with it. Answers are kept 30
+  days (the nightly drafts cron prunes them).
+- **Retries:** a network error or server fault is tried again after 30 s, 1 m,
+  2 m, 4 m. After 5 tries, or a refusal (the form was deleted, a field the server
+  can't read), it is **failed**: kept on the PC with the reason, and reported to
+  the super admin (**Settings → Offline**, "Stuck on a PC"; `sync_failures`, which
+  holds the reason and ids, never the form). It leaves the list once it goes through.
+
+### Conflicts
+
+`form_records.version` is bumped by a database trigger on every change to a
+form's content, status, patient or deletion, whatever made it. A save names the
+version it was made from. If the form has moved since, nothing is written: the
+server answers with the online version and logs `record.sync_conflict`. The form
+says "changed online too" and **Choose what to keep** opens both side by side,
+only the fields that differ: keep mine, keep the online one, or pick field by
+field. The choice is saved on top of the online version and logged
+(`record.sync_conflict_resolved`). A save identical to what is stored is a retry
+of one that went through, not a conflict. A form completed online while a PC had
+changes refuses them; they stay on the PC until the form is reopened.

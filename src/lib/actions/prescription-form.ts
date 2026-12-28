@@ -1,26 +1,25 @@
 "use server";
 
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { formRecords, inventoryItems, patients } from "@/db/schema";
+import { formRecords, patients } from "@/db/schema";
 import { allows, requireCan } from "@/lib/authz";
-import { logEvent, countChangedFields, type ActorRole } from "@/lib/activity";
+import { logEvent, type ActorRole } from "@/lib/activity";
 import {
   defaultPrescriptionData,
-  prescriptionCompleteSchema,
   prescriptionDataSchema,
   type PrescriptionData,
 } from "@/lib/validators/prescription";
-import { draftPatientSchema, patientSchema, type PatientInput } from "@/lib/validators/patient";
 import { createDraftPatient } from "@/lib/actions/patients";
 import { buildSearchText } from "@/lib/search";
 import { getSavedSignatureUrl } from "@/lib/signature";
-import { autopostCompletedForm } from "@/lib/accounts";
 
 export type PrescriptionFormBundle = {
   recordId: string;
   status: "draft" | "completed";
   updatedAt: string;
+  /** Step 54: the version this page was rendered from; null for a form made on a PC and not yet sent. */
+  version: number | null;
   savedSignatureUrl: string | null;
   /** Step 37: false for a nurse, who reads the form but cannot change it. */
   canEdit: boolean;
@@ -88,6 +87,7 @@ export async function getPrescriptionFormRecord(
       recordId: formRecords.id,
       status: formRecords.status,
       updatedAt: formRecords.updatedAt,
+      version: formRecords.version,
       data: formRecords.data,
       patientId: patients.id,
       surname: patients.surname,
@@ -110,6 +110,7 @@ export async function getPrescriptionFormRecord(
     recordId: row.recordId,
     status: row.status,
     updatedAt: row.updatedAt.toISOString(),
+    version: row.version,
     savedSignatureUrl: await getSavedSignatureUrl(session.user.id),
     canEdit: allows(session.role, "clinical.write"),
     canAdminister: allows(session.role, "medication.administer"),
@@ -125,143 +126,6 @@ export async function getPrescriptionFormRecord(
       hospitalNumber: row.hospitalNumber,
     },
   };
-}
-
-export type SavePrescriptionFormInput = {
-  recordId: string;
-  patient: PatientInput & { id: string };
-  data: PrescriptionData;
-};
-
-export async function savePrescriptionForm(
-  input: SavePrescriptionFormInput,
-): Promise<{ updatedAt: string }> {
-  const session = await requireCan("clinical.write");
-  const patientParsed = draftPatientSchema.parse(input.patient);
-  const dataParsed = prescriptionDataSchema.parse(input.data);
-
-  const existing = await getPrescriptionFormRecord(input.recordId);
-  if (!existing) throw new Error("Prescription form not found");
-  if (existing.status === "completed") throw new Error("Completed forms cannot be edited");
-
-  await db
-    .update(patients)
-    .set({ ...patientParsed, updatedAt: new Date() })
-    .where(eq(patients.id, input.patient.id));
-
-  const searchText = buildSearchText(patientParsed, dataParsed, "prescription");
-
-  const [updated] = await db
-    .update(formRecords)
-    .set({
-      patientId: input.patient.id,
-      data: dataParsed,
-      searchText,
-      updatedAt: new Date(),
-    })
-    .where(eq(formRecords.id, input.recordId))
-    .returning({ updatedAt: formRecords.updatedAt });
-
-  const changedFields = countChangedFields(existing.data as Record<string, unknown>, dataParsed as Record<string, unknown>);
-  if (changedFields > 0) {
-    await logEvent({
-      category: "records",
-      action: "record.edited",
-      summary: `${session.user.name} edited a prescription (${changedFields} field${changedFields === 1 ? "" : "s"} changed)`,
-      actorId: session.user.id,
-      actorRoleAtTime: (session.user as { role?: ActorRole }).role ?? null,
-      actorLabel: session.user.name,
-      targetType: "form_record",
-      targetId: input.recordId,
-      metadata: { formType: "prescription", changedFields },
-    });
-  }
-
-  return { updatedAt: updated!.updatedAt.toISOString() };
-}
-
-export async function completePrescriptionForm(
-  input: SavePrescriptionFormInput,
-): Promise<{ success: true; updatedAt: string } | { success: false; error: string }> {
-  const session = await requireCan("clinical.write");
-  try {
-
-    const patientResult = patientSchema.safeParse(input.patient);
-    if (!patientResult.success) {
-      const issue = patientResult.error.issues[0];
-      const msg = issue ? `${issue.message}` : "Please fill in all required patient info";
-      return { success: false, error: `Patient Info Required: ${msg}` };
-    }
-
-    const dataResult = prescriptionCompleteSchema.safeParse(input.data);
-    if (!dataResult.success) {
-      const issue = dataResult.error.issues[0];
-      const msg = issue ? `${issue.message}` : "Please fill in required drug items and prescriber name";
-      return { success: false, error: `Prescription Incomplete: ${msg}` };
-    }
-
-    const patientParsed = patientResult.data;
-    const dataParsed = dataResult.data;
-
-    const existing = await getPrescriptionFormRecord(input.recordId);
-    if (!existing) return { success: false, error: "Prescription form not found" };
-    if (existing.status === "completed") return { success: false, error: "Form is already completed" };
-
-    await db
-      .update(patients)
-      .set({ ...patientParsed, updatedAt: new Date() })
-      .where(eq(patients.id, input.patient.id));
-
-    const searchText = buildSearchText(patientParsed, dataParsed, "prescription");
-    const now = new Date();
-    // Each catalogue drug on the prescription counts once, so the picker learns
-    // what the hospital actually prescribes. Same transaction as the completion.
-    const drugIds = [...new Set(dataParsed.items.map((i) => i.inventoryItemId).filter((id): id is string => Boolean(id)))];
-    const updated = await db.transaction(async (tx) => {
-      const [row] = await tx
-        .update(formRecords)
-        .set({
-          patientId: input.patient.id,
-          data: dataParsed,
-          status: "completed",
-          searchText,
-          completedAt: now,
-          updatedAt: now,
-        })
-        .where(eq(formRecords.id, input.recordId))
-        .returning({ updatedAt: formRecords.updatedAt });
-      if (drugIds.length) {
-        await tx
-          .update(inventoryItems)
-          .set({ dispenseCount: sql`${inventoryItems.dispenseCount} + 1` })
-          .where(inArray(inventoryItems.id, drugIds));
-      }
-      // Step 29: the drugs' charge on the patient's account, when the hospital has turned it on.
-      await autopostCompletedForm(
-        tx,
-        { id: session.user.id, name: session.user.name, role: session.role },
-        { recordId: input.recordId, type: "prescription", patientId: input.patient.id, data: dataParsed },
-      );
-      return row;
-    });
-
-    await logEvent({
-      category: "records",
-      action: "record.completed",
-      summary: `${session.user.name} completed a prescription`,
-      actorId: session.user.id,
-      actorRoleAtTime: (session.user as { role?: ActorRole }).role ?? null,
-      actorLabel: session.user.name,
-      targetType: "form_record",
-      targetId: input.recordId,
-      metadata: { formType: "prescription" },
-    });
-
-    return { success: true, updatedAt: updated!.updatedAt.toISOString() };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "Failed to mark as completed";
-    return { success: false, error: msg };
-  }
 }
 
 const COMMON_DRUGS = [

@@ -6,6 +6,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useStaffId } from "@/components/offline/offline-provider";
+import { useConnection } from "@/components/offline/connection-pill";
+import { reportOffline } from "@/lib/offline/connectivity";
+import { searchCachedPatients, touchPatient } from "@/lib/offline/store";
 
 export type PatientFields = {
   id: string;
@@ -28,6 +32,10 @@ export function PatientPicker({ patient, onPatientChange, disabled }: Props) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<PatientRow[]>([]);
   const [searching, setSearching] = useState(false);
+  // Step 54: with no internet, search the last 50 patients this person worked on, on this PC.
+  const staffId = useStaffId();
+  const connection = useConnection();
+  const fromPC = connection === "offline" && Boolean(staffId);
 
   useEffect(() => {
     if (query.trim().length < 2) {
@@ -37,16 +45,21 @@ export function PatientPicker({ patient, onPatientChange, disabled }: Props) {
     const t = setTimeout(async () => {
       setSearching(true);
       try {
-        setResults(await searchPatients(query));
+        if (fromPC) setResults(await searchCachedPatients(staffId!, query));
+        else setResults(await searchPatients(query));
+      } catch {
+        // The server didn't answer: the connection has gone. Search this PC instead.
+        reportOffline();
+        if (staffId) setResults(await searchCachedPatients(staffId, query));
       } finally {
         setSearching(false);
       }
     }, 300);
     return () => clearTimeout(t);
-  }, [query]);
+  }, [query, fromPC, staffId]);
 
   function selectRow(row: PatientRow) {
-    onPatientChange({
+    const picked = {
       id: row.id,
       surname: row.surname,
       firstNames: row.firstNames,
@@ -55,7 +68,9 @@ export function PatientPicker({ patient, onPatientChange, disabled }: Props) {
       phone: row.phone ?? "",
       address: row.address ?? "",
       hospitalNumber: row.hospitalNumber,
-    });
+    };
+    onPatientChange(picked);
+    if (staffId) void touchPatient(staffId, picked);
     setQuery("");
     setResults([]);
   }
@@ -78,6 +93,8 @@ export function PatientPicker({ patient, onPatientChange, disabled }: Props) {
         />
         {searching ? (
           <p className="mt-1 text-xs text-muted-foreground">Searching…</p>
+        ) : fromPC ? (
+          <p className="mt-1 text-xs text-[#8A5A00]">No internet: searching only the patients you worked on recently on this PC. Anyone else can be found when it returns.</p>
         ) : null}
         {results.length > 0 ? (
           <ul className="mt-2 max-h-40 overflow-auto rounded-md border border-border bg-popover text-sm shadow-sm">

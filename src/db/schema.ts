@@ -331,6 +331,10 @@ export const formRecords = pgTable(
     completedAt: timestamp("completed_at"),
     deletedAt: timestamp("deleted_at"),
     deletedBy: text("deleted_by").references(() => user.id),
+    // Step 54: bumped by a DB trigger on every change to data, status, patient or deletion
+    // (scripts/migrate-step54.ts), never by the app. A save names the version it was
+    // made from; if the record moved since, it is a conflict, not an overwrite.
+    version: integer("version").notNull().default(1),
   },
   (table) => [
     index("form_records_type_idx").on(table.type),
@@ -1256,3 +1260,35 @@ export const deviceOutages = pgTable(
   },
   (table) => [index("device_outages_started_at_idx").on(table.startedAt.desc())],
 );
+
+/**
+ * Step 54: idempotency keys. Every write from a PC's queue carries a key made on
+ * the PC; the first request stores its answer here in the same transaction as
+ * the write, and any retry with the same key gets that answer back, unchanged.
+ */
+export const clientOps = pgTable("client_ops", {
+  key: text("key").primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id),
+  kind: text("kind").notNull(),
+  status: integer("status").notNull(),
+  response: jsonb("response").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Step 54: work a PC gave up sending (5 attempts, or refused outright), so the
+ * super admin sees it under Settings → Offline with the reason. The work itself
+ * stays on the PC; nothing clinical is stored here. Resolved when it goes through.
+ */
+export const syncFailures = pgTable("sync_failures", {
+  key: text("key").primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id),
+  deviceId: text("device_id").notNull(),
+  kind: text("kind").notNull(),
+  recordId: text("record_id"),
+  reason: text("reason").notNull(),
+  attempts: integer("attempts").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  reportedAt: timestamp("reported_at", { withTimezone: true }).notNull().defaultNow(),
+  resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+});

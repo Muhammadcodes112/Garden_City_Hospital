@@ -349,8 +349,10 @@ export async function registerPatient(
   actor: LedgerActor,
   values: PatientValues,
   choice: { mode: "new"; account: NewAccountInput } | { mode: "existing"; accountId: string },
+  /** Step 54: the id a PC made for a patient it created offline, so every retry names the same one. */
+  givenPatientId?: string,
 ): Promise<LedgerResult<{ patientId: string; accountId: string; hospitalNo: string }>> {
-  const patientId = crypto.randomUUID();
+  const patientId = givenPatientId ?? crypto.randomUUID();
   const label = values.label?.trim() || initialsLabel(values.firstNames, values.surname);
   let account: { id: string; hospitalNo: string; displayName: string };
 

@@ -8,14 +8,15 @@ import { lowStockCount } from "@/lib/stock";
 import { awaitingFolderCount } from "@/lib/registration";
 import { navHrefsFor, type BadgeKey } from "@/components/layout/nav-items";
 
-export type SidebarData = { role: Role; hrefs: string[]; badges: Partial<Record<BadgeKey, number>> };
+/** userId (Step 54): whose unsynced work on this PC the app bar counts and sends. */
+export type SidebarData = { userId: string; role: Role; hrefs: string[]; badges: Partial<Record<BadgeKey, number>> };
 
 /**
  * The sidebar for one user (Step 36), decided on the server: the links their
  * role may open, and the waiting counts behind the badges. Counts are only
  * queried for links the role can see.
  */
-export async function getSidebarData(user: { role?: string | null }): Promise<SidebarData> {
+export async function getSidebarData(user: { id: string; role?: string | null }): Promise<SidebarData> {
   const role = (user.role ?? "patient") as Role;
   const hrefs = navHrefsFor(role);
   const sees = (href: string) => hrefs.includes(href);
@@ -37,5 +38,5 @@ export async function getSidebarData(user: { role?: string | null }): Promise<Si
     sees("/pharmacy") ? lowStockCount(db) : 0,
     sees("/cashier") ? awaitingFolderCount(db) : 0,
   ]);
-  return { role, hrefs, badges: { appointments: appts, admissions: admitted, lowStock: low, awaitingFolders: folders } };
+  return { userId: user.id, role, hrefs, badges: { appointments: appts, admissions: admitted, lowStock: low, awaitingFolders: folders } };
 }

@@ -1,10 +1,21 @@
 "use client";
 
-import { useEffect } from "react";
+import { createContext, useContext, useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { SerwistProvider } from "@serwist/turbopack/react";
 import { startConnectivity, whenOnline } from "@/lib/offline/connectivity";
 import { warmPages } from "@/lib/offline/page-cache";
+import { startSync } from "@/lib/offline/sync";
+import { FORM_ROUTES } from "@/lib/routes";
+
+const FORM_LISTS = Object.values(FORM_ROUTES);
+
+const StaffIdContext = createContext<string | null>(null);
+
+/** Whose work this PC is saving: null outside the staff shell (the patient portal never saves offline). */
+export function useStaffId(): string | null {
+  return useContext(StaffIdContext);
+}
 
 /**
  * Step 54: staff pages only. Registers the service worker (src/sw/sw.ts),
@@ -15,16 +26,22 @@ import { warmPages } from "@/lib/offline/page-cache";
  * cacheOnNavigation (it re-fetches every page visited, and fetching /…/new
  * creates a draft): src/lib/offline/page-cache.ts decides what is saved.
  * Off in development: test offline with `next build && next start`.
+ *
+ * Phase 2: also starts the sync queue for this member of staff (src/lib/offline/sync.ts).
  */
-export function OfflineProvider({ hrefs, children }: { hrefs: string[]; children: React.ReactNode }) {
+export function OfflineProvider({ staffId, hrefs, children }: { staffId: string; hrefs: string[]; children: React.ReactNode }) {
   const pathname = usePathname();
   const key = hrefs.join(" ");
 
   useEffect(() => {
     startConnectivity();
     // At app open (if online) and each time the connection returns.
-    return whenOnline(() => void warmPages(key.split(" ")));
+    // Each form list's "new form" page too, so a new form can start offline (a role that can't write gets 403, not saved).
+    const forms = key.split(" ").filter((h) => FORM_LISTS.includes(h)).map((h) => `${h}/draft`);
+    return whenOnline(() => void warmPages([...key.split(" "), ...forms]));
   }, [key]);
+
+  useEffect(() => startSync(staffId), [staffId]);
 
   // A sidebar page opened by an in-app link was never loaded as a whole page: save it too.
   useEffect(() => {
@@ -33,7 +50,7 @@ export function OfflineProvider({ hrefs, children }: { hrefs: string[]; children
 
   return (
     <SerwistProvider swUrl="/serwist/sw.js" disable={process.env.NODE_ENV !== "production"} reloadOnOnline={false} cacheOnNavigation={false}>
-      {children}
+      <StaffIdContext.Provider value={staffId}>{children}</StaffIdContext.Provider>
     </SerwistProvider>
   );
 }

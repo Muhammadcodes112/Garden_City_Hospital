@@ -1,11 +1,13 @@
 import { PageHeader } from "@/components/layout/page-header";
-import { outageMonths } from "@/lib/outages";
+import { outageMonths, stuckSyncs } from "@/lib/outages";
 
 /**
  * Step 54: Settings → Offline. How often the internet went, per month, from
  * every PC's own record. After a month this says whether a server at the
- * hospital is justified. (Phase 5 adds the stuck-sync list here.)
+ * hospital is justified. Above it, work a PC couldn't send, with the reason.
  */
+
+const KIND: Record<string, string> = { "form.lab": "Lab request", "form.prescription": "Prescription", "form.medical_report": "Medical report" };
 
 const monthName = (m: string) =>
   new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${m}-01T00:00:00Z`));
@@ -18,11 +20,47 @@ function minutes(n: number) {
 }
 
 export async function OfflineView({ nav }: { nav: React.ReactNode }) {
-  const months = await outageMonths();
+  const [months, stuck] = await Promise.all([outageMonths(), stuckSyncs()]);
 
   return (
     <div className="space-y-4">
       <PageHeader title="Settings" nav={nav} />
+      {stuck && stuck.length > 0 ? (
+        <section className="rounded-xl border border-[#E3E6E4] bg-card dark:border-border">
+          <div className="flex items-center justify-between gap-4 border-b border-[#EEF0EF] px-4 py-3 dark:border-border">
+            <h2 className="text-[14px] font-semibold text-[#141917] dark:text-foreground">Stuck on a PC ({stuck.length})</h2>
+            <p className="truncate text-[13px] text-[#4A524E] dark:text-muted-foreground">Saved on that PC, not online. It leaves this list once it goes through.</p>
+          </div>
+          <table className="w-full text-left text-[13px]">
+            <thead className="border-b border-[#EEF0EF] text-[11px] font-semibold uppercase tracking-wider text-[#767E7A] dark:border-border">
+              <tr>
+                <th className="col-fit px-4 py-2.5">Who</th>
+                <th className="col-fit px-3 py-2.5">What</th>
+                <th className="col-name px-3 py-2.5">Why</th>
+                <th className="col-fit px-3 py-2.5 text-right">Tries</th>
+                <th className="col-fit px-3 py-2.5">PC</th>
+                <th className="col-fit px-4 py-2.5">Reported</th>
+              </tr>
+            </thead>
+            <tbody>
+              {stuck.map((f) => (
+                <tr key={f.key} className="h-[44px] border-b border-[#EEF0EF] last:border-0 dark:border-border">
+                  <td className="col-fit px-4 font-medium text-[#141917] dark:text-foreground">{f.who}</td>
+                  <td className="col-fit px-3">{KIND[f.kind] ?? f.kind}</td>
+                  <td className="col-name truncate px-3 text-[#4A524E] dark:text-muted-foreground" title={f.reason}>
+                    {f.reason}
+                  </td>
+                  <td className="col-fit px-3 text-right tabular-nums">{f.attempts}</td>
+                  <td className="col-fit px-3 font-mono text-[12px] text-[#4A524E] dark:text-muted-foreground" title={f.deviceId}>
+                    {f.deviceId.slice(0, 8)}
+                  </td>
+                  <td className="col-fit px-4 font-mono text-[12px] text-[#4A524E] dark:text-muted-foreground">{when.format(f.reportedAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ) : null}
       <section className="rounded-xl border border-[#E3E6E4] bg-card dark:border-border">
         <div className="flex items-center justify-between gap-4 border-b border-[#EEF0EF] px-4 py-3 dark:border-border">
           <h2 className="text-[14px] font-semibold text-[#141917] dark:text-foreground">Internet outages</h2>

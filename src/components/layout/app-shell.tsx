@@ -110,7 +110,7 @@ export function AppShell({
             </div>
             <div className="flex items-center gap-2 sm:gap-3 shrink-0">
               {/* Step 54 phase 1: no queue yet; phase 2 counts the unsynced work here. */}
-              {staff ? <ConnectionPill waiting={0} /> : null}
+              {staff ? <ConnectionPill staffId={sidebar.userId} /> : null}
               {bars > 0 ? <span className="hidden h-6 w-px bg-border lg:block" aria-hidden /> : null}
               <GlobalSearch compact={bars > 0} />
               <UserMenu userName={userName} userEmail={userEmail} initialSignatureUrl={initialSignatureUrl} />
@@ -125,7 +125,7 @@ export function AppShell({
       </div>
     </div>
   );
-  return staff ? <OfflineProvider hrefs={sidebar.hrefs}>{shell}</OfflineProvider> : shell;
+  return staff ? <OfflineProvider staffId={sidebar.userId} hrefs={sidebar.hrefs}>{shell}</OfflineProvider> : shell;
 }
 
 /** Who is signed in, and a sign-out icon: deliberately not shaped like another nav destination. */

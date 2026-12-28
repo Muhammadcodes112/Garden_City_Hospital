@@ -6,6 +6,7 @@ import { formatDate } from "@/lib/date";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { formEditHref, formNewHref } from "@/lib/routes";
+import { LocalWork } from "@/components/offline/local-work";
 import { Pill } from "lucide-react";
 import {
   createPrescriptionDraftRecord,
@@ -68,6 +69,8 @@ export default async function PrescriptionPage(props: {
         </Button>
         ) : null}
       </div>
+
+      <LocalWork type="prescription" />
 
       <Card>
         <CardContent className="p-0">

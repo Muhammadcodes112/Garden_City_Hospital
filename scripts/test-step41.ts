@@ -66,6 +66,7 @@ const routes: Route[] = [];
 for (const file of walk(APP).filter((f) => f.endsWith(`${sep}page.tsx`))) {
   const segs = relative(APP, file).split(sep).slice(0, -1);
   if (segs[0] === "(public)" || segs.length === 0) continue; // sign-in, booking, share links, the root redirect
+  if (segs.join("/") === "offline") continue; // Step 54: the service worker's "not saved on this PC" page, for anyone
   let roles: readonly Role[] = rolesOf(file) ?? [];
   for (let i = 1; i <= segs.length; i++) {
     const r = rolesOf(join(APP, ...segs.slice(0, i), "layout.tsx"));
@@ -85,12 +86,15 @@ const PARENT: Record<string, string> = {
   "/cashier/reports/[shiftId]": "/cashier",
   "/documents/[recordId]": "/records",
   "/lab": "/records",
+  "/lab/draft": "/doctors-workstation",
   "/prescription": "/records",
   "/prescription/[id]": "/records",
   "/prescription/new": "/doctors-workstation",
+  "/prescription/draft": "/doctors-workstation", // Step 54: a new form that starts on the PC
   "/medical-report": "/records",
   "/medical-report/[id]": "/records",
   "/medical-report/new": "/doctors-workstation",
+  "/medical-report/draft": "/doctors-workstation",
   "/messages/[userId]": "/messages",
   "/patient/appointments": "/patient",
   "/records/trash": "/settings",

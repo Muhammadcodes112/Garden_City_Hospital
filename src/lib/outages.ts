@@ -35,3 +35,35 @@ export async function outageMonths(): Promise<OutageMonth[] | null> {
     throw err;
   }
 }
+
+/**
+ * Step 54 D: work a PC gave up sending (5 tries, or refused), still open: the
+ * work itself is on that PC, this is who, which PC, and why. null before the
+ * phase 2 migration.
+ */
+export type StuckSync = { key: string; who: string; deviceId: string; kind: string; recordId: string | null; reason: string; attempts: number; createdAt: Date; reportedAt: Date };
+
+export async function stuckSyncs(): Promise<StuckSync[] | null> {
+  try {
+    const rows = await db.execute<{ key: string; who: string; device_id: string; kind: string; record_id: string | null; reason: string; attempts: number; created_at: string; reported_at: string }>(sql`
+      select f.key, coalesce(u.name, u.email) as who, f.device_id, f.kind, f.record_id, f.reason, f.attempts, f.created_at, f.reported_at
+      from sync_failures f join "user" u on u.id = f.user_id
+      where f.resolved_at is null
+      order by f.reported_at desc
+      limit 200`);
+    return rows.map((r) => ({
+      key: r.key,
+      who: r.who,
+      deviceId: r.device_id,
+      kind: r.kind,
+      recordId: r.record_id,
+      reason: r.reason,
+      attempts: r.attempts,
+      createdAt: new Date(r.created_at),
+      reportedAt: new Date(r.reported_at),
+    }));
+  } catch (err) {
+    if ((err as { cause?: { code?: string } }).cause?.code === "42P01") return null;
+    throw err;
+  }
+}
