@@ -11,6 +11,12 @@
  *            which PC); receipt_number_returns (every unused number, with why);
  *            receipts.block_id and the "issued offline" columns. Grants for
  *            cashier_app, if that role exists here.
+ *   Phase 4: hospital number blocks. hospital_no_seq counts from 10001
+ *            (GCSH/<year>/10001; the year changes, the count never resets);
+ *            reserve_hospital_block() carves 50 off it; hospital_number_blocks
+ *            and hospital_number_returns as for receipts; accounts.hospital_no_n
+ *            (the count, unique: the retry key) and the "registered offline"
+ *            columns. Registration runs on the owner login: no grants.
  *
  *   npx tsx scripts/migrate-step54.ts            dry run: create, show, roll back
  *   npx tsx scripts/migrate-step54.ts --apply    create and commit
@@ -132,7 +138,56 @@ async function main() {
         console.log("cashier_app: granted the block function and tables");
       } else console.log("cashier_app: no such role here (grants skipped)");
 
-      for (const table of ["device_outages", "client_ops", "sync_failures", "receipt_blocks", "receipt_number_returns"]) {
+      // Phase 4.
+      await tx`CREATE SEQUENCE IF NOT EXISTS hospital_no_seq START 10001 MINVALUE 10001`;
+      await tx`
+        CREATE OR REPLACE FUNCTION reserve_hospital_block(size integer) RETURNS bigint
+        LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+        DECLARE first_no bigint;
+        BEGIN
+          IF size < 1 OR size > 1000 THEN RAISE EXCEPTION 'block size % out of range', size; END IF;
+          PERFORM pg_advisory_xact_lock(hashtext('hospital_no_seq'));
+          first_no := nextval('hospital_no_seq');
+          PERFORM setval('hospital_no_seq', first_no + size - 1);
+          RETURN first_no;
+        END $$`;
+      await tx`REVOKE ALL ON FUNCTION reserve_hospital_block(integer) FROM PUBLIC`;
+      await tx`
+        CREATE TABLE IF NOT EXISTS hospital_number_blocks (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          holder_id text NOT NULL REFERENCES "user"(id),
+          device_id text NOT NULL,
+          first_no bigint NOT NULL UNIQUE,
+          last_no bigint NOT NULL,
+          reserved_at timestamptz NOT NULL DEFAULT now(),
+          closed_at timestamptz,
+          closed_by text REFERENCES "user"(id),
+          close_reason text,
+          CHECK (last_no >= first_no)
+        )`;
+      await tx`CREATE INDEX IF NOT EXISTS hospital_number_blocks_holder_idx ON hospital_number_blocks (holder_id, device_id) WHERE closed_at IS NULL`;
+      await tx`
+        CREATE TABLE IF NOT EXISTS hospital_number_returns (
+          n bigint PRIMARY KEY,
+          block_id uuid NOT NULL REFERENCES hospital_number_blocks(id),
+          reason text NOT NULL,
+          returned_by text NOT NULL REFERENCES "user"(id),
+          returned_at timestamptz NOT NULL DEFAULT now()
+        )`;
+      await tx`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS hospital_no_n bigint UNIQUE`;
+      await tx`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS number_block_id uuid REFERENCES hospital_number_blocks(id)`;
+      await tx`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS registered_offline boolean NOT NULL DEFAULT false`;
+      await tx`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS client_registered_at timestamptz`;
+      await tx`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS offline_flags jsonb`;
+      await tx`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS flags_reviewed_at timestamptz`;
+      await tx`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS flags_reviewed_by text REFERENCES "user"(id)`;
+      await tx`CREATE INDEX IF NOT EXISTS accounts_number_block_idx ON accounts (number_block_id)`;
+      await tx`CREATE INDEX IF NOT EXISTS accounts_offline_flags_idx ON accounts (opened_at DESC) WHERE offline_flags IS NOT NULL AND flags_reviewed_at IS NULL`;
+      // A number typed by hand in the new shape would collide with the count: say so before it does.
+      const clash = await tx<{ hospital_no: string }[]>`SELECT hospital_no FROM accounts WHERE hospital_no ~ '^GCSH/[0-9]{4}/[0-9]{5,}$' LIMIT 5`;
+      console.log(clash.length ? `WARNING: hand-typed numbers already in the new shape: ${clash.map((c) => c.hospital_no).join(", ")}` : "No existing hospital number in the new shape (GCSH/yyyy/10001+)");
+
+      for (const table of ["device_outages", "client_ops", "sync_failures", "receipt_blocks", "receipt_number_returns", "hospital_number_blocks", "hospital_number_returns"]) {
         const cols = await tx<{ column_name: string; data_type: string }[]>`
           SELECT column_name, data_type FROM information_schema.columns WHERE table_name = ${table} ORDER BY ordinal_position`;
         console.log(table);
@@ -142,6 +197,8 @@ async function main() {
       console.log(`form_records: ${v!.n} rows, version column present (max ${v!.max})`);
       const [seq] = await tx<{ last: string }[]>`SELECT last_value::text AS last FROM receipt_no_seq`;
       console.log(`receipt_no_seq at ${seq!.last}: the first block starts after it`);
+      const [hseq] = await tx<{ last: string; called: boolean }[]>`SELECT last_value::text AS last, is_called AS called FROM hospital_no_seq`;
+      console.log(`hospital_no_seq ${hseq!.called ? `at ${hseq!.last}` : `starts at ${hseq!.last}`}`);
       if (!apply) throw new DryRun();
     });
     console.log(apply ? "\nCommitted." : "\nRolled back (dry run).");

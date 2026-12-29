@@ -20,7 +20,7 @@
  */
 import { checkConnection, deviceId, getConnection, reportOffline, whenOnline } from "@/lib/offline/connectivity";
 import { formatReceiptNo } from "@/lib/validators/cashier";
-import { isFormRecord, listOutbox, nextToSend, purgeOld, touchPatient, updateRecord, type FormOutboxRecord, type OutboxRecord, type ReceiptOutboxRecord, type ServerCopy } from "@/lib/offline/store";
+import { isFormRecord, listOutbox, nextToSend, purgeOld, touchPatient, updateRecord, type FormOutboxRecord, type OutboxRecord, type PatientOutboxRecord, type ReceiptOutboxRecord, type ServerCopy } from "@/lib/offline/store";
 
 export const MAX_ATTEMPTS = 5;
 const EVERY_MS = 120_000;
@@ -104,7 +104,55 @@ type SyncBody = { version: number; updatedAt: string; formStatus: string; hospit
 export async function sendOne(r: OutboxRecord): Promise<boolean> {
   const sent = await updateRecord(r.id, (x) => ({ ...x, sync_state: "syncing" }));
   if (!sent) return true;
-  return isFormRecord(sent) ? sendForm(sent) : sendReceipt(sent);
+  return isFormRecord(sent) ? sendForm(sent) : sent.type === "receipt" ? sendReceipt(sent) : sendPatient(sent);
+}
+
+/**
+ * Phase 4: a patient registered with no internet. The hospital number is the
+ * idempotency key: sent twice, the server answers with the patient it made.
+ * Accepted as written on the folder; a refusal means the number itself is
+ * wrong, and goes to the super admin's stuck list.
+ */
+async function sendPatient(sent: PatientOutboxRecord): Promise<boolean> {
+  let res: Response;
+  try {
+    res = await fetch("/api/patients", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      body: JSON.stringify(sent.payload.body),
+    });
+  } catch {
+    await retryLater(sent, "No answer from the server");
+    reportOffline();
+    void checkConnection();
+    return false;
+  }
+  const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string; replayed?: boolean };
+  if (res.ok && body.id && body.replayed && sent.payload.correctedAfterSend) {
+    // An earlier send had arrived after all, before the correction: say so rather than lose it quietly.
+    await fail(sent, `Patient ${sent.payload.hospitalNo} (${sent.payload.name}) had already arrived before your correction. Make the correction on the patient's page`);
+    return true;
+  }
+  if (res.ok && body.id) {
+    const d = sent.payload.draft as { surname?: string; firstNames?: string; age?: string; sex?: string; phone?: string; address?: string };
+    void touchPatient(sent.created_by, { id: body.id, surname: d.surname ?? "", firstNames: d.firstNames ?? "", age: d.age ?? "", sex: d.sex ?? "", phone: d.phone ?? "", address: d.address ?? "", hospitalNumber: sent.payload.hospitalNo });
+    await updateRecord(sent.id, () => null);
+    announce(sent.record_id, { ok: true, version: 0 });
+    return true;
+  }
+  if (res.status === 401) {
+    await updateRecord(sent.id, (x) => ({ ...x, sync_state: "pending", last_error: "Signed out on the server. Sign in again to send this." }));
+    return false;
+  }
+  if (res.status >= 400 && res.status < 500) {
+    await fail(sent, `Patient ${sent.payload.hospitalNo} (${sent.payload.name}): ${body.error ?? `refused (${res.status})`}`);
+    announce(sent.record_id, { ok: false, error: body.error ?? "Refused" });
+    return true;
+  }
+  await retryLater(sent, body.error ?? `Server error (${res.status})`);
+  return true;
 }
 
 /**

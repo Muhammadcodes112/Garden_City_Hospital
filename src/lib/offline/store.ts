@@ -72,7 +72,21 @@ type Common = {
 
 export type FormOutboxRecord = Common & { type: `form.${FormType}`; payload: FormPayload };
 export type ReceiptOutboxRecord = Common & { type: "receipt"; payload: ReceiptPayload };
-export type OutboxRecord = FormOutboxRecord | ReceiptOutboxRecord;
+/**
+ * Phase 4: a patient registered with no internet. `body` is the request as it
+ * will be sent; `draft` is the form as reception filled it, to correct it on
+ * the PC before it goes online.
+ */
+export type PatientPayload = {
+  body: Record<string, unknown> & { blockNo: number; patientId: string };
+  name: string;
+  hospitalNo: string;
+  draft: Record<string, unknown>;
+  /** Corrected after a send that may have reached the server: if it had, the correction must be made online. */
+  correctedAfterSend?: boolean;
+};
+export type PatientOutboxRecord = Common & { type: "patient"; payload: PatientPayload };
+export type OutboxRecord = FormOutboxRecord | ReceiptOutboxRecord | PatientOutboxRecord;
 export const isFormRecord = (r: OutboxRecord): r is FormOutboxRecord => r.type.startsWith("form.");
 
 /** `desk`: the cashier desk's own view of the patient (phase 3), so the desk can find them offline. */
@@ -198,6 +212,51 @@ export async function queueReceipt(staffId: string, payload: ReceiptPayload): Pr
   await (await db()).put("outbox", r);
   changed();
   return r;
+}
+
+/** Phase 4: a patient registered with no internet, queued to send. Its number is already on the folder. */
+export async function queuePatient(staffId: string, payload: PatientPayload): Promise<PatientOutboxRecord> {
+  const now = new Date().toISOString();
+  const r: PatientOutboxRecord = {
+    id: crypto.randomUUID(),
+    type: "patient",
+    record_id: payload.body.patientId,
+    payload,
+    created_by: staffId,
+    created_at: now,
+    device_id: deviceId(),
+    sync_state: "pending",
+    attempts: 0,
+    last_error: null,
+    rev: 1,
+    base_version: null,
+    complete: false,
+    next_attempt_at: 0,
+    updated_at: now,
+  };
+  await (await db()).put("outbox", r);
+  changed();
+  return r;
+}
+
+/**
+ * Phase 4: a mistake in a registration made offline, corrected on the PC
+ * before it goes online. Same number, same patient. Refused once it is being
+ * sent or has gone (it is then corrected online, on the patient's page).
+ */
+export async function correctPatient(id: string, payload: PatientPayload): Promise<"saved" | "sending" | "gone"> {
+  let result: "saved" | "sending" | "gone" = "gone";
+  await updateRecord(id, (x) => {
+    if (x.type !== "patient") return x;
+    if (x.sync_state === "syncing") {
+      result = "sending";
+      return x;
+    }
+    result = "saved";
+    const tried = x.attempts > 0 || x.last_error !== null || Boolean(x.payload.correctedAfterSend);
+    return { ...x, payload: { ...payload, correctedAfterSend: tried || undefined }, rev: x.rev + 1, sync_state: "pending", attempts: 0, last_error: null, next_attempt_at: 0, updated_at: new Date().toISOString() };
+  });
+  return result;
 }
 
 /** Applies a change to one record if it still exists; returns the new record. */

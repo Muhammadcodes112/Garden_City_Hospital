@@ -3,6 +3,8 @@
  * counts outages. Phase 2: forms save to the PC first and sync with an
  * idempotency key and a version check. Phase 3: receipt numbers come from
  * blocks of 200 per cashier PC, and a sale made offline is accepted as printed.
+ * Phase 4: hospital numbers from blocks of 50 per registering PC; a patient
+ * registered offline is accepted as written on the folder.
  *
  *   npx tsx --conditions=react-server scripts/test-step54.ts
  *       the warm-up rules, the connection check driven through an outage with a
@@ -147,13 +149,27 @@ async function main() {
   check("the receipt route requires the PC's number", read("src/app/api/cashier/receipts/route.ts").includes('typeof body?.receiptNo !== "number"'));
   check("account payments require it", read("src/lib/actions/cashier.ts").includes('typeof n?.receiptNo !== "number"'));
   check("bill settlement requires it", read("src/lib/actions/admissions.ts").includes('typeof input.receiptNo !== "number"'));
-  check("one number at a time across tabs", read("src/lib/offline/receipt-numbers.ts").includes("navigator.locks.request(`gch-receipt-no:${staffId}`"));
+  check("one number at a time across tabs", read("src/lib/offline/number-blocks.ts").includes("navigator.locks.request(`${cfg.lock}:${staffId}`") && read("src/lib/offline/receipt-numbers.ts").includes('lock: "gch-receipt-no"'));
   const desk = read("src/components/cashier/cashier-desk.tsx");
   check("the desk sells offline from its block", desk.includes("await takeReceiptNumber(staffId)") && desk.includes("await issueOnPc(body, finalMode)"));
   check("the desk greys out what needs the internet", (desk.match(/disabled=\{offline/g) ?? []).length >= 4 && desk.includes("!offline && Boolean(shift) && postsToAccount"));
   check("the shift can't close with receipts on the PC", desk.includes("still on this PC. Close the shift once"));
   check("a refused sale returns its number", desk.includes("returnReceiptNumber(staffId, receiptNo, `Sale refused:"));
   check("the cashier area works offline", read("src/app/(cashier)/layout.tsx").includes('<OfflineProvider staffId={session.user.id} hrefs={["/cashier"]}>'));
+
+  // --- Phase 4: hospital numbers and offline registration ---------------------
+  const { hospitalNoText } = await import("../src/lib/offline/hospital-numbers");
+  check("hospital numbers read GCSH/<year>/<count>", hospitalNoText(10001, new Date("2026-06-01T12:00:00Z")) === "GCSH/2026/10001");
+  check("...the year by Lagos time at New Year", hospitalNoText(10002, new Date("2026-12-31T23:30:00Z")) === "GCSH/2027/10002");
+  check("blocks of 50", read("src/lib/hospital-number-blocks.ts").includes("HOSPITAL_BLOCK_SIZE = 50"));
+  check("the count starts at 10001", read("scripts/migrate-step54.ts").includes("CREATE SEQUENCE IF NOT EXISTS hospital_no_seq START 10001"));
+  const reg = read("src/components/patients/register-patient-modal.tsx");
+  check("registration takes the PC's number", reg.includes("await takeHospitalNumber(staffId)") && reg.includes("blockNo, deviceId: deviceId()"));
+  check("offline, registration is saved on the PC", reg.includes("await saveOnPc(") && reg.includes("Write ${hospitalNo} on"));
+  check("offline, adding to an existing account is greyed out", reg.includes('disabled={m === "existing" && (offline || Boolean(correcting))}'));
+  check("a registration on the PC can be corrected before it goes", reg.includes("await correctPatient(correcting.id") && read("src/components/patients/patients-view.tsx").includes("<LocalRegistrations"));
+  check("a refused or abandoned registration gives its number back", reg.includes("Registration refused:") && reg.includes("Registration abandoned before it was made"));
+  check("the route requires a number for a new account", read("src/lib/patient-registration.ts").includes("This page is out of date. Reload it to register patients."));
 
   check("OFFLINE.md says the store is not encrypted", /NOT encrypted/.test(read("docs/OFFLINE.md")) && read("docs/OFFLINE.md").includes("separate Windows account"));
 
@@ -199,6 +215,133 @@ async function onBranch() {
   }
   await formSyncOnBranch();
   await receiptBlocksOnBranch();
+  await registrationOnBranch();
+}
+
+/**
+ * Phase 4 on the branch, through the function POST /api/patients calls:
+ * committed (registration uses the shared connection) and deleted afterwards.
+ */
+async function registrationOnBranch() {
+  const { and, eq, ilike, inArray, isNotNull, sql } = await import("drizzle-orm");
+  const { db } = await import("../src/db");
+  const schema = await import("../src/db/schema");
+  const { reserveHospitalBlock, deviceHospitalBlocks, returnHospitalNumbers, formatHospitalNo, HOSPITAL_BLOCK_SIZE } = await import("../src/lib/hospital-number-blocks");
+  const { registerFromRequest } = await import("../src/lib/patient-registration");
+
+  const [who] =
+    (await db.select({ id: schema.user.id, name: schema.user.name, role: schema.user.role }).from(schema.user).where(eq(schema.user.role, "reception")).limit(1)).concat(
+      await db.select({ id: schema.user.id, name: schema.user.name, role: schema.user.role }).from(schema.user).where(eq(schema.user.role, "super_admin")).limit(1),
+    );
+  const [cat] = await db.select({ id: schema.serviceCategories.id }).from(schema.serviceCategories).where(ilike(schema.serviceCategories.name, "registration%")).limit(1);
+  if (!who || !cat) {
+    check("branch has a registrar and a registration category", false);
+    return;
+  }
+  const registrar = { id: who.id, name: who.name, role: who.role as "reception" };
+  const TEST_OCCUPATION = "Step 54 test patient";
+  // Left by an earlier run that stopped part-way.
+  await removeTestPatients(db, schema, (await db.select({ id: schema.patients.id }).from(schema.patients).where(eq(schema.patients.occupation, TEST_OCCUPATION))).map((r) => r.id));
+  await removeTestPatients(
+    db,
+    schema,
+    (
+      await db
+        .select({ id: schema.patients.id })
+        .from(schema.patients)
+        .innerJoin(schema.accounts, eq(schema.accounts.id, schema.patients.accountId))
+        .where(and(ilike(schema.patients.surname, "steptest%"), eq(schema.patients.firstNames, "Offline"), isNotNull(schema.accounts.hospitalNoN)))
+    ).map((r) => r.id),
+  );
+  await db.delete(schema.services).where(ilike(schema.services.name, "T54 Folder %"));
+  const pc = crypto.randomUUID();
+  const otherPc = crypto.randomUUID();
+  const tag = crypto.randomUUID().slice(0, 6);
+  const [folder] = await db.insert(schema.services).values({ categoryId: cat.id, name: `T54 Folder ${tag}`, priceKobo: 100_000 }).returning({ id: schema.services.id });
+  const patientIds: string[] = [];
+  const blockIds: string[] = [];
+  // Random names and birth dates, so the duplicate check only sees the duplicate this test makes.
+  const word = () => Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => "bcdfghjklmnpqrstvwxz"[b % 20]).join("");
+  const people = new Map<string, { surname: string; firstNames: string; dob: string }>();
+  const person = (key: string, extra: Record<string, unknown> = {}) => {
+    if (!people.has(key)) people.set(key, { surname: word(), firstNames: word(), dob: `19${10 + people.size}-0${1 + (people.size % 9)}-1${people.size % 9}` });
+    return {
+      ...people.get(key)!,
+      sex: "Female",
+      occupation: TEST_OCCUPATION,
+    arrangement: "cash",
+    account: { mode: "new", type: "individual", folderServiceId: folder!.id },
+      deviceId: pc,
+      ...extra,
+    };
+  };
+  const register = async (body: Record<string, unknown>) => {
+    const r = await registerFromRequest(registrar, body);
+    const id = (r.body as { id?: string }).id;
+    if (id && !patientIds.includes(id)) patientIds.push(id);
+    return r;
+  };
+
+  try {
+    const two = (await reserveHospitalBlock(db, registrar, pc), await reserveHospitalBlock(db, registrar, pc));
+    blockIds.push(...two.map((b) => b.id));
+    const [b1, b2] = two;
+    check("a hospital block holds 50, from 10001 up", b1!.last - b1!.first + 1 === HOSPITAL_BLOCK_SIZE && b1!.first >= 10001);
+    check("the next hospital block follows on", b2!.first === b1!.last + 1);
+
+    // Online: the number from the block is the patient's.
+    const n1 = b1!.first;
+    const r1 = await register(person("a", { blockNo: n1 }));
+    const p1 = r1.body as { id: string; hospitalNumber: string };
+    check("a registration takes the PC's number", r1.status === 201 && p1.hospitalNumber === formatHospitalNo(n1), JSON.stringify(r1.body).slice(0, 200));
+    const [a1] = await db.select().from(schema.accounts).where(eq(schema.accounts.hospitalNoN, n1));
+    check("...recorded with its block", a1?.numberBlockId === b1!.id && a1.hospitalNo === p1.hospitalNumber);
+    const r1b = await register(person("a", { blockNo: n1 }));
+    const accountsWithN1 = (await db.select({ n: sql<number>`count(*)::int` }).from(schema.accounts).where(eq(schema.accounts.hospitalNoN, n1)))[0]!.n;
+    check("the same number again is the same patient (a retry)", r1b.status === 200 && (r1b.body as { id: string; replayed?: boolean }).id === p1.id && accountsWithN1 === 1);
+
+    const noNumber = await register(person("b"));
+    check("a new account without a number is told to reload", noNumber.status === 400 && /out of date/.test((noNumber.body as { error: string }).error), JSON.stringify(noNumber.body).slice(0, 160));
+    const typedNew = await register(person("b", { hospitalNumber: "GCSH/2026/10007" }));
+    check("a typed number in the counted shape is refused", typedNew.status === 400, JSON.stringify(typedNew.body).slice(0, 160));
+    const fromOther = await register(person("b", { blockNo: n1 + 1, deviceId: otherPc }));
+    check("another PC's number is refused", fromOther.status === 409 && /another PC/.test((fromOther.body as { error: string }).error), JSON.stringify(fromOther.body).slice(0, 160));
+
+    // A possible duplicate: online, reception is asked; offline, accepted and flagged.
+    const dupOnline = await register(person("a", { blockNo: n1 + 1 }));
+    check("online, a possible duplicate is asked about", dupOnline.status === 409 && Array.isArray((dupOnline.body as { duplicates?: unknown[] }).duplicates));
+    const pid = crypto.randomUUID();
+    const at = new Date(Date.now() - 2 * 3600_000);
+    const dupOffline = await register(person("a", { blockNo: n1 + 1, patientId: pid, offline: { registeredAt: at.toISOString() } }));
+    const [a2] = await db.select().from(schema.accounts).where(eq(schema.accounts.hospitalNoN, n1 + 1));
+    check("offline, the same person is accepted under the folder's number", dupOffline.status === 201 && (dupOffline.body as { id: string }).id === pid, JSON.stringify(dupOffline.body).slice(0, 200));
+    check("...marked registered offline, at the time on the PC", a2?.registeredOffline === true && Math.abs((a2.clientRegisteredAt?.getTime() ?? 0) - at.getTime()) < 1000);
+    check("...with the possible duplicate listed for review", Boolean(a2?.offlineFlags?.some((f) => f.includes(p1.hospitalNumber))), JSON.stringify(a2?.offlineFlags));
+    const { flaggedOfflineRegistrations } = await import("../src/lib/outages");
+    check("...on the super admin's list", Boolean((await flaggedOfflineRegistrations())?.some((r) => r.accountId === a2?.id)));
+
+    // Returned numbers, and a closed block.
+    const back = await returnHospitalNumbers(db, registrar, pc, [n1, n1 + 2], "Registration abandoned: test");
+    check("a returned number is recorded, a used one skipped", back.returned.length === 1 && back.returned[0] === n1 + 2);
+    const reuse = await register(person("c", { blockNo: n1 + 2 }));
+    check("a returned number can't be used", reuse.status === 409 && /returned/.test((reuse.body as { error: string }).error), JSON.stringify(reuse.body).slice(0, 160));
+    check("the server's count moves past used and returned numbers", (await deviceHospitalBlocks(db, registrar.id, pc))[0]?.next === n1 + 3);
+    await db.update(schema.hospitalNumberBlocks).set({ closedAt: new Date(), closeReason: "test" }).where(eq(schema.hospitalNumberBlocks.id, b1!.id));
+    const closedOnline = await register(person("d", { blockNo: n1 + 3 }));
+    check("a closed block's number is refused online", closedOnline.status === 409 && /withdrawn/.test((closedOnline.body as { error: string }).error), JSON.stringify(closedOnline.body).slice(0, 160));
+    const closedOffline = await register(person("e", { blockNo: n1 + 4, offline: { registeredAt: new Date().toISOString() } }));
+    const [a5] = await db.select().from(schema.accounts).where(eq(schema.accounts.hospitalNoN, n1 + 4));
+    check("...but one registered offline with it is accepted, flagged", closedOffline.status === 201 && Boolean(a5?.offlineFlags?.some((f) => /closed/.test(f))));
+    const existingOffline = await register({ ...person("f", { blockNo: n1 + 5, offline: { registeredAt: new Date().toISOString() } }), account: { mode: "existing", accountId: a1!.id } });
+    check("only a new account can be registered offline", existingOffline.status === 400);
+  } finally {
+    await removeTestPatients(db, schema, patientIds);
+    if (blockIds.length) {
+      await db.delete(schema.hospitalNumberReturns).where(inArray(schema.hospitalNumberReturns.blockId, blockIds));
+      await db.delete(schema.hospitalNumberBlocks).where(inArray(schema.hospitalNumberBlocks.id, blockIds));
+    }
+    await db.delete(schema.services).where(eq(schema.services.id, folder!.id));
+  }
 }
 
 class Rollback extends Error {}
@@ -443,3 +586,13 @@ main().catch((e) => {
   console.error(e);
   process.exit(1);
 });
+
+/** Test patients and their own accounts, gone (an account must keep a holder until it goes). */
+async function removeTestPatients(db: typeof import("../src/db").db, schema: typeof import("../src/db/schema"), patientIds: string[]) {
+  if (!patientIds.length) return;
+  const { inArray } = await import("drizzle-orm");
+  const accountIds = (await db.select({ id: schema.patients.accountId }).from(schema.patients).where(inArray(schema.patients.id, patientIds))).map((r) => r.id);
+  await db.update(schema.accounts).set({ holderPatientId: null, holderName: "deleted test" }).where(inArray(schema.accounts.id, accountIds));
+  await db.delete(schema.patients).where(inArray(schema.patients.id, patientIds));
+  await db.delete(schema.accounts).where(inArray(schema.accounts.id, accountIds));
+}

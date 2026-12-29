@@ -241,6 +241,15 @@ export const accounts = pgTable(
     registrationReceiptId: uuid("registration_receipt_id").references((): AnyPgColumn => receipts.id),
     openedAt: timestamp("opened_at", { withTimezone: true }).notNull().defaultNow(),
     closedAt: timestamp("closed_at", { withTimezone: true }),
+    // Step 54 phase 4: the count in GCSH/<year>/<count>, from a PC's block of 50 (the retry key).
+    hospitalNoN: bigint("hospital_no_n", { mode: "number" }).unique(),
+    numberBlockId: uuid("number_block_id").references((): AnyPgColumn => hospitalNumberBlocks.id),
+    // Registered with no internet: accepted as written on the folder, differences listed for review.
+    registeredOffline: boolean("registered_offline").notNull().default(false),
+    clientRegisteredAt: timestamp("client_registered_at", { withTimezone: true }),
+    offlineFlags: jsonb("offline_flags").$type<string[]>(),
+    flagsReviewedAt: timestamp("flags_reviewed_at", { withTimezone: true }),
+    flagsReviewedBy: text("flags_reviewed_by").references((): AnyPgColumn => user.id),
   },
   (table) => [
     index("accounts_holder_patient_idx").on(table.holderPatientId),
@@ -1324,6 +1333,29 @@ export const receiptBlocks = pgTable("receipt_blocks", {
 export const receiptNumberReturns = pgTable("receipt_number_returns", {
   receiptNo: bigint("receipt_no", { mode: "number" }).primaryKey(),
   blockId: uuid("block_id").notNull().references(() => receiptBlocks.id),
+  reason: text("reason").notNull(),
+  returnedBy: text("returned_by").notNull().references(() => user.id),
+  returnedAt: timestamp("returned_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Step 54 E: hospital numbers, as receipt_blocks: 50 per person per PC, carved off hospital_no_seq. */
+export const hospitalNumberBlocks = pgTable("hospital_number_blocks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  holderId: text("holder_id")
+    .notNull()
+    .references(() => user.id),
+  deviceId: text("device_id").notNull(),
+  firstNo: bigint("first_no", { mode: "number" }).notNull().unique(),
+  lastNo: bigint("last_no", { mode: "number" }).notNull(),
+  reservedAt: timestamp("reserved_at", { withTimezone: true }).notNull().defaultNow(),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  closedBy: text("closed_by").references(() => user.id),
+  closeReason: text("close_reason"),
+});
+
+export const hospitalNumberReturns = pgTable("hospital_number_returns", {
+  n: bigint("n", { mode: "number" }).primaryKey(),
+  blockId: uuid("block_id").notNull().references(() => hospitalNumberBlocks.id),
   reason: text("reason").notNull(),
   returnedBy: text("returned_by").notNull().references(() => user.id),
   returnedAt: timestamp("returned_at", { withTimezone: true }).notNull().defaultNow(),

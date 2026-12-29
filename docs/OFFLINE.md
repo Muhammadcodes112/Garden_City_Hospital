@@ -11,7 +11,7 @@ Built in five phases. This file says what each one does and what it does not.
 | 1 | The app opens offline; Online/Offline pill; outage log | built |
 | 2 | Local store, forms offline, sync, idempotency, conflicts, stuck-sync list | built |
 | 3 | Receipt number blocks, offline sales at the cashier desk | built |
-| 4 | Hospital number blocks, offline registration | to do |
+| 4 | Hospital number blocks, offline registration | built |
 | 5 | Offline dispensing, the rest of the online-only greying | to do |
 
 ## The local store is NOT encrypted
@@ -207,3 +207,50 @@ Lock); the server reserves blocks and checks each number it is given
 - **An old desk page** (before blocks) sends no number: the server answers
   "reload the desk", rather than numbering it itself.
 
+## Phase 4: hospital numbers and offline registration
+
+New hospital numbers read **GCSH/<year>/<count>**: the count starts at 10001,
+never resets and comes from `hospital_no_seq`; the year is the registration
+date's, Lagos time. Numbers given before this stay as they are, and an old
+folder's own number can still be typed (online).
+
+- **Blocks of 50 per registering PC** (`hospital_number_blocks`), on the same
+  pattern as receipts: `reserve_hospital_block(50)` carves them off the
+  sequence, the PC hands them out (`src/lib/offline/hospital-numbers.ts`, built
+  on the shared `src/lib/offline/number-blocks.ts`), the server checks each
+  (`src/lib/hospital-number-blocks.ts`). Below 10 left it reserves the next
+  while online. Every new account takes its number from the block, online too.
+- **Every number is accounted for:** it becomes an account, or it is returned
+  with why (`hospital_number_returns`: the registration was refused, or the form
+  was closed without registering). A number held through a "may be someone
+  already registered" question is kept for the answer.
+- **The number is the request's idempotency key** (`accounts.hospital_no_n`,
+  unique). The same number from the same person again is a retry: the server
+  answers with the patient it made. The patient's id is made on the PC, so the
+  retry and the queue agree on who it is.
+- **Registering with no internet:** a new account only. The form is saved on
+  the PC with its number, and reception is told the number to write on the
+  folder. "Registered on this PC" on the Patients page shows what is waiting; it
+  goes online through the sync queue. A registration whose request got no answer
+  is queued the same way, with the same number.
+- **Correcting a registration still on the PC:** "Correct" reopens the form
+  with what was typed; saving keeps the same number and patient. Once it has
+  gone online it is corrected on the patient's page like anyone else. A
+  correction made after a send that did arrive is reported, not lost.
+- **Accepted as registered, never refused for what changed meanwhile.** The
+  account is marked `registered_offline`, keeps the time on the PC, and lists
+  any difference in `offline_flags`: a possible duplicate (offline the check
+  can't run, so it is accepted and shown to the super admin, and it also appears
+  under Settings → Duplicates), a folder type since withdrawn or unpriced, cover
+  that needs approval (registered as Cash), the block closed. **Settings →
+  Offline**, "Registered offline with differences", lists them until a super
+  admin marks each Reviewed.
+- **Online only:** adding someone to an existing account, typing an old
+  folder's number, and editing a patient already online. They are greyed out
+  offline with the reason. The folder list is the one last seen online.
+- **Running out offline:** registration is refused in words (use a paper
+  folder, or wait), and the super admins are told when the PC is back online.
+- **Closing a block** (Settings → Offline → Hospital number blocks): as for
+  receipts.
+- **An old registration page** (before blocks) sends no number: the server
+  answers "reload", rather than numbering it itself.

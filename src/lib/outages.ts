@@ -88,18 +88,36 @@ export type BlockRow = {
   closeReason: string | null;
 };
 
-export async function receiptBlockRows(): Promise<BlockRow[] | null> {
+/** Where each kind of block lives, and what uses its numbers. */
+const BLOCK_SQL = {
+  receipt: {
+    blocks: sql.raw("receipt_blocks"),
+    holder: sql.raw("cashier_id"),
+    used: sql.raw("(select count(*)::int from receipts r where r.block_id = b.id)"),
+    top: sql.raw("greatest((select max(r.receipt_no) from receipts r where r.block_id = b.id), (select max(x.receipt_no) from receipt_number_returns x where x.block_id = b.id))"),
+    returned: sql.raw("(select count(*)::int from receipt_number_returns x where x.block_id = b.id)"),
+  },
+  hospital: {
+    blocks: sql.raw("hospital_number_blocks"),
+    holder: sql.raw("holder_id"),
+    used: sql.raw("(select count(*)::int from accounts a where a.number_block_id = b.id)"),
+    top: sql.raw("greatest((select max(a.hospital_no_n) from accounts a where a.number_block_id = b.id), (select max(x.n) from hospital_number_returns x where x.block_id = b.id))"),
+    returned: sql.raw("(select count(*)::int from hospital_number_returns x where x.block_id = b.id)"),
+  },
+} as const;
+export type BlockKind = keyof typeof BLOCK_SQL;
+
+export async function blockRows(kind: BlockKind): Promise<BlockRow[] | null> {
+  const k = BLOCK_SQL[kind];
   try {
     const rows = await db.execute<{
       id: string; who: string; device_id: string; first_no: string; last_no: string; used: number; returned: number; top: string | null;
       reserved_at: string; closed_at: string | null; close_reason: string | null;
     }>(sql`
       select b.id, coalesce(u.name, u.email) as who, b.device_id, b.first_no, b.last_no,
-        (select count(*)::int from receipts r where r.block_id = b.id) as used,
-        (select count(*)::int from receipt_number_returns x where x.block_id = b.id) as returned,
-        greatest((select max(r.receipt_no) from receipts r where r.block_id = b.id), (select max(x.receipt_no) from receipt_number_returns x where x.block_id = b.id)) as top,
+        ${k.used} as used, ${k.returned} as returned, ${k.top} as top,
         b.reserved_at, b.closed_at, b.close_reason
-      from receipt_blocks b join "user" u on u.id = b.cashier_id
+      from ${k.blocks} b join "user" u on u.id = b.${k.holder}
       order by b.closed_at is not null, b.reserved_at desc
       limit 100`);
     return rows.map((r) => {
@@ -121,7 +139,8 @@ export async function receiptBlockRows(): Promise<BlockRow[] | null> {
       };
     });
   } catch (err) {
-    if ((err as { cause?: { code?: string } }).cause?.code === "42P01") return null;
+    const code = (err as { cause?: { code?: string } }).cause?.code;
+    if (code === "42P01" || code === "42703") return null;
     throw err;
   }
 }
@@ -144,6 +163,34 @@ export async function flaggedOfflineReceipts(): Promise<FlaggedReceipt[] | null>
       payer: r.payer_name,
       totalKobo: Number(r.total_kobo),
       issuedAt: new Date(r.client_issued_at),
+      flags: r.offline_flags,
+    }));
+  } catch (err) {
+    const code = (err as { cause?: { code?: string } }).cause?.code;
+    if (code === "42P01" || code === "42703") return null;
+    throw err;
+  }
+}
+
+/** Step 54 phase 4: patients registered offline that arrived with differences, not yet reviewed. */
+export type FlaggedRegistration = { accountId: string; hospitalNo: string; name: string; who: string | null; registeredAt: Date; flags: string[] };
+
+export async function flaggedOfflineRegistrations(): Promise<FlaggedRegistration[] | null> {
+  try {
+    const rows = await db.execute<{ id: string; hospital_no: string; display_name: string; who: string | null; client_registered_at: string; offline_flags: string[] }>(sql`
+      select a.id, a.hospital_no, a.display_name, coalesce(u.name, u.email) as who, a.client_registered_at, a.offline_flags
+      from accounts a
+      left join hospital_number_blocks b on b.id = a.number_block_id
+      left join "user" u on u.id = b.holder_id
+      where a.offline_flags is not null and a.flags_reviewed_at is null
+      order by a.client_registered_at desc
+      limit 200`);
+    return rows.map((r) => ({
+      accountId: r.id,
+      hospitalNo: r.hospital_no,
+      name: r.display_name,
+      who: r.who,
+      registeredAt: new Date(r.client_registered_at),
       flags: r.offline_flags,
     }));
   } catch (err) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -26,10 +26,47 @@ import { ACCOUNT_TYPES, ACCOUNT_TYPE_LABELS, type AccountType } from "@/lib/acco
 import type { DuplicateCandidate } from "@/lib/duplicate-patients";
 import { formatMoney } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { useStaffId } from "@/components/offline/offline-provider";
+import { useConnection } from "@/components/offline/connection-pill";
+import { deviceId } from "@/lib/offline/connectivity";
+import { NoNumbersError } from "@/lib/offline/number-blocks";
+import { hospitalNoText, remainingHospitalNumbers, returnHospitalNumber, takeHospitalNumber, topUpHospitalNumbers } from "@/lib/offline/hospital-numbers";
+import { correctPatient, queuePatient, type PatientOutboxRecord } from "@/lib/offline/store";
+
+/** Step 54 phase 4: the folder list as last seen online, so registration works offline. */
+const FOLDERS_KEY = "gch-registration-folders";
 
 /** Step 29: a patient is registered on a new account, or added under an existing hospital number. */
 type AccountMode = "new" | "existing";
 const EMPTY_NEW_ACCOUNT = { type: "individual" as AccountType, folderServiceId: "", holderName: "", holderPhone: "" };
+
+/** The form, empty. */
+const EMPTY_FORM = {
+  surname: "",
+  firstNames: "",
+  age: "",
+  sex: "",
+  dob: "",
+  maritalStatus: "",
+  phone: "",
+  address: "",
+  hospitalNumber: "",
+  nextOfKinName: "",
+  nextOfKinRelationship: "",
+  nextOfKinPhone: "",
+  nextOfKinAddress: "",
+  xRayNumber: "",
+  placeOfOrigin: "",
+  tribe: "",
+  occupation: "",
+  religion: "",
+  bloodGroup: "",
+  rhesus: "",
+  genotype: "",
+  allergies: "",
+  status: "Outpatient",
+  doctor: "",
+};
 
 type Props = {
   open: boolean;
@@ -37,9 +74,25 @@ type Props = {
   onRegistered: () => void;
   /** Step 37: reception registers but doesn't write clinical fields; the server drops them anyway. */
   clinical?: boolean;
+  /** Step 54 phase 4: a registration made offline, still on this PC, being corrected. */
+  correcting?: PatientOutboxRecord | null;
 };
 
-export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinical = false }: Props) {
+export function RegisterPatientModal({ open, onOpenChange: setOpen, onRegistered, clinical = false, correcting = null }: Props) {
+  // Step 54 phase 4: a new account's number comes from this PC's block of 50, online and offline.
+  const staffId = useStaffId();
+  const offline = useConnection() === "offline";
+  /** The number taken for this registration: kept through a duplicate check, given back if it never happens. */
+  const pendingNo = useRef<number | null>(null);
+  const patientIdRef = useRef<string | null>(null);
+  function onOpenChange(next: boolean) {
+    if (!next && pendingNo.current !== null && staffId) {
+      void returnHospitalNumber(staffId, pendingNo.current, "Registration abandoned before it was made");
+      pendingNo.current = null;
+      patientIdRef.current = null;
+    }
+    setOpen(next);
+  }
   const [submitting, setSubmitting] = useState(false);
   const [scheme, setScheme] = useState<SchemeFormValue>(EMPTY_SCHEME);
   const [accountMode, setAccountMode] = useState<AccountMode>("new");
@@ -58,10 +111,21 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
   // Read fresh from the price list every time the form opens (Step 41): a price changed today shows today.
   useEffect(() => {
     if (!open) return;
+    if (staffId) void topUpHospitalNumbers(staffId);
     getRegistrationFolders()
-      .then(setFolders)
-      .catch((err) => console.error("Folders failed:", err));
-  }, [open]);
+      .then((f) => {
+        setFolders(f);
+        localStorage.setItem(FOLDERS_KEY, JSON.stringify(f));
+      })
+      .catch(() => {
+        // Offline: the list as last seen online (Step 54).
+        try {
+          setFolders(JSON.parse(localStorage.getItem(FOLDERS_KEY) ?? "[]") as RegistrationFolder[]);
+        } catch {
+          /* none saved */
+        }
+      });
+  }, [open, staffId]);
 
   async function lookUp(number = lookupNo) {
     const no = number.trim();
@@ -104,32 +168,55 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
     setDuplicates(null);
   }
 
-  const [form, setForm] = useState({
-    surname: "",
-    firstNames: "",
-    age: "",
-    sex: "",
-    dob: "",
-    maritalStatus: "",
-    phone: "",
-    address: "",
-    hospitalNumber: "",
-    nextOfKinName: "",
-    nextOfKinRelationship: "",
-    nextOfKinPhone: "",
-    nextOfKinAddress: "",
-    xRayNumber: "",
-    placeOfOrigin: "",
-    tribe: "",
-    occupation: "",
-    religion: "",
-    bloodGroup: "",
-    rhesus: "",
-    genotype: "",
-    allergies: "",
-    status: "Outpatient",
-    doctor: "",
-  });
+  const [form, setForm] = useState(EMPTY_FORM);
+
+  // Correcting a registration made offline: the form as reception filled it.
+  useEffect(() => {
+    if (!open || !correcting) return;
+    const d = correcting.payload.draft as { form: typeof form; scheme: SchemeFormValue; newAccount: typeof EMPTY_NEW_ACCOUNT; label: string };
+    // State from the record being corrected, set once as the dialog opens.
+    /* eslint-disable react-hooks/set-state-in-effect */
+    setForm(d.form);
+    setScheme(d.scheme);
+    setNewAccount(d.newAccount);
+    setLabel(d.label);
+    setAccountMode("new");
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [open, correcting]);
+
+  function resetForm() {
+    setScheme(EMPTY_SCHEME);
+    setAccountMode("new");
+    setNewAccount(EMPTY_NEW_ACCOUNT);
+    setLookupNo("");
+    setExisting(null);
+    setLookupMiss(false);
+    setLabel("");
+    setDuplicates(null);
+    setDuplicateChoice(null);
+    setForm(EMPTY_FORM);
+  }
+
+  /** No internet (or no answer): saved on this PC with its number, sent when the connection returns. */
+  async function saveOnPc(body: Record<string, unknown> & { blockNo: number; patientId: string }, draft: Record<string, unknown>) {
+    const at = new Date();
+    const hospitalNo = hospitalNoText(body.blockNo, at);
+    const name = `${form.firstNames.trim()} ${form.surname.trim()}`;
+    await queuePatient(staffId!, { body: { ...body, offline: { registeredAt: at.toISOString() } }, name, hospitalNo, draft });
+    pendingNo.current = null;
+    patientIdRef.current = null;
+    toast.success(`Saved on this PC. Write ${hospitalNo} on ${name}'s folder: that is their hospital number.`, { duration: 30_000 });
+    setOpen(false);
+    resetForm();
+  }
+
+  /** Refused: the number goes back with why, and the next try takes a new one. */
+  function giveBack(error: unknown) {
+    if (pendingNo.current === null || !staffId) return;
+    void returnHospitalNumber(staffId, pendingNo.current, `Registration refused: ${typeof error === "string" ? error : "error"}`);
+    pendingNo.current = null;
+    patientIdRef.current = null;
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -137,6 +224,14 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
   };
 
   const register = async (choice: "different" | "added_to_account" | null) => {
+    if (offline && accountMode === "existing" && !correcting) {
+      toast.error("Adding someone to an existing account needs the internet: the account list is on the server.");
+      return;
+    }
+    if (offline && form.hospitalNumber.trim()) {
+      toast.error("An old folder's own number is checked online. Leave it blank for this PC's next number, or wait for the connection.");
+      return;
+    }
     if (!form.surname.trim() || !form.firstNames.trim()) {
       toast.error("Surname and First Name are required");
       return;
@@ -180,81 +275,95 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
       return;
     }
 
-    setSubmitting(true);
-    try {
-      const res = await fetch("/api/patients", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...form,
-          ...scheme,
-          label,
-          duplicateChoice: choice,
-          account:
-            accountMode === "existing"
-              ? { mode: "existing", accountId: existing!.id }
-              : {
-                  mode: "new",
-                  type: newAccount.type,
-                  folderServiceId: newAccount.folderServiceId || null,
-                  holderName: newAccount.type === "corporate" ? newAccount.holderName : null,
-                  holderPhone: newAccount.type === "corporate" ? newAccount.holderPhone : null,
-                },
-        }),
+    const request = {
+      ...form,
+      ...scheme,
+      label,
+      duplicateChoice: choice,
+      account:
+        accountMode === "existing"
+          ? { mode: "existing", accountId: existing!.id }
+          : {
+              mode: "new",
+              type: newAccount.type,
+              folderServiceId: newAccount.folderServiceId || null,
+              holderName: newAccount.type === "corporate" ? newAccount.holderName : null,
+              holderPhone: newAccount.type === "corporate" ? newAccount.holderPhone : null,
+            },
+    };
+    const draft = { form, scheme, newAccount, label };
+
+    // A correction to a registration still on this PC: same number, same patient (Step 54).
+    if (correcting) {
+      const b = correcting.payload.body;
+      const result = await correctPatient(correcting.id, {
+        ...correcting.payload,
+        body: { ...request, blockNo: b.blockNo, deviceId: b.deviceId, patientId: b.patientId, offline: b.offline },
+        name: `${form.firstNames.trim()} ${form.surname.trim()}`,
+        draft,
       });
+      if (result === "saved") toast.success(`Corrected on this PC: ${correcting.payload.hospitalNo}`);
+      else if (result === "sending") toast.error("It is being sent right now. Try again in a moment.");
+      else toast.error("It has already gone online: correct it on the patient's page.");
+      setOpen(false);
+      resetForm();
+      return;
+    }
+
+    if (!staffId) return;
+    const usesBlock = accountMode === "new" && !form.hospitalNumber.trim();
+    setSubmitting(true);
+    let blockNo: number | null = null;
+    if (usesBlock) {
+      try {
+        pendingNo.current ??= await takeHospitalNumber(staffId);
+        blockNo = pendingNo.current;
+      } catch (err) {
+        setSubmitting(false);
+        toast.error(err instanceof NoNumbersError ? err.message : "Could not get a hospital number. Try again.", { duration: 15_000 });
+        return;
+      }
+    }
+    patientIdRef.current ??= crypto.randomUUID();
+    const body = { ...request, ...(blockNo !== null ? { blockNo, deviceId: deviceId(), patientId: patientIdRef.current } : {}) };
+    try {
+      if (offline && blockNo !== null) {
+        await saveOnPc({ ...body, blockNo, patientId: patientIdRef.current }, draft);
+        return;
+      }
+      let res: Response;
+      try {
+        res = await fetch("/api/patients", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      } catch (err) {
+        // No answer: kept on the PC with the same number. If it did arrive, sending it again returns that patient.
+        if (blockNo === null) throw err;
+        await saveOnPc({ ...body, blockNo, patientId: patientIdRef.current }, draft);
+        return;
+      }
 
       if (res.status === 409) {
         const data = await res.json();
         if (Array.isArray(data.duplicates)) {
+          // Reception decides; the same number waits for the answer.
           setDuplicates(data.duplicates);
           return;
         }
         toast.error(data.error || "Failed to create patient file");
+        giveBack(data.error);
         return;
       }
       if (res.ok) {
-        toast.success("Patient Case File created successfully!");
+        const made = (await res.json().catch(() => ({}))) as { hospitalNumber?: string };
+        pendingNo.current = null;
+        patientIdRef.current = null;
+        toast.success(made.hospitalNumber ? `Patient registered: ${made.hospitalNumber}` : "Patient Case File created successfully!");
         onOpenChange(false);
         onRegistered();
-        // Reset form
-        setScheme(EMPTY_SCHEME);
-        setAccountMode("new");
-        setNewAccount(EMPTY_NEW_ACCOUNT);
-        setLookupNo("");
-        setExisting(null);
-        setLookupMiss(false);
-        setLabel("");
-        setDuplicates(null);
-        setDuplicateChoice(null);
-        setForm({
-          surname: "",
-          firstNames: "",
-          age: "",
-          sex: "",
-          dob: "",
-          maritalStatus: "",
-          phone: "",
-          address: "",
-          hospitalNumber: "",
-          nextOfKinName: "",
-          nextOfKinRelationship: "",
-          nextOfKinPhone: "",
-          nextOfKinAddress: "",
-          xRayNumber: "",
-          placeOfOrigin: "",
-          tribe: "",
-          occupation: "",
-          religion: "",
-          bloodGroup: "",
-          rhesus: "",
-          genotype: "",
-          allergies: "",
-          status: "Outpatient",
-          doctor: "",
-        });
+        resetForm();
       } else {
         const data = await res.json();
         toast.error(data.error || "Failed to create patient file");
+        giveBack(data.error);
       }
     } catch (err) {
       console.error(err);
@@ -269,7 +378,7 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-brand-black dark:text-white">
-            <UserPlus className="h-5 w-5 text-brand-green" /> Register New Patient Case File
+            <UserPlus className="h-5 w-5 text-brand-green" /> {correcting ? `Correct ${correcting.payload.hospitalNo}, registered on this PC` : "Register New Patient Case File"}
           </DialogTitle>
         </DialogHeader>
 
@@ -340,6 +449,19 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
         ) : null}
 
         <form onSubmit={handleSubmit} className={cn("space-y-4 text-xs pt-2", duplicates && "hidden")}>
+          {/* Step 54 phase 4: what works with no internet, in words. */}
+          {correcting ? (
+            <p className="rounded-lg border border-[#E3E6E4] bg-[#FFF4E5] px-3 py-2 text-[13px] text-[#8A5A00]">
+              Still on this PC: the correction goes online with it, under the same number.
+            </p>
+          ) : offline ? (
+            <p className="rounded-lg border border-[#E3E6E4] bg-[#FFF4E5] px-3 py-2 text-[13px] text-[#8A5A00]">
+              No internet. A new account can still be registered: its number comes from this PC (
+              <span className="font-mono">{staffId ? remainingHospitalNumbers(staffId) : 0}</span> left) and it goes online when the connection returns. Adding to an
+              existing account, and an old folder&apos;s own number, wait for the connection.
+            </p>
+          ) : null}
+
           {/* Account: new, or add to an existing hospital number */}
           <div className="rounded-lg border border-border p-3 space-y-3">
             <div className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1" role="radiogroup" aria-label="Account">
@@ -350,8 +472,10 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
                   role="radio"
                   aria-checked={accountMode === m}
                   onClick={() => setAccountMode(m)}
+                  disabled={m === "existing" && (offline || Boolean(correcting))}
+                  title={m === "existing" && offline ? "Needs the internet: the account list is on the server" : undefined}
                   className={cn(
-                    "h-9 rounded text-xs font-bold transition-colors",
+                    "h-9 rounded text-xs font-bold transition-colors disabled:cursor-not-allowed disabled:text-[#A7AFAB]",
                     accountMode === m ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -397,7 +521,9 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
                   <Input
                     value={form.hospitalNumber}
                     onChange={(e) => setForm({ ...form, hospitalNumber: e.target.value })}
-                    placeholder="Auto-generated if blank"
+                    disabled={offline || Boolean(correcting)}
+                    title={offline ? "Needs the internet: an old folder's number is checked online" : undefined}
+                    placeholder={correcting ? correcting.payload.hospitalNo : "Blank: the next number from this PC"}
                     className="mt-1 h-9 text-xs font-mono"
                   />
                 </div>
@@ -718,7 +844,7 @@ export function RegisterPatientModal({ open, onOpenChange, onRegistered, clinica
               className="bg-brand-green hover:bg-emerald-700 text-white font-semibold gap-1.5"
             >
               {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Create Patient Case File
+              {correcting ? "Save correction" : "Create Patient Case File"}
             </Button>
           </DialogFooter>
         </form>

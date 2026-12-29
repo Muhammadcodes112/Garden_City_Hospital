@@ -60,7 +60,7 @@ check("a folder never takes a typed amount", !takesTypedAmount({ priceKobo: 5000
 check("priced folder is fine", !needsPrice({ priceKobo: 500000, allowCustomAmount: false }, "Registration (folders)"));
 
 // --- Wiring -----------------------------------------------------------------
-const reg = read("src/app/api/patients/route.ts");
+const reg = read("src/lib/patient-registration.ts") + read("src/app/api/patients/route.ts"); // Step 54 moved registration into the lib
 check("register: duplicate check answers 409 with matches", reg.includes("findDuplicateCandidates") && /status: 409/.test(reg));
 check("register: confirmed duplicate is logged", reg.includes("patient.duplicate_confirmed"));
 check("register: cover is required (no scheme fallback)", reg.includes("Choose how the patient pays") && !reg.includes("arrangementForScheme"));

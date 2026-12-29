@@ -7,10 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { closeReceiptBlock, markOfflineReceiptReviewed } from "@/lib/actions/receipt-blocks";
+import { closeReceiptBlock, markOfflineReceiptReviewed, markOfflineRegistrationReviewed } from "@/lib/actions/receipt-blocks";
 
 /** Step 54: Settings → Offline, withdraw a PC's receipt numbers, with why. */
-export function CloseBlockButton({ blockId, label, left }: { blockId: string; label: string; left: number }) {
+export function CloseBlockButton({ blockId, label, left, kind = "receipt" }: { blockId: string; label: string; left: number; kind?: "receipt" | "hospital" }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
@@ -19,7 +19,7 @@ export function CloseBlockButton({ blockId, label, left }: { blockId: string; la
   async function submit() {
     setBusy(true);
     try {
-      const res = await closeReceiptBlock({ blockId, reason });
+      const res = await closeReceiptBlock({ blockId, reason, kind });
       if (!res.success) {
         toast.error(res.error);
         return;
@@ -42,7 +42,8 @@ export function CloseBlockButton({ blockId, label, left }: { blockId: string; la
           <DialogHeader>
             <DialogTitle>Close block {label}</DialogTitle>
             <DialogDescription>
-              Its {left} unused number{left === 1 ? "" : "s"} will never be issued online. A receipt that PC already printed with one is still accepted when it arrives, and listed below for review.
+              Its {left} unused number{left === 1 ? "" : "s"} will never be used online.{" "}
+              {kind === "hospital" ? "A patient that PC already registered offline with one" : "A receipt that PC already printed with one"} is still accepted when it arrives, and listed for review.
             </DialogDescription>
           </DialogHeader>
           <form
@@ -69,7 +70,7 @@ export function CloseBlockButton({ blockId, label, left }: { blockId: string; la
   );
 }
 
-export function ReviewedButton({ receiptId }: { receiptId: string }) {
+export function ReviewedButton({ receiptId, accountId }: { receiptId?: string; accountId?: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   return (
@@ -82,7 +83,7 @@ export function ReviewedButton({ receiptId }: { receiptId: string }) {
       onClick={async () => {
         setBusy(true);
         try {
-          const res = await markOfflineReceiptReviewed(receiptId);
+          const res = accountId ? await markOfflineRegistrationReviewed(accountId) : await markOfflineReceiptReviewed(receiptId!);
           if (!res.success) toast.error(res.error);
           router.refresh();
         } finally {

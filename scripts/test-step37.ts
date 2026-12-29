@@ -102,9 +102,16 @@ async function main() {
     .limit(1);
   if (!folder) throw new Error("No priced registration folder on the price list");
 
+  // Step 54 phase 4: a new account's number comes from the PC's block, as the form takes it.
+  const deviceId = crypto.randomUUID();
+  const blocks = (await (await call(users.reception, "/api/patients/blocks", { method: "POST", body: JSON.stringify({ deviceId }) })).json()) as {
+    blocks: { first: number; next: number }[];
+  };
   const reg = await call(users.reception, "/api/patients", {
     method: "POST",
     body: JSON.stringify({
+      blockNo: blocks.blocks[0]!.next,
+      deviceId,
       surname: `Step37${RUN}`,
       firstNames: "Test",
       sex: "Female",

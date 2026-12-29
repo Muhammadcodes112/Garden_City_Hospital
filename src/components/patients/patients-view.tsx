@@ -35,6 +35,8 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { RegisterPatientModal } from "@/components/patients/register-patient-modal";
+import { LocalRegistrations } from "@/components/offline/local-registrations";
+import type { PatientOutboxRecord } from "@/lib/offline/store";
 import { PatientCaseFileModal, type PatientAccess, type PatientRecord } from "@/components/patients/patient-case-file-modal";
 import { AwaitingPaymentChip } from "@/components/accounts/awaiting-payment-chip";
 import { AccountLink } from "@/components/accounts/account-link";
@@ -70,6 +72,8 @@ export function PatientsView({ access }: { access: PatientAccess }) {
   // Modals state
   // Step 41: the reception dashboard's "Register patient" (?register=1) opens the form straight away.
   const [showRegisterModal, setShowRegisterModal] = useState(() => access.register && searchParams.get("register") === "1");
+  // Step 54 phase 4: a registration made offline, being corrected before it goes online.
+  const [correcting, setCorrecting] = useState<PatientOutboxRecord | null>(null);
   const [showCaseFileModal, setShowCaseFileModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
 
@@ -285,6 +289,15 @@ export function PatientsView({ access }: { access: PatientAccess }) {
           </>
         }
       />
+
+        {access.register ? (
+          <LocalRegistrations
+            onCorrect={(r) => {
+              setCorrecting(r);
+              setShowRegisterModal(true);
+            }}
+          />
+        ) : null}
 
         <div className="@container overflow-hidden rounded-[10px] border border-[#E3E6E4] bg-white dark:border-border dark:bg-card">
           {/* Step 46: the tab strip sits on the table panel. */}
@@ -516,8 +529,12 @@ export function PatientsView({ access }: { access: PatientAccess }) {
       {/* Register New Patient Modal */}
       <RegisterPatientModal
         open={showRegisterModal}
-        onOpenChange={setShowRegisterModal}
+        onOpenChange={(o) => {
+          setShowRegisterModal(o);
+          if (!o) setCorrecting(null);
+        }}
         onRegistered={fetchPatients}
+        correcting={correcting}
         clinical={access.clinicalWrite}
       />
 
