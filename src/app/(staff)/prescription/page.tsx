@@ -46,7 +46,7 @@ export default async function PrescriptionPage(props: {
       targetId: record.recordId,
       metadata: { formType: "prescription", hospitalNumber: record.patient.hospitalNumber },
     });
-    return <PrescriptionFormEditor initial={record} />;
+    return <PrescriptionFormEditor key={record.recordId} initial={record} />; // Step 56: a new record is a new editor
   }
 
   const rows = await listFormRecords("prescription");

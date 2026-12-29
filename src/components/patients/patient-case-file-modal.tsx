@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { findMismatch, RECORD_MISMATCH_MESSAGE } from "@/lib/patient-guard";
+import { RecordMismatch } from "@/components/patients/record-mismatch";
 import {
   Dialog,
   DialogContent,
@@ -95,6 +97,58 @@ type Props = {
   access: PatientAccess;
 };
 
+/** Step 56: the cover/scheme form as `patient` has it. */
+function schemeFromPatient(patient: PatientRecord): SchemeFormValue {
+  const arrangement = patient.paymentArrangement ?? patient.accountArrangement ?? null;
+  return {
+    arrangement: patient.schemeSetAt && arrangement ? arrangement : "",
+    allowBillingBalance: true,
+    schemeNumber: patient.schemeNumber ?? "",
+    schemeValidTo: patient.schemeValidTo ?? "",
+    companyName: patient.companyName ?? "",
+  };
+}
+
+/** Step 56: the case file's body as `patient` has it, stamped with whose it is. */
+function caseFileForm(patient: PatientRecord) {
+  return {
+    patientId: patient.id,
+    surname: patient.surname || "",
+    firstNames: patient.firstNames || "",
+    age: patient.age || "",
+    sex: patient.sex || "",
+    dob: patient.dob || "",
+    maritalStatus: patient.maritalStatus || "",
+    phone: patient.phone || "",
+    address: patient.address || "",
+    hospitalNumber: patient.hospitalNumber || "",
+    nextOfKinName: patient.nextOfKinName || "",
+    nextOfKinRelationship: patient.nextOfKinRelationship || "",
+    nextOfKinPhone: patient.nextOfKinPhone || "",
+    nextOfKinAddress: patient.nextOfKinAddress || "",
+    xRayNumber: patient.xRayNumber || "",
+    placeOfOrigin: patient.placeOfOrigin || "",
+    tribe: patient.tribe || "",
+    occupation: patient.occupation || "",
+    religion: patient.religion || "",
+    bloodGroup: patient.bloodGroup || "",
+    rhesus: patient.rhesus || "",
+    genotype: patient.genotype || "",
+    allergies: patient.allergies || "",
+    status: patient.status || "Outpatient",
+    doctor: patient.doctor || "",
+    caseFolderPreparedBy: patient.caseFileData?.caseFolderPreparedBy || "Medical Records Officer",
+    hasOperations: Boolean(patient.caseFileData?.hasOperations),
+    hospitalHistory: patient.caseFileData?.hospitalHistory || [],
+    clinicalNotes: patient.caseFileData?.clinicalNotes || [],
+    diagnoses: patient.caseFileData?.diagnoses || [],
+    operations: patient.caseFileData?.operations || [],
+    operationConsents: patient.caseFileData?.operationConsents || [
+      { surgeonName: "", procedureName: "", consentDate: "", patientSignature: "", witnessName: "", witnessSignature: "" },
+    ],
+  };
+}
+
 export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated, access }: Props) {
   const isSuperAdmin = access.delete;
 
@@ -136,52 +190,25 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated, a
   };
 
   const arrangement = patient.paymentArrangement ?? patient.accountArrangement ?? null;
-  const [scheme, setScheme] = useState<SchemeFormValue>({
-    arrangement: patient.schemeSetAt && arrangement ? arrangement : "",
-    allowBillingBalance: true,
-    schemeNumber: patient.schemeNumber ?? "",
-    schemeValidTo: patient.schemeValidTo ?? "",
-    companyName: patient.companyName ?? "",
-  });
-
-  // Form State initialized from patient props
-  const [formData, setFormData] = useState({
-    surname: patient.surname || "",
-    firstNames: patient.firstNames || "",
-    age: patient.age || "",
-    sex: patient.sex || "",
-    dob: patient.dob || "",
-    maritalStatus: patient.maritalStatus || "",
-    phone: patient.phone || "",
-    address: patient.address || "",
-    hospitalNumber: patient.hospitalNumber || "",
-    nextOfKinName: patient.nextOfKinName || "",
-    nextOfKinRelationship: patient.nextOfKinRelationship || "",
-    nextOfKinPhone: patient.nextOfKinPhone || "",
-    nextOfKinAddress: patient.nextOfKinAddress || "",
-    xRayNumber: patient.xRayNumber || "",
-    placeOfOrigin: patient.placeOfOrigin || "",
-    tribe: patient.tribe || "",
-    occupation: patient.occupation || "",
-    religion: patient.religion || "",
-    bloodGroup: patient.bloodGroup || "",
-    rhesus: patient.rhesus || "",
-    genotype: patient.genotype || "",
-    allergies: patient.allergies || "",
-    status: patient.status || "Outpatient",
-    doctor: patient.doctor || "",
-    caseFolderPreparedBy: patient.caseFileData?.caseFolderPreparedBy || "Medical Records Officer",
-    hasOperations: Boolean(patient.caseFileData?.hasOperations),
-    hospitalHistory: patient.caseFileData?.hospitalHistory || [],
-    clinicalNotes: patient.caseFileData?.clinicalNotes || [],
-    diagnoses: patient.caseFileData?.diagnoses || [],
-    operations: patient.caseFileData?.operations || [],
-    operationConsents: patient.caseFileData?.operationConsents || [
-      { surgeonName: "", procedureName: "", consentDate: "", patientSignature: "", witnessName: "", witnessSignature: "" },
-    ],
-  });
+  // Step 56: the body is seeded from `patient`, and re-seeded whenever the patient
+  // changes (a reused instance otherwise keeps the first patient's details under the
+  // next patient's header). patients-view also keys this modal by patient id.
+  const [scheme, setScheme] = useState<SchemeFormValue>(() => schemeFromPatient(patient));
+  const [formData, setFormData] = useState(() => caseFileForm(patient));
+  const [seededFor, setSeededFor] = useState(patient.id);
+  if (seededFor !== patient.id) {
+    setSeededFor(patient.id);
+    setScheme(schemeFromPatient(patient));
+    setFormData(caseFileForm(patient));
+    setEditing(false);
+  }
+  const mismatch = findMismatch(patient.id, [formData.patientId], "case file");
 
   const handleSave = async () => {
+    if (mismatch) {
+      toast.error(RECORD_MISMATCH_MESSAGE);
+      return;
+    }
     const schemeError = schemeFormError(scheme);
     if (schemeError) {
       toast.error(schemeError);
@@ -356,7 +383,7 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated, a
               <DialogTitle className="text-base font-bold text-pink-950 flex items-center gap-2 flex-wrap">
                 <span>DIGITAL PATIENT CASE FOLDER</span>
                 <Badge variant="secondary" className="border-pink-400 bg-pink-50 text-pink-900 font-mono text-xs">
-                  {formData.hospitalNumber}
+                  {patient.hospitalNumber}
                 </Badge>
               </DialogTitle>
               <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-pink-950">
@@ -409,7 +436,7 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated, a
               <Printer className="h-3.5 w-3.5" /> Print
             </Button>
             <Button asChild size="sm" className="bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold gap-1.5">
-              <a href={`/api/patients/${patient.id}/case-folder/pdf?download=1`} download={`CaseFolder_${formData.hospitalNumber}.pdf`}>
+              <a href={`/api/patients/${patient.id}/case-folder/pdf?download=1`} download={`CaseFolder_${patient.hospitalNumber}.pdf`}>
                 <Download className="h-3.5 w-3.5" /> Download PDF
               </a>
             </Button>
@@ -504,7 +531,7 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated, a
 
         {/* PHYSICAL PINK CASE FOLDER CONTAINER */}
         <div className="p-6 space-y-6 bg-pink-50/60 min-h-[550px]">
-          
+          {mismatch ? <RecordMismatch mismatch={mismatch} /> : (<>
           {activeTab === "history" && access.clinical && <CaseFileHistory patientId={patient.id} />}
           {activeTab === "payments" && access.ledger && <PatientPaymentsPanel patientId={patient.id} />}
 
@@ -1225,6 +1252,7 @@ export function PatientCaseFileModal({ open, onOpenChange, patient, onUpdated, a
               </div>
             </div>
           )}
+          </>)}
 
         </div>
       </DialogContent>

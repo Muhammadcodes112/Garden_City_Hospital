@@ -58,6 +58,7 @@ export async function GET(
     const records = !clinical ? [] : await db
       .select({
         id: formRecords.id,
+        patientId: formRecords.patientId, // Step 56: the view proves each record is this patient's
         type: formRecords.type,
         status: formRecords.status,
         updatedAt: formRecords.updatedAt,
@@ -73,6 +74,7 @@ export async function GET(
     const patientReceipts = !ledger ? [] : await db
       .select({
         id: receipts.id,
+        patientId: receipts.patientId,
         receiptNo: receipts.receiptNo,
         issuedAt: receipts.issuedAt,
         payerName: receipts.payerName,

@@ -43,7 +43,7 @@ export default async function LabFormPage(props: {
       targetId: record.recordId,
       metadata: { formType: "lab", hospitalNumber: record.patient.hospitalNumber },
     });
-    return <LabFormEditor initial={record} />;
+    return <LabFormEditor key={record.recordId} initial={record} />; // Step 56: a new record is a new editor
   }
 
   const rows = await listFormRecords("lab");

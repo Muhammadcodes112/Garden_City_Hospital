@@ -46,7 +46,7 @@ export default async function MedicalReportPage(props: {
       targetId: record.recordId,
       metadata: { formType: "medical_report", hospitalNumber: record.patient.hospitalNumber },
     });
-    return <MedicalReportEditor initial={record} />;
+    return <MedicalReportEditor key={record.recordId} initial={record} />; // Step 56: a new record is a new editor
   }
 
   const rows = await listFormRecords("medical_report");

@@ -16,5 +16,5 @@ export default async function EditMedicalReportPage(props: {
     notFound();
   }
 
-  return <MedicalReportEditor initial={initial} />;
+  return <MedicalReportEditor key={initial.recordId} initial={initial} />;
 }

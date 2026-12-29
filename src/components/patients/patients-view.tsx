@@ -541,6 +541,7 @@ export function PatientsView({ access }: { access: PatientAccess }) {
       {/* Full Patient Case File Folder Modal */}
       {selectedPatient && (
         <PatientCaseFileModal
+          key={selectedPatient.id} // Step 56: a new patient is a new case file, never the last one's state
           open={showCaseFileModal}
           onOpenChange={setShowCaseFileModal}
           patient={selectedPatient}

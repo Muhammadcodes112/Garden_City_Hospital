@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { historyMismatch, type Mismatch } from "@/lib/patient-guard";
+import { RecordMismatch } from "@/components/patients/record-mismatch";
 import Link from "next/link";
 import { FileText, FlaskConical, Loader2, Pill, CreditCard, ExternalLink, Activity, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -111,11 +113,18 @@ export function usePatientHistory(patientId: string, refreshKey = 0) {
   const [vitals, setVitals] = useState<HistoryVitals[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadedFor, setLoadedFor] = useState(patientId);
+  const [mismatch, setMismatch] = useState<Mismatch | null>(null);
 
   // Show the spinner again when switching patients, without a synchronous setState in the effect.
+  // Step 56: and drop the last patient's lists, so nothing of theirs can be drawn under this one.
   if (loadedFor !== patientId) {
     setLoadedFor(patientId);
     setLoading(true);
+    setMismatch(null);
+    setRecords([]);
+    setReceipts([]);
+    setPayments([]);
+    setVitals([]);
   }
 
   useEffect(() => {
@@ -124,6 +133,12 @@ export function usePatientHistory(patientId: string, refreshKey = 0) {
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
       .then((data) => {
         if (cancelled) return;
+        // Step 56: everything in the answer must be this patient's, or none of it is shown.
+        const bad = historyMismatch(patientId, data);
+        if (bad) {
+          setMismatch(bad);
+          return;
+        }
         setRecords(data.records ?? []);
         setReceipts(data.receipts ?? []);
         setPayments(data.payments ?? []);
@@ -138,12 +153,13 @@ export function usePatientHistory(patientId: string, refreshKey = 0) {
     };
   }, [patientId, refreshKey]);
 
-  return { records, receipts, payments, vitals, loading };
+  return { records, receipts, payments, vitals, loading, mismatch };
 }
 
 /** Full treatment & payment history, styled for the (always-light) pink case folder. */
 export function CaseFileHistory({ patientId, refreshKey }: { patientId: string; refreshKey?: number }) {
-  const { records, receipts, payments, vitals, loading } = usePatientHistory(patientId, refreshKey);
+  const { records, receipts, payments, vitals, loading, mismatch } = usePatientHistory(patientId, refreshKey);
+  if (mismatch) return <RecordMismatch mismatch={mismatch} />;
 
   if (loading) {
     return (
@@ -358,7 +374,8 @@ export function CaseFileHistory({ patientId, refreshKey }: { patientId: string; 
 
 /** Compact "most recent forms" list for the Patients page side panel (theme-aware). */
 export function RecentRecordsList({ patientId, limit = 4 }: { patientId: string; limit?: number }) {
-  const { records, loading } = usePatientHistory(patientId);
+  const { records, loading, mismatch } = usePatientHistory(patientId);
+  if (mismatch) return <RecordMismatch mismatch={mismatch} />;
 
   if (loading) {
     return (
@@ -405,7 +422,7 @@ const EMPTY_VITALS_FORM = { bloodPressure: "", pulse: "", temperature: "", spo2:
 /** Latest vital signs + "Record vitals" for the Patients page side panel (theme-aware). */
 export function PatientVitals({ patientId }: { patientId: string }) {
   const [refreshKey, setRefreshKey] = useState(0);
-  const { vitals, loading } = usePatientHistory(patientId, refreshKey);
+  const { vitals, loading, mismatch } = usePatientHistory(patientId, refreshKey);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(EMPTY_VITALS_FORM);
   const [saving, setSaving] = useState(false);
@@ -417,6 +434,8 @@ export function PatientVitals({ patientId }: { patientId: string }) {
     { label: "Temp", value: latest?.temperature ? `${latest.temperature}°C` : null },
     { label: "SpO₂", value: latest?.spo2 != null ? `${latest.spo2}%` : null },
   ];
+
+  if (mismatch) return <RecordMismatch mismatch={mismatch} />;
 
   async function handleSave() {
     setSaving(true);

@@ -75,8 +75,11 @@ export function useFormAutosave<TPayload extends FormPayload>({ formType, record
   useEffect(() => {
     if (!staffId) return;
     let live = true;
-    void getForRecord(staffId, recordId).then((r) => {
+    void getForRecord(staffId, recordId).then((found) => {
       if (!live) return;
+      // Step 56: a draft on this PC loads only into the record it was written for.
+      const r = found && found.record_id !== recordId ? null : found;
+      if (found && !r) console.warn("Step 56: ignored a saved draft for another record", { opened: recordId, draft: found.record_id });
       if (r) {
         lastSavedRef.current = JSON.stringify(r.payload);
         applyRef.current(r.payload as TPayload);

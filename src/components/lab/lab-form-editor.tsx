@@ -1,5 +1,7 @@
 "use client";
 
+import { findMismatch } from "@/lib/patient-guard";
+import { RecordMismatch } from "@/components/patients/record-mismatch";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
@@ -54,6 +56,9 @@ export function LabFormEditor({ initial }: Props) {
   const locked = initial.status === "completed" || !canEdit;
   const [patient, setPatient] = useState<PatientFields>(initial.patient);
   const [data, setData] = useState<LabRequestData>(initial.data);
+  // Step 56: the record this editor's state was loaded for; it must stay the record in the URL.
+  const [loadedRecord] = useState(initial.recordId);
+  const mismatch = findMismatch(initial.recordId, [loadedRecord], "form editor");
   const [testSearch, setTestSearch] = useState("");
   const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
@@ -175,6 +180,8 @@ export function LabFormEditor({ initial }: Props) {
     toast.info("Downloading PDF...");
     logFormDownload(initial.recordId);
   }
+
+  if (mismatch) return <RecordMismatch mismatch={mismatch} />;
 
   return (
     <div className="flex flex-col gap-6 pb-24">

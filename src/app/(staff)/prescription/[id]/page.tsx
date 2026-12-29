@@ -16,5 +16,5 @@ export default async function EditPrescriptionPage(props: {
     notFound();
   }
 
-  return <PrescriptionFormEditor initial={initial} />;
+  return <PrescriptionFormEditor key={initial.recordId} initial={initial} />;
 }
