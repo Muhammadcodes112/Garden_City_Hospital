@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { closeReceiptBlock, markOfflineReceiptReviewed, markOfflineRegistrationReviewed } from "@/lib/actions/receipt-blocks";
+import { closeReceiptBlock, markOfflineDispenseReconciled, markOfflineReceiptReviewed, markOfflineRegistrationReviewed } from "@/lib/actions/receipt-blocks";
 
 /** Step 54: Settings → Offline, withdraw a PC's receipt numbers, with why. */
 export function CloseBlockButton({ blockId, label, left, kind = "receipt" }: { blockId: string; label: string; left: number; kind?: "receipt" | "hospital" }) {
@@ -92,6 +92,33 @@ export function ReviewedButton({ receiptId, accountId }: { receiptId?: string; a
       }}
     >
       Reviewed
+    </Button>
+  );
+}
+
+/** Step 54 phase 5: the stock has been counted since this offline dispense. */
+export function ReconciledButton({ dispenseId }: { dispenseId: string }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="h-8 text-[13px]"
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          const res = await markOfflineDispenseReconciled(dispenseId);
+          if (!res.success) toast.error(res.error);
+          router.refresh();
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      Stock reconciled
     </Button>
   );
 }

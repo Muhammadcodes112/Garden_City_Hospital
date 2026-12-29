@@ -242,7 +242,8 @@ export function BookingFlow() {
 
       setConfirmedAppointment(data.appointment);
     } catch (err: any) {
-      setSubmitError(err.message || "Network error. Please try again.");
+      // Step 54 F: booking stays online-only; say so rather than "Failed to fetch".
+      setSubmitError(err instanceof TypeError ? "No internet: booking needs it, as the free times are on the hospital's server. Try again when you are back online." : err.message || "Network error. Please try again.");
     } finally {
       setSubmitting(false);
     }

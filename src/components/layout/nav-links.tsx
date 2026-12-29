@@ -6,11 +6,17 @@ import { cn } from "@/lib/utils";
 import { NAV_GROUPS, NAV_ITEMS, type NavGroup } from "./nav-items";
 import { useMessagesPoll } from "@/hooks/use-messages-poll";
 import type { SidebarData } from "@/lib/sidebar";
+import { useConnection } from "@/components/offline/connection-pill";
+import { ONLINE_ONLY_PAGES } from "@/lib/offline/page-cache";
+
+/** Step 54 F: an online-only page, greyed out with the reason when there is no internet. */
+const NEEDS_INTERNET = "Needs the internet: this page is never kept on this PC, so it can't show old figures.";
 
 /** Step 36: grouped, dense, and only the links the server said this role may open. */
 export function NavLinks({ sidebar, onNavigate, className }: { sidebar: SidebarData; onNavigate?: () => void; className?: string }) {
   const pathname = usePathname();
   const { unreadTotal } = useMessagesPoll();
+  const offline = useConnection() === "offline";
   const counts: Record<string, number> = { "/messages": unreadTotal };
   for (const i of NAV_ITEMS) if (i.badge) counts[i.href] = sidebar.badges[i.badge] ?? 0;
 
@@ -43,6 +49,20 @@ export function NavLinks({ sidebar, onNavigate, className }: { sidebar: SidebarD
                     ["/lab", "/prescription", "/medical-report"].some((formPath) => pathname === formPath || pathname.startsWith(`${formPath}/`)));
                 const Icon = item.icon;
                 const count = counts[item.href] ?? 0;
+                if (offline && ONLINE_ONLY_PAGES.includes(item.href))
+                  return (
+                    <li key={item.href}>
+                      <span
+                        aria-disabled="true"
+                        title={NEEDS_INTERNET}
+                        className="flex h-[34px] cursor-not-allowed items-center gap-2.5 rounded-[7px] px-[10px] text-[13.2px] text-white/35"
+                      >
+                        <Icon className="h-4 w-4 shrink-0 opacity-[.72]" strokeWidth={1.7} />
+                        <span className="flex-1 truncate">{item.label}</span>
+                        <span className="text-[10px]">needs internet</span>
+                      </span>
+                    </li>
+                  );
                 return (
                   <li key={item.href}>
                     <Link

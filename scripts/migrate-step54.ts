@@ -17,6 +17,9 @@
  *            and hospital_number_returns as for receipts; accounts.hospital_no_n
  *            (the count, unique: the retry key) and the "registered offline"
  *            columns. Registration runs on the owner login: no grants.
+ *   Phase 5: offline_dispenses, one row per prescription handed over with no
+ *            internet: what left the shelf, the differences found when it
+ *            arrived, and whether stock has been reconciled since.
  *
  *   npx tsx scripts/migrate-step54.ts            dry run: create, show, roll back
  *   npx tsx scripts/migrate-step54.ts --apply    create and commit
@@ -183,11 +186,29 @@ async function main() {
       await tx`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS flags_reviewed_by text REFERENCES "user"(id)`;
       await tx`CREATE INDEX IF NOT EXISTS accounts_number_block_idx ON accounts (number_block_id)`;
       await tx`CREATE INDEX IF NOT EXISTS accounts_offline_flags_idx ON accounts (opened_at DESC) WHERE offline_flags IS NOT NULL AND flags_reviewed_at IS NULL`;
+
+      // Phase 5.
+      await tx`
+        CREATE TABLE IF NOT EXISTS offline_dispenses (
+          id uuid PRIMARY KEY,
+          prescription_id uuid REFERENCES form_records(id) ON DELETE SET NULL,
+          patient_id uuid REFERENCES patients(id) ON DELETE SET NULL,
+          patient_name text NOT NULL,
+          dispensed_by text NOT NULL REFERENCES "user"(id),
+          device_id text NOT NULL,
+          client_dispensed_at timestamptz NOT NULL,
+          received_at timestamptz NOT NULL DEFAULT now(),
+          lines jsonb NOT NULL,
+          flags jsonb NOT NULL DEFAULT '[]'::jsonb,
+          reconciled_at timestamptz,
+          reconciled_by text REFERENCES "user"(id)
+        )`;
+      await tx`CREATE INDEX IF NOT EXISTS offline_dispenses_open_idx ON offline_dispenses (client_dispensed_at DESC) WHERE reconciled_at IS NULL`;
       // A number typed by hand in the new shape would collide with the count: say so before it does.
       const clash = await tx<{ hospital_no: string }[]>`SELECT hospital_no FROM accounts WHERE hospital_no ~ '^GCSH/[0-9]{4}/[0-9]{5,}$' LIMIT 5`;
       console.log(clash.length ? `WARNING: hand-typed numbers already in the new shape: ${clash.map((c) => c.hospital_no).join(", ")}` : "No existing hospital number in the new shape (GCSH/yyyy/10001+)");
 
-      for (const table of ["device_outages", "client_ops", "sync_failures", "receipt_blocks", "receipt_number_returns", "hospital_number_blocks", "hospital_number_returns"]) {
+      for (const table of ["device_outages", "client_ops", "sync_failures", "receipt_blocks", "receipt_number_returns", "hospital_number_blocks", "hospital_number_returns", "offline_dispenses"]) {
         const cols = await tx<{ column_name: string; data_type: string }[]>`
           SELECT column_name, data_type FROM information_schema.columns WHERE table_name = ${table} ORDER BY ordinal_position`;
         console.log(table);

@@ -118,7 +118,7 @@ export type DispenseResult = { allocations: DispenseAllocation[]; warnings: stri
 export async function dispenseStock(
   client: Client,
   actor: StockActor,
-  input: { lines: { drugId: string; quantity: number }[]; receiptId?: string | null; prescriptionId?: string | null; patientId?: string | null },
+  input: { lines: { drugId: string; quantity: number }[]; receiptId?: string | null; prescriptionId?: string | null; patientId?: string | null; movedAt?: Date },
 ): Promise<DispenseResult> {
   const wanted = new Map<string, number>();
   for (const l of input.lines) {
@@ -151,6 +151,8 @@ export async function dispenseStock(
           prescriptionId: input.prescriptionId ?? null,
           patientId: input.patientId ?? null,
           movedBy: actor.id,
+          // Step 54 phase 5: a dispense made offline keeps the time the drugs left the shelf.
+          ...(input.movedAt ? { movedAt: input.movedAt } : {}),
         })),
       );
       allocations.push(...parts.map((p) => ({ drugId: d.id, drugName: name, ...p })));

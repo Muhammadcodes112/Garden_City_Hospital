@@ -4,7 +4,10 @@
  * idempotency key and a version check. Phase 3: receipt numbers come from
  * blocks of 200 per cashier PC, and a sale made offline is accepted as printed.
  * Phase 4: hospital numbers from blocks of 50 per registering PC; a patient
- * registered offline is accepted as written on the folder.
+ * registered offline is accepted as written on the folder. Phase 5: a
+ * prescription dispensed offline is recorded whatever changed meanwhile, with
+ * the differences, and listed for a stock reconciliation; the online-only
+ * controls are greyed out with the reason.
  *
  *   npx tsx --conditions=react-server scripts/test-step54.ts
  *       the warm-up rules, the connection check driven through an outage with a
@@ -171,6 +174,23 @@ async function main() {
   check("a refused or abandoned registration gives its number back", reg.includes("Registration refused:") && reg.includes("Registration abandoned before it was made"));
   check("the route requires a number for a new account", read("src/lib/patient-registration.ts").includes("This page is out of date. Reload it to register patients."));
 
+  // --- Phase 5 wiring -----------------------------------------------------------
+  const pharm = read("src/components/pharmacy/pharmacy-view.tsx");
+  check("offline Dispense saves to the PC", pharm.includes("void dispenseOffline(rx,") && pharm.includes("await queueDispense(staffId, rx.prescriptionId"));
+  check("...and the prescription leaves this PC's queue", pharm.includes("queue.filter((rx) => !onPc.some((r) => r.record_id === rx.prescriptionId))"));
+  check("stock controls are greyed out offline with the reason", (pharm.match(/title=\{offline \? STOCK_NEEDS_INTERNET/g) ?? []).length >= 3 && (pharm.match(/title=\{offlineTitle\}/g) ?? []).length === 3);
+  check("the queue sends a dispense to the sync route", read("src/lib/offline/sync.ts").includes('kind: "dispense"'));
+  check("the sync route records it once per key", read("src/app/api/offline/sync/route.ts").includes('runOnce(key, session.user.id, "dispense"'));
+  check("Settings → Offline lists dispenses to reconcile", read("src/components/admin/offline-view.tsx").includes("<ReconciledButton dispenseId={d.id} />"));
+  check("online-only pages are greyed in the sidebar", read("src/components/layout/nav-links.tsx").includes("offline && ONLINE_ONLY_PAGES.includes(item.href)"));
+  check("prices can't be changed offline", (read("src/components/admin/price-list-view.tsx").match(/offline \? NEEDS_INTERNET/g) ?? []).length === 3);
+  check("sign-in says it needs the internet", read("src/app/(public)/sign-in/page.tsx").includes("No internet: signing in needs it."));
+  const { parseOfflineDispense } = await import("../src/lib/offline/dispense-input");
+  const okBody = { id: crypto.randomUUID(), prescriptionId: crypto.randomUUID(), patientName: "A", dispensedAt: new Date().toISOString(), lines: [{ drugId: crypto.randomUUID(), name: "X", quantity: 2 }] };
+  check("a whole dispense parses", parseOfflineDispense(okBody)?.lines.length === 1);
+  check("a dispense with a bad line is refused, not half-recorded", parseOfflineDispense({ ...okBody, lines: [...okBody.lines, { drugId: "x", quantity: 1 }] }) === null);
+  check("a dispense with no quantity is refused", parseOfflineDispense({ ...okBody, lines: [{ drugId: crypto.randomUUID(), name: "X", quantity: 0 }] }) === null);
+
   check("OFFLINE.md says the store is not encrypted", /NOT encrypted/.test(read("docs/OFFLINE.md")) && read("docs/OFFLINE.md").includes("separate Windows account"));
 
   // --- The built worker, if there is a build ---------------------------------
@@ -216,6 +236,89 @@ async function onBranch() {
   await formSyncOnBranch();
   await receiptBlocksOnBranch();
   await registrationOnBranch();
+  await dispenseOnBranch();
+}
+
+/**
+ * Phase 5 on the branch, inside one transaction rolled back at the end: stock
+ * movements can only be voided, never deleted, so nothing is committed.
+ */
+async function dispenseOnBranch() {
+  const { and, eq, inArray, isNull, sql } = await import("drizzle-orm");
+  const { db } = await import("../src/db");
+  const { formRecords, inventoryItems, offlineDispenses, stockMovements, user } = await import("../src/db/schema");
+  const { applyOfflineDispense } = await import("../src/lib/offline/dispense-sync");
+  class Rollback extends Error {}
+
+  const [pharmacist] = await db.select({ id: user.id, name: user.name, role: user.role }).from(user).where(inArray(user.role, ["pharmacist", "super_admin"])).limit(1);
+  const [rx] = await db
+    .select({ id: formRecords.id, patientId: formRecords.patientId })
+    .from(formRecords)
+    .where(and(eq(formRecords.type, "prescription"), eq(formRecords.status, "completed"), sql`not exists (select 1 from stock_movements m where m.prescription_id = form_records.id and m.voided_at is null)`))
+    .limit(1);
+  // Two drugs: inside the transaction one is put under stock control (no batch, so its count goes below zero), the other taken out.
+  const [stocked, unstocked] = await db.select({ id: inventoryItems.id, name: inventoryItems.name }).from(inventoryItems).limit(2);
+  if (!pharmacist || !rx || !stocked || !unstocked) {
+    check("branch has a pharmacist, an undispensed prescription and two drugs", false, JSON.stringify({ pharmacist: !!pharmacist, rx: !!rx, drugs: !!unstocked }));
+    return;
+  }
+  const actor = { id: pharmacist.id, name: pharmacist.name, role: pharmacist.role as "pharmacist" };
+  const input = (over: Partial<Parameters<typeof applyOfflineDispense>[2]> = {}) => ({
+    id: crypto.randomUUID(),
+    deviceId: "test-pc",
+    prescriptionId: rx.id,
+    patientId: rx.patientId,
+    patientName: "Steptest Offline",
+    dispensedAt: new Date(Date.now() - 3600_000).toISOString(),
+    lines: [{ drugId: stocked.id, name: stocked.name, quantity: 2 }],
+    ...over,
+  });
+  try {
+    await db.transaction(async (tx) => {
+      await tx.update(inventoryItems).set({ isStocked: true }).where(eq(inventoryItems.id, stocked.id));
+      await tx.update(inventoryItems).set({ isStocked: false }).where(eq(inventoryItems.id, unstocked.id));
+      const movements = async () =>
+        (await tx.select({ n: sql<number>`count(*)::int` }).from(stockMovements).where(and(eq(stockMovements.prescriptionId, rx.id), isNull(stockMovements.voidedAt))))[0]!.n;
+
+      const first = input();
+      const r1 = await applyOfflineDispense(tx, actor, first);
+      const flags1 = (r1.body as { flags: string[] }).flags;
+      check("an offline dispense is recorded", r1.status === 200 && (await movements()) >= 1, JSON.stringify(r1.body));
+      const [row] = await tx.select().from(offlineDispenses).where(eq(offlineDispenses.id, first.id));
+      check("...listed for reconciliation, unreconciled", Boolean(row && row.reconciledAt === null));
+      check("...dated when it was handed over", Boolean(row && Math.abs(row.clientDispensedAt.getTime() - new Date(first.dispensedAt).getTime()) < 1000));
+      check("...with no 'handed over twice' on a first dispense", !flags1.some((f) => f.includes("handed over twice")), flags1.join(" | "));
+      check("...and the count below zero written down, not refused", flags1.some((f) => f.includes("needs reconciling")), flags1.join(" | "));
+      const [mv] = await tx.select({ movedAt: stockMovements.movedAt }).from(stockMovements).where(eq(stockMovements.prescriptionId, rx.id)).limit(1);
+      check("...its stock movement dated the same", Boolean(mv && Math.abs(mv.movedAt.getTime() - new Date(first.dispensedAt).getTime()) < 1000));
+
+      const before = await movements();
+      const again = await applyOfflineDispense(tx, actor, { ...first });
+      check("the same hand-over again records nothing more", again.status === 200 && (await movements()) === before);
+
+      const second = await applyOfflineDispense(tx, actor, input());
+      check("a second hand-over of the same prescription is recorded, flagged as twice", second.status === 200 && (second.body as { flags: string[] }).flags.some((f) => f.includes("handed over twice")));
+
+      const notCounted = await applyOfflineDispense(tx, actor, input({ lines: [{ drugId: unstocked.id, name: "Unstocked drug", quantity: 1 }] }));
+      check("a drug not under stock control is flagged, not counted", notCounted.status === 200 && (notCounted.body as { flags: string[] }).flags.some((f) => f.includes("not under stock control")));
+
+      const future = input({ dispensedAt: new Date(Date.now() + 86_400_000).toISOString() });
+      await applyOfflineDispense(tx, actor, future);
+      const [f] = await tx.select({ at: offlineDispenses.clientDispensedAt }).from(offlineDispenses).where(eq(offlineDispenses.id, future.id));
+      check("a PC clock running fast doesn't date stock into the future", Boolean(f && f.at.getTime() <= Date.now() + 1000));
+
+      const refused = await applyOfflineDispense(tx, { ...actor, role: "doctor" as never }, input());
+      check("only the pharmacy can send one", refused.status === 403);
+
+      const open = await tx.select({ id: offlineDispenses.id }).from(offlineDispenses).where(isNull(offlineDispenses.reconciledAt));
+      check("every one of them waits for a reconciliation", open.filter((o) => o.id === first.id).length === 1 && open.length >= 4);
+      throw new Rollback();
+    });
+  } catch (e) {
+    if (!(e instanceof Rollback)) throw e;
+  }
+  const left = await db.select({ id: offlineDispenses.id }).from(offlineDispenses).where(eq(offlineDispenses.patientName, "Steptest Offline"));
+  check("nothing from the test was kept", left.length === 0);
 }
 
 /**

@@ -30,9 +30,16 @@ export default function SignInPage() {
     window.location.href = target;
   }
 
+  // Step 54 F: signing in on a PC needs the internet; say so instead of "Failed to fetch".
+  const NO_INTERNET = "No internet: signing in needs it. If you were already signed in on this PC, go back to the app: it stays signed in while offline.";
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    if (!navigator.onLine) {
+      setError(NO_INTERNET);
+      return;
+    }
     setLoading(true);
 
     try {
@@ -44,7 +51,9 @@ export default function SignInPage() {
       if (signInError) {
         setLoading(false);
         setError(
-          signInError.status === 429
+          !signInError.status
+            ? NO_INTERNET
+            : signInError.status === 429
             ? "Too many attempts. Please wait a minute and try again."
             : signInError.message ?? "Invalid email or password.",
         );
@@ -54,7 +63,7 @@ export default function SignInPage() {
       goHome(data?.user);
     } catch (err: any) {
       setLoading(false);
-      setError(err?.message || "Sign in failed. Please try again.");
+      setError(err instanceof TypeError ? NO_INTERNET : err?.message || "Sign in failed. Please try again.");
     }
   }
 

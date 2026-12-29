@@ -112,7 +112,8 @@ export function PatientsView({ access }: { access: PatientAccess }) {
       }
     } catch (err) {
       console.error("Failed to fetch patients:", err);
-      toast.error("Failed to load patients");
+      // Step 54 F: finding a patient on the server needs the internet; say so plainly.
+      toast.error(err instanceof TypeError ? "No internet: the patient list is on the server. Patients registered on this PC are still shown here, and new ones can be registered." : "Failed to load patients");
     } finally {
       setLoading(false);
     }

@@ -1,8 +1,8 @@
 import { PageHeader } from "@/components/layout/page-header";
-import { blockRows, flaggedOfflineReceipts, flaggedOfflineRegistrations, outageMonths, stuckSyncs, type BlockKind, type BlockRow } from "@/lib/outages";
+import { blockRows, flaggedOfflineReceipts, flaggedOfflineRegistrations, offlineDispensesToReconcile, outageMonths, stuckSyncs, type BlockKind, type BlockRow } from "@/lib/outages";
 import { formatKobo } from "@/lib/money";
 import { formatReceiptNo } from "@/lib/validators/cashier";
-import { CloseBlockButton, ReviewedButton } from "./offline-actions";
+import { CloseBlockButton, ReconciledButton, ReviewedButton } from "./offline-actions";
 
 /**
  * Step 54: Settings → Offline. How often the internet went, per month, from
@@ -12,7 +12,7 @@ import { CloseBlockButton, ReviewedButton } from "./offline-actions";
  * number blocks each cashier PC holds (phase 3).
  */
 
-const KIND: Record<string, string> = { "form.lab": "Lab request", "form.prescription": "Prescription", "form.medical_report": "Medical report", receipt: "Receipt", patient: "Registration" };
+const KIND: Record<string, string> = { "form.lab": "Lab request", "form.prescription": "Prescription", "form.medical_report": "Medical report", receipt: "Receipt", patient: "Registration", dispense: "Dispense" };
 
 const HEAD = "border-b border-[#EEF0EF] text-[11px] font-semibold uppercase tracking-wider text-[#767E7A] dark:border-border";
 const ROW = "h-[44px] border-b border-[#EEF0EF] last:border-0 dark:border-border";
@@ -84,13 +84,14 @@ function BlocksPanel({ kind, rows, title, note }: { kind: BlockKind; rows: Block
 }
 
 export async function OfflineView({ nav }: { nav: React.ReactNode }) {
-  const [months, stuck, blocks, flagged, hospitalBlocks, registrations] = await Promise.all([
+  const [months, stuck, blocks, flagged, hospitalBlocks, registrations, dispenses] = await Promise.all([
     outageMonths(),
     stuckSyncs(),
     blockRows("receipt"),
     flaggedOfflineReceipts(),
     blockRows("hospital"),
     flaggedOfflineRegistrations(),
+    offlineDispensesToReconcile(),
   ]);
 
   return (
@@ -203,6 +204,45 @@ export async function OfflineView({ nav }: { nav: React.ReactNode }) {
                   <td className={`col-fit px-3 font-mono text-[12px] ${MUTED}`}>{when.format(r.registeredAt)}</td>
                   <td className="col-fit px-4 text-right">
                     <ReviewedButton accountId={r.accountId} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ) : null}
+      {dispenses && dispenses.length > 0 ? (
+        <section className="rounded-xl border border-[#E3E6E4] bg-card dark:border-border">
+          <div className="flex items-center justify-between gap-4 border-b border-[#EEF0EF] px-4 py-3 dark:border-border">
+            <h2 className="text-[14px] font-semibold text-[#141917] dark:text-foreground">Dispensed offline: stock to reconcile ({dispenses.length})</h2>
+            <p className={`truncate text-[13px] ${MUTED}`}>Recorded as handed over. Count these drugs, then mark each reconciled.</p>
+          </div>
+          <table className="w-full text-left text-[13px]">
+            <thead className={HEAD}>
+              <tr>
+                <th className="col-fit px-4 py-2.5">Patient</th>
+                <th className="col-fit px-3 py-2.5">Dispensed by</th>
+                <th className="col-name px-3 py-2.5">Drugs · differences</th>
+                <th className="col-fit px-3 py-2.5">Dispensed</th>
+                <th className="col-fit px-4 py-2.5" />
+              </tr>
+            </thead>
+            <tbody>
+              {dispenses.map((d) => (
+                <tr key={d.id} className={ROW}>
+                  <td className="col-fit px-4 text-[#141917] dark:text-foreground">{d.patientName}</td>
+                  <td className="col-fit px-3">{d.who}</td>
+                  <td className="col-name px-3 py-2">
+                    <p>{d.lines.map((l) => `${l.quantity} × ${l.name}`).join(", ")}</p>
+                    {d.flags.map((f) => (
+                      <p key={f} className={MUTED}>
+                        {f}
+                      </p>
+                    ))}
+                  </td>
+                  <td className={`col-fit px-3 font-mono text-[12px] ${MUTED}`}>{when.format(d.dispensedAt)}</td>
+                  <td className="col-fit px-4 text-right">
+                    <ReconciledButton dispenseId={d.id} />
                   </td>
                 </tr>
               ))}

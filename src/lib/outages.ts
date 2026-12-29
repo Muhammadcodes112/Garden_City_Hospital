@@ -199,3 +199,25 @@ export async function flaggedOfflineRegistrations(): Promise<FlaggedRegistration
     throw err;
   }
 }
+
+/**
+ * Step 54 phase 5: prescriptions handed over with no internet, every one of
+ * them, until someone has reconciled the stock since.
+ */
+export type OfflineDispenseRow = { id: string; patientName: string; who: string; dispensedAt: Date; lines: { name: string; quantity: number }[]; flags: string[] };
+
+export async function offlineDispensesToReconcile(): Promise<OfflineDispenseRow[] | null> {
+  try {
+    const rows = await db.execute<{ id: string; patient_name: string; who: string; client_dispensed_at: string; lines: { name: string; quantity: number }[]; flags: string[] }>(sql`
+      select d.id, d.patient_name, coalesce(u.name, u.email) as who, d.client_dispensed_at, d.lines, d.flags
+      from offline_dispenses d join "user" u on u.id = d.dispensed_by
+      where d.reconciled_at is null
+      order by d.client_dispensed_at desc
+      limit 200`);
+    return rows.map((r) => ({ id: r.id, patientName: r.patient_name, who: r.who, dispensedAt: new Date(r.client_dispensed_at), lines: r.lines, flags: r.flags }));
+  } catch (err) {
+    const code = (err as { cause?: { code?: string } }).cause?.code;
+    if (code === "42P01" || code === "42703") return null;
+    throw err;
+  }
+}

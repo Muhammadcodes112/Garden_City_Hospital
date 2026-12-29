@@ -86,7 +86,16 @@ export type PatientPayload = {
   correctedAfterSend?: boolean;
 };
 export type PatientOutboxRecord = Common & { type: "patient"; payload: PatientPayload };
-export type OutboxRecord = FormOutboxRecord | ReceiptOutboxRecord | PatientOutboxRecord;
+/** Phase 5: a prescription handed over with no internet. `record_id` is the prescription. */
+export type DispensePayload = {
+  patientId: string | null;
+  patientName: string;
+  hospitalNo: string;
+  dispensedAt: string;
+  lines: { drugId: string; name: string; quantity: number }[];
+};
+export type DispenseOutboxRecord = Common & { type: "dispense"; payload: DispensePayload };
+export type OutboxRecord = FormOutboxRecord | ReceiptOutboxRecord | PatientOutboxRecord | DispenseOutboxRecord;
 export const isFormRecord = (r: OutboxRecord): r is FormOutboxRecord => r.type.startsWith("form.");
 
 /** `desk`: the cashier desk's own view of the patient (phase 3), so the desk can find them offline. */
@@ -221,6 +230,31 @@ export async function queuePatient(staffId: string, payload: PatientPayload): Pr
     id: crypto.randomUUID(),
     type: "patient",
     record_id: payload.body.patientId,
+    payload,
+    created_by: staffId,
+    created_at: now,
+    device_id: deviceId(),
+    sync_state: "pending",
+    attempts: 0,
+    last_error: null,
+    rev: 1,
+    base_version: null,
+    complete: false,
+    next_attempt_at: 0,
+    updated_at: now,
+  };
+  await (await db()).put("outbox", r);
+  changed();
+  return r;
+}
+
+/** Phase 5: a prescription handed over with no internet, queued to send. The drugs have already gone. */
+export async function queueDispense(staffId: string, prescriptionId: string, payload: DispensePayload): Promise<DispenseOutboxRecord> {
+  const now = new Date().toISOString();
+  const r: DispenseOutboxRecord = {
+    id: crypto.randomUUID(),
+    type: "dispense",
+    record_id: prescriptionId,
     payload,
     created_by: staffId,
     created_at: now,

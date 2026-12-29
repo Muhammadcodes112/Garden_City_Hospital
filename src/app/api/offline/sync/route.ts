@@ -6,6 +6,8 @@ import { allows, requireRole, STAFF_ROLES } from "@/lib/authz";
 import type { ActorRole } from "@/lib/activity";
 import { runOnce } from "@/lib/offline/idempotency";
 import { applyFormSave, type FormSyncInput } from "@/lib/forms/form-sync";
+import { applyOfflineDispense } from "@/lib/offline/dispense-sync";
+import { parseOfflineDispense } from "@/lib/offline/dispense-input";
 import { FORM_TYPES } from "@/lib/validators/form-data";
 
 export const dynamic = "force-dynamic";
@@ -40,6 +42,17 @@ export async function POST(req: Request) {
     const actor = { id: session.user.id, name: session.user.name, role: session.role as ActorRole };
     const result = await runOnce(key, session.user.id, "form", (tx) => applyFormSave(tx, actor, input));
     if (result.status === 200) await resolveFailures(session.user.id, input.recordId);
+    return NextResponse.json(result.body, { status: result.status, headers: result.replayed ? { "Idempotent-Replayed": "true" } : undefined });
+  }
+
+  // Step 54 phase 5: a prescription handed over with no internet.
+  if (body.kind === "dispense") {
+    if (!allows(session.role, "pharmacy.dispense")) return NextResponse.json({ error: "Your role can't dispense" }, { status: 403 });
+    const input = parseOfflineDispense(body as Record<string, unknown>);
+    if (!input) return NextResponse.json({ error: "This dispense is incomplete: it can't be recorded" }, { status: 400 });
+    const actor = { id: session.user.id, name: session.user.name, role: session.role as ActorRole };
+    const result = await runOnce(key, session.user.id, "dispense", (tx) => applyOfflineDispense(tx, actor, input));
+    if (result.status === 200) await resolveFailures(session.user.id, input.prescriptionId);
     return NextResponse.json(result.body, { status: result.status, headers: result.replayed ? { "Idempotent-Replayed": "true" } : undefined });
   }
 

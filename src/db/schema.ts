@@ -1312,6 +1312,31 @@ export const syncFailures = pgTable("sync_failures", {
 });
 
 /**
+ * Step 54 phase 5: a prescription handed over with no internet. The drugs left
+ * the shelf, so it is always recorded when it arrives (the stock movements are
+ * in stock_movements as usual); every one is listed under Settings → Offline
+ * until someone reconciles the stock. `id` is the PC's own id for it.
+ */
+export const offlineDispenses = pgTable("offline_dispenses", {
+  id: uuid("id").primaryKey(),
+  prescriptionId: uuid("prescription_id").references(() => formRecords.id, { onDelete: "set null" }),
+  patientId: uuid("patient_id").references(() => patients.id, { onDelete: "set null" }),
+  patientName: text("patient_name").notNull(),
+  dispensedBy: text("dispensed_by")
+    .notNull()
+    .references(() => user.id),
+  deviceId: text("device_id").notNull(),
+  clientDispensedAt: timestamp("client_dispensed_at", { withTimezone: true }).notNull(),
+  receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+  /** What the pharmacy handed over: drug, name as shown, quantity. */
+  lines: jsonb("lines").$type<{ drugId: string; name: string; quantity: number }[]>().notNull(),
+  /** What had changed by the time it arrived. Empty still means: count the stock. */
+  flags: jsonb("flags").$type<string[]>().notNull().default([]),
+  reconciledAt: timestamp("reconciled_at", { withTimezone: true }),
+  reconciledBy: text("reconciled_by").references(() => user.id),
+});
+
+/**
  * Step 54: 200 receipt numbers reserved for one cashier on one PC, carved off
  * receipt_no_seq by reserve_receipt_block() (scripts/migrate-step54.ts). The PC
  * issues from it online and offline; every number ends up a receipt or a

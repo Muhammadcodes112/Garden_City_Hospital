@@ -12,7 +12,7 @@ Built in five phases. This file says what each one does and what it does not.
 | 2 | Local store, forms offline, sync, idempotency, conflicts, stuck-sync list | built |
 | 3 | Receipt number blocks, offline sales at the cashier desk | built |
 | 4 | Hospital number blocks, offline registration | built |
-| 5 | Offline dispensing, the rest of the online-only greying | to do |
+| 5 | Offline dispensing, the rest of the online-only greying | built |
 
 ## The local store is NOT encrypted
 
@@ -254,3 +254,33 @@ folder's own number can still be typed (online).
   receipts.
 - **An old registration page** (before blocks) sends no number: the server
   answers "reload", rather than numbering it itself.
+
+## Phase 5: offline dispensing, and what stays online
+
+- **Dispensing with no internet** (Dispensary → Dispense): the drugs physically
+  left the shelf, so the record must say so. Dispense saves the hand-over on the
+  PC (`type: "dispense"`, keyed by the prescription); the prescription leaves the
+  queue on this PC and "Dispensed with no internet" lists it until it goes. The
+  queue offline is the one this PC last saw, with its stock counts then.
+- **On arrival it is always recorded, never refused** (`src/lib/offline/dispense-sync.ts`,
+  through `/api/offline/sync` with an idempotency key). The stock movements are
+  written as usual, dated when the drugs were handed over (never later than
+  now). What changed meanwhile is written down in `offline_dispenses.flags`:
+  the prescription already dispensed by someone else (handed over twice?),
+  reopened as a draft or deleted, a drug no longer under stock control (not
+  counted), or the count gone below zero.
+- **Every offline dispense is listed for a stock reconciliation**, differences or
+  not: **Settings → Offline**, "Dispensed offline: stock to reconcile", until a
+  super admin counts those drugs and marks it Stock reconciled.
+- **Online only (spec F), greyed out with the reason, never failing silently:**
+  - receiving stock, stock takes, write-offs, adjustments and a drug's stock
+    settings (Dispensary);
+  - changing prices (Price list; the list itself still opens as last seen);
+  - Money, Activity log, Settings and Claims: never kept on the PC, and greyed
+    in the sidebar with "needs internet";
+  - signing in, which says "No internet: signing in needs it" rather than
+    "Failed to fetch" (a PC already signed in stays signed in);
+  - finding a patient not on this PC: the patient pickers search the last 50
+    patients this person worked on, and the Patients page says the list is on
+    the server;
+  - patient self-booking: says it needs the internet.

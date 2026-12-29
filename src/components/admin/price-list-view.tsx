@@ -24,12 +24,17 @@ import { formatKobo, koboToNairaInput } from "@/lib/money";
 import { formatDate } from "@/lib/date";
 import { FOLDER_SWATCH } from "@/lib/folder-colours";
 import { needsPrice, takesTypedAmount } from "@/lib/service-pricing";
+import { useConnection } from "@/components/offline/connection-pill";
+
+/** Step 54 F: prices change online only, said where the controls are greyed out. */
+const NEEDS_INTERNET = "Needs the internet: prices are changed on the server.";
 
 
 /** canEdit: a super admin. Everyone else who may open the page reads it (Step 37). */
 export function PriceListView({ categories, canEdit }: { categories: PriceListCategory[]; canEdit: boolean }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const offline = useConnection() === "offline";
   const [editingId, setEditingId] = useState<string | null>(null);
   const [price, setPrice] = useState("");
   const [reason, setReason] = useState("");
@@ -90,6 +95,7 @@ export function PriceListView({ categories, canEdit }: { categories: PriceListCa
     <div className="max-w-5xl mx-auto space-y-4">
       <PageHeader title="Price list" count={categories.reduce((n, c) => n + c.services.filter((x) => canEdit || x.active).length, 0)} />
 
+      {canEdit && offline ? <p className="text-xs text-[#8A5A00] dark:text-amber-300">No internet: these are the prices as this PC last had them. Prices can be changed once the internet is back.</p> : null}
       {canEdit && unpriced.length > 0 ? (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs">
           <p className="flex items-center gap-2 font-bold text-amber-800 dark:text-amber-300">
@@ -136,7 +142,7 @@ export function PriceListView({ categories, canEdit }: { categories: PriceListCa
                               size="icon"
                               variant="ghost"
                               className="h-7 w-7"
-                              disabled={pending || i === 0}
+                              disabled={pending || offline || i === 0}
                               onClick={() => run(() => moveService(s.id, "up"))}
                               aria-label={`Move ${s.name} up`}
                             >
@@ -147,7 +153,7 @@ export function PriceListView({ categories, canEdit }: { categories: PriceListCa
                               size="icon"
                               variant="ghost"
                               className="h-7 w-7"
-                              disabled={pending || i === cat.services.length - 1}
+                              disabled={pending || offline || i === cat.services.length - 1}
                               onClick={() => run(() => moveService(s.id, "down"))}
                               aria-label={`Move ${s.name} down`}
                             >
@@ -199,7 +205,7 @@ export function PriceListView({ categories, canEdit }: { categories: PriceListCa
                                 }}
                               />
                               <div className="flex gap-1.5">
-                                <Button type="button" size="sm" className="h-7 text-xs gap-1" disabled={pending} onClick={() => saveEdit(s.id)}>
+                                <Button type="button" size="sm" className="h-7 text-xs gap-1" disabled={pending || offline} title={offline ? NEEDS_INTERNET : undefined} onClick={() => saveEdit(s.id)}>
                                   {pending ? <Loader2 className="h-3 w-3 animate-spin" /> : null} Save
                                 </Button>
                                 <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setEditingId(null)}>
@@ -226,7 +232,8 @@ export function PriceListView({ categories, canEdit }: { categories: PriceListCa
                         <td className="py-2.5 px-3 text-center">
                           <Checkbox
                             checked={s.active}
-                            disabled={pending}
+                            disabled={pending || offline}
+                            title={offline ? NEEDS_INTERNET : undefined}
                             onCheckedChange={(checked) => run(() => setServiceActive(s.id, checked === true))}
                             aria-label={`${s.name} active`}
                           />
@@ -234,7 +241,7 @@ export function PriceListView({ categories, canEdit }: { categories: PriceListCa
                         <td className="py-2.5 px-3">
                           <div className="flex justify-end gap-1">
                             {!editing ? (
-                              <Button type="button" size="sm" variant="outline" className="h-7 gap-1 px-2 text-[11px]" onClick={() => startEdit(s)}>
+                              <Button type="button" size="sm" variant="outline" className="h-7 gap-1 px-2 text-[11px]" disabled={offline} title={offline ? NEEDS_INTERNET : undefined} onClick={() => startEdit(s)}>
                                 <Pencil className="h-3 w-3" /> Edit
                               </Button>
                             ) : null}

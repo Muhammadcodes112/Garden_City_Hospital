@@ -24,10 +24,16 @@ import {
   type PharmacyPageData,
 } from "@/lib/actions/pharmacy";
 import type { DispenseAllocation, MovementView, StockRow } from "@/lib/stock";
+import { useConnection } from "@/components/offline/connection-pill";
+import { useStaffId } from "@/components/offline/offline-provider";
+import { useOutbox } from "@/hooks/use-outbox";
+import { queueDispense } from "@/lib/offline/store";
 
 const MONEY = "font-sans tabular-nums [font-feature-settings:'tnum']";
 const QTY = "font-mono tabular-nums";
 const select = "h-10 w-full rounded-md border border-input bg-background px-3 text-sm";
+/** Step 54 F: said where a stock control is greyed out with no internet. */
+const STOCK_NEEDS_INTERNET = "Needs the internet: stock counts are kept on the server.";
 
 function today(): string {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
@@ -59,6 +65,7 @@ export function PharmacyView({ data, startTab = "stock" }: { data: PharmacyPageD
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; asc: boolean }>({ key: "name", asc: true });
   const [open, setOpen] = useState<null | { kind: "receive"; drugId?: string } | { kind: "take" } | { kind: "writeoff" } | { kind: "drug"; drugId: string }>(null);
+  const offline = useConnection() === "offline";
 
   const counts = useMemo(() => Object.fromEntries(FILTERS.map((f) => [f.id, rows.filter(f.test).length])) as Record<Filter, number>, [rows]);
   const shown = useMemo(() => {
@@ -93,20 +100,22 @@ export function PharmacyView({ data, startTab = "stock" }: { data: PharmacyPageD
         count={rows.length}
         actions={
           <>
-            <Button type="button" size="sm" className="gap-1.5" onClick={() => setOpen({ kind: "receive" })}>
+            <Button type="button" size="sm" className="gap-1.5" onClick={() => setOpen({ kind: "receive" })} disabled={offline} title={offline ? STOCK_NEEDS_INTERNET : undefined}>
               <PackagePlus className="h-4 w-4" /> Receive stock
             </Button>
-            <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={() => setOpen({ kind: "take" })}>
+            <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={() => setOpen({ kind: "take" })} disabled={offline} title={offline ? STOCK_NEEDS_INTERNET : undefined}>
               <ClipboardList className="h-4 w-4" /> Stock take
             </Button>
             {isSuper ? (
-              <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={() => setOpen({ kind: "writeoff" })} disabled={alerts.expired.length === 0}>
+              <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={() => setOpen({ kind: "writeoff" })} disabled={offline || alerts.expired.length === 0} title={offline ? STOCK_NEEDS_INTERNET : undefined}>
                 <Trash2 className="h-4 w-4" /> Write off expired ({alerts.expired.length})
               </Button>
             ) : null}
           </>
         }
       />
+      {/* Step 54 F: said in words, not only on hover: a disabled button shows no tooltip. */}
+      {offline ? <p className="text-xs text-[#8A5A00] dark:text-amber-300">No internet: receiving stock, stock takes and write-offs wait for it, as stock counts are kept on the server. Dispensing still works.</p> : null}
 
       {/* Alerts */}
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -590,6 +599,8 @@ function WriteOffDialog({ expired, onClose, onDone }: { expired: PharmacyPageDat
 
 function DrugDialog({ row, isSuper, onReceive, onClose, onDone }: { row: StockRow; isSuper: boolean; onReceive: () => void; onClose: () => void; onDone: () => void }) {
   const { pending, run } = useRun();
+  const offline = useConnection() === "offline";
+  const offlineTitle = offline ? STOCK_NEEDS_INTERNET : undefined;
   const [history, setHistory] = useState<MovementView[] | null>(null);
   const [s, setS] = useState({ dispenseUnit: row.dispenseUnit ?? "", packSize: String(row.packSize), reorderLevel: String(row.reorderLevel), isStocked: row.isStocked });
   const [adj, setAdj] = useState({ kind: "adjustment" as "adjustment" | "damage", quantity: "", reason: "" });
@@ -647,11 +658,13 @@ function DrugDialog({ row, isSuper, onReceive, onClose, onDone }: { row: StockRo
               <input type="checkbox" checked={s.isStocked} onChange={(e) => setS({ ...s, isStocked: e.target.checked })} /> Stocked
             </label>
           </div>
+          {offline ? <p className="text-xs text-[#8A5A00] dark:text-amber-300">{STOCK_NEEDS_INTERNET}</p> : null}
           <div className="flex gap-2">
             <Button
               type="button"
               size="sm"
-              disabled={pending}
+              disabled={pending || offline}
+              title={offlineTitle}
               onClick={() =>
                 run(
                   () =>
@@ -670,7 +683,7 @@ function DrugDialog({ row, isSuper, onReceive, onClose, onDone }: { row: StockRo
             >
               Save settings
             </Button>
-            <Button type="button" size="sm" variant="outline" onClick={onReceive}>
+            <Button type="button" size="sm" variant="outline" onClick={onReceive} disabled={offline} title={offlineTitle}>
               Receive stock
             </Button>
           </div>
@@ -709,7 +722,8 @@ function DrugDialog({ row, isSuper, onReceive, onClose, onDone }: { row: StockRo
                 type="button"
                 size="sm"
                 className="h-10"
-                disabled={pending || !parseInt(adj.quantity, 10) || adj.reason.trim().length < 3}
+                disabled={pending || offline || !parseInt(adj.quantity, 10) || adj.reason.trim().length < 3}
+                title={offlineTitle}
                 onClick={() =>
                   run(
                     () => adjustStockAction({ drugId: row.id, kind: adj.kind, quantity: adj.kind === "damage" ? -Math.abs(parseInt(adj.quantity, 10)) : parseInt(adj.quantity, 10), reason: adj.reason }),
@@ -777,7 +791,26 @@ function DispenseQueue({ queue, onDone }: { queue: PharmacyPageData["queue"]; on
   const { pending, run } = useRun();
   const [qty, setQty] = useState<Record<string, string>>({});
   const [used, setUsed] = useState<{ patient: string; allocations: DispenseAllocation[]; warnings: string[] } | null>(null);
-  if (queue.length === 0 && !used) return <p className="rounded-xl border border-border bg-card py-10 text-center text-sm text-muted-foreground">No completed prescriptions waiting to be dispensed.</p>;
+  // Step 54 phase 5: handed over with no internet, on this PC until it goes online.
+  const offline = useConnection() === "offline";
+  const staffId = useStaffId();
+  const onPc = (useOutbox(staffId) ?? []).filter((r) => r.type === "dispense");
+  const waiting = queue.filter((rx) => !onPc.some((r) => r.record_id === rx.prescriptionId));
+
+  async function dispenseOffline(rx: PharmacyPageData["queue"][number], lines: { drugId: string; name: string; quantity: number }[]) {
+    if (!staffId) {
+      toast.error("This PC can't save work offline for you. Wait for the internet, or write it down and enter it later.");
+      return;
+    }
+    if (lines.length === 0) {
+      toast.error("Enter the quantity handed over for at least one drug");
+      return;
+    }
+    await queueDispense(staffId, rx.prescriptionId, { patientId: rx.patientId, patientName: rx.patientName, hospitalNo: rx.hospitalNo, dispensedAt: new Date().toISOString(), lines });
+    toast.success(`Dispensed to ${rx.patientName}. Saved on this PC: it goes online by itself when the internet returns, and the stock is checked then.`, { duration: 10_000 });
+  }
+
+  if (waiting.length === 0 && onPc.length === 0 && !used) return <p className="rounded-xl border border-border bg-card py-10 text-center text-sm text-muted-foreground">No completed prescriptions waiting to be dispensed.</p>;
   return (
     <div className="space-y-3">
       {used ? (
@@ -797,7 +830,28 @@ function DispenseQueue({ queue, onDone }: { queue: PharmacyPageData["queue"]; on
           ))}
         </section>
       ) : null}
-      {queue.map((rx) => (
+      {onPc.length ? (
+        <section className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-900 dark:bg-amber-950/40">
+          <p className="font-bold text-[#8A5A00] dark:text-amber-300">
+            Dispensed with no internet, on this PC until it goes online ({onPc.length}). The stock is checked when each arrives.
+          </p>
+          <ul className="mt-1 space-y-0.5">
+            {onPc.map((r) =>
+              r.type === "dispense" ? (
+                <li key={r.id}>
+                  {r.payload.patientName} <span className="font-mono text-xs text-muted-foreground">{r.payload.hospitalNo}</span> ·{" "}
+                  {r.payload.lines.map((l) => `${l.quantity} × ${l.name}`).join(", ")}
+                  {r.last_error ? <span className="block text-xs text-muted-foreground">{r.last_error}</span> : null}
+                </li>
+              ) : null,
+            )}
+          </ul>
+        </section>
+      ) : null}
+      {offline && waiting.length ? (
+        <p className="text-xs text-[#8A5A00] dark:text-amber-300">No internet: this list is as it was when this PC last had it. Dispensing still works; the stock counts shown may be out of date.</p>
+      ) : null}
+      {waiting.map((rx) => (
         <section key={rx.prescriptionId} className="rounded-xl border border-border bg-card p-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <p className="font-bold">
@@ -844,7 +898,11 @@ function DispenseQueue({ queue, onDone }: { queue: PharmacyPageData["queue"]; on
               onClick={() => {
                 const quantities = rx.items
                   .filter((i) => i.drugId && i.isStocked)
-                  .map((i) => ({ drugId: i.drugId!, quantity: parseInt(qty[`${rx.prescriptionId}:${i.key}`] ?? String(i.quantity), 10) || 0 }));
+                  .map((i) => ({ drugId: i.drugId!, name: i.name, quantity: parseInt(qty[`${rx.prescriptionId}:${i.key}`] ?? String(i.quantity), 10) || 0 }));
+                if (offline) {
+                  void dispenseOffline(rx, quantities.filter((q) => q.quantity > 0));
+                  return;
+                }
                 run(
                   () => dispensePrescriptionAction(rx.prescriptionId, quantities),
                   (res) => {

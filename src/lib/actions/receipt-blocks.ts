@@ -3,7 +3,7 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { accounts, hospitalNumberBlocks, receiptBlocks, receipts } from "@/db/schema";
+import { accounts, hospitalNumberBlocks, offlineDispenses, receiptBlocks, receipts } from "@/db/schema";
 import { requireRole } from "@/lib/authz";
 import { logEvent } from "@/lib/activity";
 import { formatReceiptNo } from "@/lib/validators/cashier";
@@ -90,3 +90,25 @@ export async function markOfflineRegistrationReviewed(accountId: string): Promis
   return { success: true };
 }
 
+/** Step 54 phase 5: the stock has been counted since a prescription was dispensed offline. */
+export async function markOfflineDispenseReconciled(id: string): Promise<Result> {
+  const session = await requireRole("super_admin");
+  const [d] = await db
+    .update(offlineDispenses)
+    .set({ reconciledAt: new Date(), reconciledBy: session.user.id })
+    .where(and(eq(offlineDispenses.id, id), isNull(offlineDispenses.reconciledAt)))
+    .returning({ patientName: offlineDispenses.patientName, prescriptionId: offlineDispenses.prescriptionId });
+  if (!d) return { success: false, error: "Already reconciled" };
+  await logEvent({
+    category: "billing",
+    action: "stock.offline_dispense_reconciled",
+    summary: `${session.user.name} reconciled the stock for a prescription dispensed offline to ${d.patientName}`,
+    actorId: session.user.id,
+    actorLabel: session.user.name,
+    actorRoleAtTime: "super_admin",
+    targetType: d.prescriptionId ? "form_record" : "offline_dispense",
+    targetId: d.prescriptionId ?? id,
+  });
+  revalidatePath("/settings");
+  return { success: true };
+}
