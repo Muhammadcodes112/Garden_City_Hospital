@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { conversationParticipants, messages, user } from "@/db/schema";
 import { requireCan, STAFF_ROLES, allows } from "@/lib/authz";
+import { canViewForm } from "@/lib/permissions";
 import { sendMessageSchema, type SendMessageInput } from "@/lib/validators/message";
 import type { ActorRole } from "@/lib/activity";
 import { checkFormRecordAvailable, checkPatientFileAvailable, checkShareLinkAvailable, getRecordShareRecipients, type SharedWithEntry } from "@/lib/message-attachments";
@@ -146,9 +147,17 @@ export async function getSharedWith(formRecordId: string): Promise<SharedWithEnt
 }
 
 /** Live re-check used by an attachment card right before Open/Preview/Download act on it. */
-export async function checkFormRecordAvailability(formRecordId: string) {
-  await requireCan("messages");
-  return checkFormRecordAvailable(formRecordId);
+/**
+ * Live re-check before "Open"/"Preview"/"PDF" act on a form_record attachment.
+ * Step 55 C: sharing a document grants nothing. The answer says whether THIS
+ * person's role may open it, and if not, why, before anything is drawn.
+ */
+export async function checkFormRecordAvailability(formRecordId: string): Promise<{ available: boolean; refused?: string }> {
+  const session = await requireCan("messages");
+  const found = await checkFormRecordAvailable(formRecordId);
+  if (!found.available || !found.formType) return { available: false };
+  const access = canViewForm(session, { kind: found.formType, status: found.status });
+  return access.ok ? { available: true } : { available: true, refused: access.reason };
 }
 
 /** Live re-check for a share_link attachment — catches a since-revoked or expired link. */

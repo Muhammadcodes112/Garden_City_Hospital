@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { formRecords, patients } from "@/db/schema";
 import { requireCan } from "@/lib/authz";
+import { canViewForm } from "@/lib/permissions";
 import { labRequestDataSchema } from "@/lib/validators/lab-request";
 import { labRequestPdfFilename, labRequestPdfHtml } from "@/lib/pdf-templates/lab-request";
 import { prescriptionDataSchema } from "@/lib/validators/prescription";
@@ -19,7 +20,7 @@ export async function GET(
   req: Request,
   ctx: { params: Promise<{ id: string }> },
 ) {
-  const session = await requireCan("clinical.read");
+  const session = await requireCan("documents.open");
 
   const { id } = await ctx.params;
   const url = new URL(req.url);
@@ -48,6 +49,9 @@ export async function GET(
   if (!row) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
+  // Step 55: what the document is decides who may see it, the same answer as the page and Messages.
+  const access = canViewForm(session, { kind: row.type, status: row.status });
+  if (!access.ok) return NextResponse.json({ error: access.reason }, { status: 403 });
 
   const patientObj = {
     surname: row.surname,

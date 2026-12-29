@@ -51,6 +51,8 @@ import { useOutbox } from "@/hooks/use-outbox";
 import { deviceId, whenOnline } from "@/lib/offline/connectivity";
 import { NoNumbersError, remainingNumbers, returnReceiptNumber, takeReceiptNumber, topUpNumbers } from "@/lib/offline/receipt-numbers";
 import { queueReceipt, searchCachedPatients, touchPatient, updateRecord, type ReceiptOutboxRecord, type ReceiptPrint } from "@/lib/offline/store";
+import { DocumentUnavailable } from "@/components/forms/document-unavailable";
+import { describeDocumentFailure, type DocumentFailure } from "@/components/forms/document-failure";
 import { offlineReceiptHtml, printHtml } from "./offline-receipt";
 
 /** Step 54 F: what a control needs the internet for, said where it is greyed out. */
@@ -310,6 +312,8 @@ export function CashierDesk({
   /** `local`: issued with no internet: the outbox record it waits in on this PC (Step 54). */
   const [issued, setIssued] = useState<{ id: string; receiptNo: string; payer: string; totalKobo: number; local?: string } | null>(null);
   const [issuedHtml, setIssuedHtml] = useState<string | null>(null);
+  /** Step 55 B: why the receipt preview couldn't be drawn, said in its place (the receipt itself is issued). */
+  const [issuedFailure, setIssuedFailure] = useState<DocumentFailure | null>(null);
 
   // Shift start / close
   const [cashierName, setCashierName] = useState("");
@@ -716,6 +720,7 @@ export function CashierDesk({
     });
     setIssued({ id: record.id, receiptNo: formatReceiptNo(body.receiptNo), payer: print.payerName, totalKobo: total, local: record.id });
     setIssuedHtml(null);
+    setIssuedFailure(null);
     resetReceipt();
     // The sale is safe on the PC from here: a preview that fails to load must not read as a failed sale.
     offlineReceiptHtml(print, 1)
@@ -808,11 +813,14 @@ export function CashierDesk({
       if (res.onAccountKobo) toast.success(`${formatKobo(res.onAccountKobo)} put on account ${deskAccount?.hospitalNo ?? ""}. No cash taken.`);
       setIssued({ id: receiptId, receiptNo: res.receiptNo, payer: payerName.trim(), totalKobo: portionToAccount ? 0 : total });
       setIssuedHtml(null);
+      setIssuedFailure(null);
       resetReceipt();
       // The receipt exactly as it prints (side-effect free: no print is recorded).
       fetch(`/api/cashier/receipts/${receiptId}/pdf?html=1`)
-        .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
-        .then(setIssuedHtml)
+        .then(
+          async (r) => (r.ok ? setIssuedHtml(await r.text()) : setIssuedFailure(await describeDocumentFailure(r))),
+          async () => setIssuedFailure(await describeDocumentFailure(null)),
+        )
         .catch((err) => console.error("Receipt preview failed:", err));
       // The receipt is already issued: a failed refresh must not read as a failed sale.
       refresh().catch((err) => console.error("Refresh after issue failed:", err));
@@ -1998,6 +2006,10 @@ export function CashierDesk({
           </DialogHeader>
           {issuedHtml ? (
             <iframe title={`Receipt Nº ${issued?.receiptNo}`} srcDoc={issuedHtml} sandbox="" className="aspect-[210/148] w-full rounded-md border border-border bg-white" />
+          ) : issuedFailure ? (
+            <div className="flex aspect-[210/148] w-full items-center justify-center rounded-md border border-border px-4">
+              <DocumentUnavailable kind={issuedFailure.kind} message={`${issuedFailure.message} The receipt is issued; Print still prints it.`} />
+            </div>
           ) : (
             <div className="flex aspect-[210/148] w-full items-center justify-center gap-2 rounded-md border border-border text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" /> Loading the receipt…

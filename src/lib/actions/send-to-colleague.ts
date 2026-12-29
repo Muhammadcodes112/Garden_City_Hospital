@@ -4,7 +4,7 @@ import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { formRecords, patients, user } from "@/db/schema";
 import { requireCan } from "@/lib/authz";
-import { PERMISSIONS } from "@/lib/permissions";
+import { DOCUMENT_VIEWERS, PERMISSIONS, cannotOpenWarning } from "@/lib/permissions";
 import {
   sendPatientFilesToColleaguesSchema,
   sendRecordToColleaguesSchema,
@@ -17,11 +17,33 @@ import { findDmConversationId, getOrCreateDmConversation, insertMessageWithAttac
 import { createShareLink } from "@/lib/actions/share";
 import type { ActorRole } from "@/lib/activity";
 
-export type ActiveAdmin = { id: string; name: string; email: string; isSuperAdmin: boolean };
+export type ActiveAdmin = { id: string; name: string; email: string; isSuperAdmin: boolean; role: string };
 
-/** Every active (non-banned, non-deleted) admin except the caller — the colleague picker's roster. */
-export async function listActiveAdmins(): Promise<ActiveAdmin[]> {
+/**
+ * Step 55: who can be sent a clinical document at all: anyone whose role
+ * opens at least one form type. Which document a given colleague may open
+ * is checked per record (canViewForm), here and in the picker.
+ */
+const DOCUMENT_RECIPIENT_ROLES = [...new Set([...DOCUMENT_VIEWERS.lab, ...DOCUMENT_VIEWERS.prescription, ...DOCUMENT_VIEWERS.medical_report])];
+
+/** Refuses the whole send, naming who can't open what, rather than delivering something that won't open. */
+function refuseUnopenable(recipients: { role: string | null }[], records: { type: "lab" | "prescription" | "medical_report"; status: "draft" | "completed" }[]) {
+  const problems = new Set<string>();
+  for (const r of recipients) for (const rec of records) {
+    const warning = cannotOpenWarning(r.role, { kind: rec.type, status: rec.status });
+    if (warning) problems.add(warning);
+  }
+  if (problems.size) throw new Error(`${[...problems].join(" ")} Untick them, or send it to someone who can.`);
+}
+
+/**
+ * Every active (non-banned, non-deleted) colleague except the caller — the picker's roster.
+ * "patient_files": roles that read the clinical record. "documents" (Step 55): also the
+ * pharmacy, for prescriptions; the picker greys out anyone who can't open the one being sent.
+ */
+export async function listActiveAdmins(purpose: "patient_files" | "documents" = "patient_files"): Promise<ActiveAdmin[]> {
   const session = await requireCan("clinical.read");
+  const roles = purpose === "documents" ? DOCUMENT_RECIPIENT_ROLES : [...PERMISSIONS["clinical.read"]];
   const rows = await db
     .select({ id: user.id, name: user.name, email: user.email, role: user.role })
     .from(user)
@@ -30,10 +52,10 @@ export async function listActiveAdmins(): Promise<ActiveAdmin[]> {
         ne(user.id, session.user.id),
         eq(user.banned, false),
         isNull(user.deletedAt),
-        inArray(user.role, [...PERMISSIONS["clinical.read"]]),
+        inArray(user.role, roles),
       ),
     );
-  return rows.map((r) => ({ id: r.id, name: r.name, email: r.email, isSuperAdmin: r.role === "super_admin" }));
+  return rows.map((r) => ({ id: r.id, name: r.name, email: r.email, isSuperAdmin: r.role === "super_admin", role: r.role ?? "" }));
 }
 
 export async function sendRecordToColleagues(input: SendRecordToColleaguesInput): Promise<{ count: number }> {
@@ -41,15 +63,18 @@ export async function sendRecordToColleagues(input: SendRecordToColleaguesInput)
   const meId = session.user.id;
   const parsed = sendRecordToColleaguesSchema.parse(input);
 
-  const [record] = await db.select({ id: formRecords.id }).from(formRecords).where(eq(formRecords.id, parsed.formRecordId));
+  const [record] = await db.select({ id: formRecords.id, type: formRecords.type, status: formRecords.status }).from(formRecords).where(eq(formRecords.id, parsed.formRecordId));
   if (!record) throw new Error("Record not found");
 
   const recipientRows = await db
-    .select({ id: user.id, banned: user.banned, deletedAt: user.deletedAt })
+    .select({ id: user.id, role: user.role, banned: user.banned, deletedAt: user.deletedAt })
     .from(user)
-    .where(and(inArray(user.id, parsed.recipientUserIds), inArray(user.role, [...PERMISSIONS["clinical.read"]])));
-  const recipientIds = recipientRows.filter((r) => r.id !== meId && !r.banned && !r.deletedAt).map((r) => r.id);
-  if (recipientIds.length === 0) throw new Error("No valid recipients selected");
+    .where(and(inArray(user.id, parsed.recipientUserIds), inArray(user.role, DOCUMENT_RECIPIENT_ROLES)));
+  const recipients = recipientRows.filter((r) => r.id !== meId && !r.banned && !r.deletedAt);
+  if (recipients.length === 0) throw new Error("No valid recipients selected");
+  // Step 55 C: sharing grants nothing, so a document goes only to people who can open it.
+  refuseUnopenable(recipients, [record]);
+  const recipientIds = recipients.map((r) => r.id);
 
   if (!(await isUnderSendRateLimit(meId, recipientIds.length))) {
     throw new Error("Too many messages at once — try sending to fewer colleagues, or again in a minute.");
@@ -94,17 +119,19 @@ export async function sendRecordsToColleagues(
   const parsed = sendRecordsToColleaguesSchema.parse(input);
 
   const records = await db
-    .select({ id: formRecords.id })
+    .select({ id: formRecords.id, type: formRecords.type, status: formRecords.status })
     .from(formRecords)
     .where(inArray(formRecords.id, parsed.formRecordIds));
   if (records.length === 0) throw new Error("Records not found");
 
   const recipientRows = await db
-    .select({ id: user.id, banned: user.banned, deletedAt: user.deletedAt })
+    .select({ id: user.id, role: user.role, banned: user.banned, deletedAt: user.deletedAt })
     .from(user)
-    .where(and(inArray(user.id, parsed.recipientUserIds), inArray(user.role, [...PERMISSIONS["clinical.read"]])));
-  const recipientIds = recipientRows.filter((r) => r.id !== meId && !r.banned && !r.deletedAt).map((r) => r.id);
-  if (recipientIds.length === 0) throw new Error("No valid recipients selected");
+    .where(and(inArray(user.id, parsed.recipientUserIds), inArray(user.role, DOCUMENT_RECIPIENT_ROLES)));
+  const recipients = recipientRows.filter((r) => r.id !== meId && !r.banned && !r.deletedAt);
+  if (recipients.length === 0) throw new Error("No valid recipients selected");
+  refuseUnopenable(recipients, records);
+  const recipientIds = recipients.map((r) => r.id);
 
   const totalMessages = recipientIds.length * records.length;
   if (!(await isUnderSendRateLimit(meId, totalMessages))) {

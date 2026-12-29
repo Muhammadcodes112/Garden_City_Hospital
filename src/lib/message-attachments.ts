@@ -224,13 +224,13 @@ export async function hydrateAttachments(messageIds: string[]): Promise<Map<stri
 /** Live re-check used right before "Open"/"Preview"/"Download" act on a form_record attachment card. */
 export async function checkFormRecordAvailable(
   formRecordId: string,
-): Promise<{ available: boolean; formType?: FormType }> {
+): Promise<{ available: boolean; formType?: FormType; status?: "draft" | "completed" }> {
   const [row] = await db
-    .select({ type: formRecords.type, deletedAt: formRecords.deletedAt })
+    .select({ type: formRecords.type, status: formRecords.status, deletedAt: formRecords.deletedAt })
     .from(formRecords)
     .where(eq(formRecords.id, formRecordId));
   if (!row || row.deletedAt) return { available: false };
-  return { available: true, formType: row.type };
+  return { available: true, formType: row.type, status: row.status };
 }
 
 /** Live re-check for a share_link attachment card — reflects revocation/expiry immediately. */

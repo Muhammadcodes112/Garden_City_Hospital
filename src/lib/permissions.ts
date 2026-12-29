@@ -19,6 +19,8 @@ const SUPER = ["super_admin"] as const;
 export const PERMISSIONS = {
   dashboard: ALL,
   messages: ALL,
+  /** Step 55: any staff member may ASK for a document; canViewForm() below decides by what it is. */
+  "documents.open": ALL,
 
   // Patients. Search returns identity only; the serialiser decides the rest.
   // Step 41: the pharmacy works from the dispensing queue, not the patient list.
@@ -90,6 +92,73 @@ export const PERMISSIONS = {
 } as const satisfies Record<string, readonly StaffRole[]>;
 
 export type Action = keyof typeof PERMISSIONS;
+
+/**
+ * Step 55: who may open a clinical document depends on WHAT THE DOCUMENT IS,
+ * not on the page it is reached from. Every way in (the document page, the
+ * preview and PDF routes, an attachment in Messages) asks canViewForm(), so
+ * they all agree. Sharing a document never widens this.
+ */
+export type DocumentKind = "lab" | "prescription" | "medical_report" | "discharge_bill";
+
+export const DOCUMENT_VIEWERS = {
+  prescription: ["super_admin", "doctor", "nurse", "pharmacist"],
+  lab: ["super_admin", "doctor", "nurse"],
+  medical_report: ["super_admin", "doctor", "nurse"],
+  /** Reception reads it; only the cashier and a super admin change a bill (admissions.billing). */
+  discharge_bill: ["super_admin", "doctor", "reception", "cashier"],
+} as const satisfies Record<DocumentKind, readonly StaffRole[]>;
+
+/** In a sentence: "This is a medical report", "can open prescriptions only". */
+export const DOCUMENT_NOUNS: Record<DocumentKind, { one: string; many: string }> = {
+  prescription: { one: "prescription", many: "prescriptions" },
+  lab: { one: "lab request", many: "lab requests" },
+  medical_report: { one: "medical report", many: "medical reports" },
+  discharge_bill: { one: "discharge bill", many: "discharge bills" },
+};
+
+/** Roles that see only completed documents of a kind: the pharmacy dispenses what the doctor finished. */
+const COMPLETED_ONLY: Partial<Record<DocumentKind, readonly StaffRole[]>> = { prescription: ["pharmacist"] };
+
+export type DocumentAccess = { ok: true } | { ok: false; reason: string };
+
+function listOf(words: string[]): string {
+  return words.length <= 1 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+}
+
+/** The kinds a role may open, in words: "prescriptions", "lab requests and medical reports". */
+export function documentsRoleOpens(role: string | null | undefined): string {
+  const kinds = (Object.keys(DOCUMENT_VIEWERS) as DocumentKind[]).filter((k) => (DOCUMENT_VIEWERS[k] as readonly string[]).includes(role ?? ""));
+  return listOf(kinds.map((k) => DOCUMENT_NOUNS[k].many));
+}
+
+/** May this user open this document? Never throws: the reason is shown to them in words. */
+export function canViewForm(user: { role?: string | null }, form: { kind: DocumentKind; status?: "draft" | "completed" | string | null }): DocumentAccess {
+  const role = user.role ?? "";
+  const noun = DOCUMENT_NOUNS[form.kind];
+  if (!(DOCUMENT_VIEWERS[form.kind] as readonly string[]).includes(role)) {
+    const opens = documentsRoleOpens(role);
+    return {
+      ok: false,
+      reason: `This is a ${noun.one}. ${opens ? `Your role can open ${opens} only.` : "Your role can't open clinical documents."} Ask a super admin if you need this for your work.`,
+    };
+  }
+  if (form.status === "draft" && (COMPLETED_ONLY[form.kind] as readonly string[] | undefined)?.includes(role)) {
+    return { ok: false, reason: `This ${noun.one} is still a draft: the doctor hasn't finished it. It opens here once it is completed.` };
+  }
+  return { ok: true };
+}
+
+/** For the sender (Step 55 C): "Pharmacy cannot open a medical report." Null when they can. */
+export function cannotOpenWarning(role: string | null | undefined, form: { kind: DocumentKind; status?: string | null }): string | null {
+  const access = canViewForm({ role }, form);
+  if (access.ok) return null;
+  const who = isStaffRole(role) ? ROLE_LABELS[role] : "This person";
+  const noun = DOCUMENT_NOUNS[form.kind].one;
+  return form.status === "draft" && (DOCUMENT_VIEWERS[form.kind] as readonly string[]).includes(role ?? "")
+    ? `${who} cannot open a draft ${noun}. Complete it first.`
+    : `${who} cannot open a ${noun}.`;
+}
 
 /** For display only (what to show). Enforcement is requireCan()/can() in authz.ts. */
 export function allows(role: string | null | undefined, action: Action): boolean {

@@ -16,6 +16,7 @@ import {
   AlertTriangle,
   Paperclip,
   FolderOpen,
+  Lock,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -59,6 +60,7 @@ function FormRecordAttachment({ attachment }: { attachment: Extract<SerializedAt
   const [previewOpen, setPreviewOpen] = useState(false);
   const [stillAvailable, setStillAvailable] = useState(true);
   const [busy, setBusy] = useState<"open" | "preview" | "download" | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
 
   if (!attachment.available || !stillAvailable) {
     return <UnavailableCard label="This record is no longer available." />;
@@ -73,6 +75,11 @@ function FormRecordAttachment({ attachment }: { attachment: Extract<SerializedAt
     const result = await checkFormRecordAvailability(formRecordId);
     if (!result.available) {
       setStillAvailable(false);
+      return false;
+    }
+    // Step 55: refused for this role. Say why here, before any page or preview opens.
+    if (result.refused) {
+      setRefused(result.refused);
       return false;
     }
     return true;
@@ -129,6 +136,12 @@ function FormRecordAttachment({ attachment }: { attachment: Extract<SerializedAt
         </div>
         <p className="text-[11px] text-muted-foreground">{formatDate(updatedAt)}</p>
       </div>
+      {refused ? (
+        <p role="status" className="flex items-start gap-1.5 border-t border-border px-3 py-2 text-[12px] leading-snug text-[#4A524E]">
+          <Lock className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
+          {refused}
+        </p>
+      ) : (
       <div className="flex items-center gap-1 border-t border-border p-1.5">
         <Button type="button" size="sm" variant="ghost" className="h-7 flex-1 gap-1 text-[11px]" disabled={busy !== null} onClick={handleOpen}>
           <ExternalLink className="h-3 w-3" /> Open
@@ -140,6 +153,7 @@ function FormRecordAttachment({ attachment }: { attachment: Extract<SerializedAt
           <Download className="h-3 w-3" /> PDF
         </Button>
       </div>
+      )}
       <PdfPreviewDialog open={previewOpen} onOpenChange={setPreviewOpen} recordId={formRecordId} filename={filename} formType={formType} />
     </div>
   );

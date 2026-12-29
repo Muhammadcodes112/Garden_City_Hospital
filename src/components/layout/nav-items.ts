@@ -3,6 +3,7 @@ import {
   Banknote,
   BedDouble,
   Calendar,
+  ClipboardList,
   FileSpreadsheet,
   FolderOpen,
   HeartPulse,
@@ -68,6 +69,8 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   {
     label: "Pharmacy",
     items: [
+      // Step 55: the pharmacy's working list, without going through Messages.
+      { href: "/prescriptions", label: "Prescriptions", icon: ClipboardList, roles: may("prescriptions.dispensary") },
       { href: "/pharmacy", label: "Dispensary & stock", icon: Pill, roles: may("pharmacy.dispense"), badge: "lowStock" },
       { href: "/inventory", label: "Drug catalogue", icon: PackageCheck, roles: may("stock.view") },
       { href: "/price-list", label: "Price list", icon: Tags, roles: may("priceList.view") },
@@ -96,15 +99,21 @@ export const ROLE_TABS: Record<Exclude<StaffRole, "super_admin">, readonly strin
   doctor: ["/dashboard", "/doctors-workstation", "/records", "/patients", "/appointments", "/admissions", "/inventory", "/messages"],
   nurse: ["/dashboard", "/admissions", "/vitals", "/medication", "/records", "/patients", "/messages"],
   cashier: ["/dashboard", "/cashier", "/billing", "/price-list", "/patients", "/messages"],
-  pharmacist: ["/dashboard", "/pharmacy", "/inventory", "/price-list", "/messages"],
+  pharmacist: ["/dashboard", "/prescriptions", "/pharmacy", "/inventory", "/price-list", "/messages"],
 };
 
 export const NAV_ITEMS: readonly NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
 
-/** The hrefs a role may see, in that role's order. */
+/**
+ * The hrefs a role may see, in that role's order. Step 55: the permission
+ * table decides WHICH links (each item's roles come from it); ROLE_TABS only
+ * orders them, so a tab the table doesn't allow is never shown.
+ */
 export function navHrefsFor(role: Role): string[] {
-  if (role !== "super_admin" && role !== "patient") return [...ROLE_TABS[role]];
-  return NAV_ITEMS.filter((i) => i.roles.includes(role)).map((i) => i.href);
+  const allowed = NAV_ITEMS.filter((i) => i.roles.includes(role)).map((i) => i.href);
+  if (role === "super_admin" || role === "patient") return allowed;
+  const order = ROLE_TABS[role];
+  return [...order.filter((h) => allowed.includes(h)), ...allowed.filter((h) => !order.includes(h))];
 }
 
 export { ROLE_LABELS };

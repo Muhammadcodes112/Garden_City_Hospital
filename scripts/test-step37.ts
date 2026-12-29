@@ -25,7 +25,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "../src/db";
 import * as schema from "../src/db/schema";
 import { auth } from "../src/lib/auth";
-import { PERMISSIONS, STAFF_ROLES, type Action, type StaffRole } from "../src/lib/permissions";
+import { PERMISSIONS, STAFF_ROLES, canViewForm, type Action, type DocumentKind, type StaffRole } from "../src/lib/permissions";
 
 const BASE_URL = process.env.BASE_URL ?? "http://localhost:3000";
 const RUN = Date.now();
@@ -114,6 +114,8 @@ async function main() {
       deviceId,
       surname: `Step37${RUN}`,
       firstNames: "Test",
+      age: "40", // Step 49: a date of birth or an age is required
+      duplicateChoice: "different", // earlier runs left look-alike test patients on the branch
       sex: "Female",
       arrangement: "cash",
       allergies: "should be dropped: reception doesn't write clinical fields",
@@ -121,7 +123,7 @@ async function main() {
     }),
   });
   const regBody = await reg.json();
-  check(reg.status === 200 || reg.status === 201, "reception registers a patient and opens their account", `${reg.status}`);
+  check(reg.status === 200 || reg.status === 201, "reception registers a patient and opens their account", `${reg.status} ${regBody.error ?? ""}`);
   const patientId: string = regBody.id;
   const [acct] = await db
     .select({ id: schema.accounts.id, paid: schema.accounts.registrationPaid, allergies: schema.patients.allergies })
@@ -145,9 +147,10 @@ async function main() {
     ["/records/trash", "records.trash"],
     ["/lab", "clinical.read"],
     ["/prescription", "clinical.read"],
-    ["/prescription/new", "clinical.write"],
+    // Step 54: a new form starts on the PC at /draft (/new redirects there).
+    ["/prescription/draft", "clinical.write"],
     ["/medical-report", "clinical.read"],
-    ["/medical-report/new", "clinical.write"],
+    ["/medical-report/draft", "clinical.write"],
     ["/doctors-workstation", "workstation"],
     ["/appointments", "appointments.view"],
     ["/admissions", "admissions.view"],
@@ -155,6 +158,7 @@ async function main() {
     ["/cashier", "cashier.desk"],
     ["/cashier/reports", "cashier.desk"],
     ["/pharmacy", "pharmacy.dispense"],
+    ["/prescriptions", "prescriptions.dispensary"],
     ["/inventory", "stock.view"],
     ["/price-list", "priceList.view"],
     ["/finance", "finance"],
@@ -189,16 +193,62 @@ async function main() {
     }
     table.push(row);
   }
+  // Step 55: a document is allowed by WHAT IT IS (canViewForm), the same answer at
+  // every way in. The page shows a refusal in the app ("refused"); the APIs answer 403.
+  const doc = async (type: "lab" | "prescription" | "medical_report", status: "draft" | "completed") =>
+    (
+      await db
+        .insert(schema.formRecords)
+        .values({ type, patientId, status, data: {}, createdBy: users.doctor.userId, completedAt: status === "completed" ? new Date() : null })
+        .returning({ id: schema.formRecords.id })
+    )[0]!.id;
+  const docs = {
+    "prescription": { id: await doc("prescription", "completed"), kind: "prescription", status: "completed" },
+    "prescription (draft)": { id: await doc("prescription", "draft"), kind: "prescription", status: "draft" },
+    "lab request": { id: await doc("lab", "completed"), kind: "lab", status: "completed" },
+    "medical report": { id: await doc("medical_report", "completed"), kind: "medical_report", status: "completed" },
+  } as const;
+  const REFUSED_TEXT = /Ask a super admin if you need this for your work|is still a draft/;
+  const docRoutes: [string, string, { kind: DocumentKind; status?: string }, "page" | "api"][] = [];
+  for (const [label, d] of Object.entries(docs)) {
+    docRoutes.push([`${label}: page`, `/documents/${d.id}`, d, "page"]);
+    docRoutes.push([`${label}: preview`, `/api/forms/${d.id}/pdf?html=1`, d, "api"]);
+    docRoutes.push([`${label}: PDF`, `/api/forms/${d.id}/pdf`, d, "api"]);
+  }
+  // No bill with this id: allowed roles get past the check to a 404, refused ones are stopped first.
+  docRoutes.push(["discharge bill (no such bill)", `/api/discharge-bills/${crypto.randomUUID()}`, { kind: "discharge_bill" }, "api"]);
+  for (const [label, path, d, kind] of docRoutes) {
+    const row = [label];
+    for (const role of STAFF_ROLES) {
+      const res = await call(users[role], path);
+      const body = kind === "page" ? await res.text() : (await res.arrayBuffer(), "");
+      const may = canViewForm({ role }, d).ok;
+      const refused = kind === "page" ? res.status === 200 && REFUSED_TEXT.test(body) : res.status === 403;
+      const allowed = kind === "page" ? res.status === 200 && !REFUSED_TEXT.test(body) : res.status === 200 || (d.kind === "discharge_bill" && res.status === 404);
+      const ok = may ? allowed : refused;
+      if (ok) pass++;
+      else {
+        fail++;
+        console.log(`  FAIL: ${role} ${label}: expected ${may ? "allowed" : "refused"}, got ${res.status}`);
+      }
+      row.push(`${kind === "page" && refused ? "refused" : res.status}${ok ? "" : "!"}`);
+    }
+    table.push(row);
+  }
+
   const widths = table[0].map((_, i) => Math.max(...table.map((r) => r[i].length)));
   for (const r of table) console.log("  " + r.map((c, i) => c.padEnd(widths[i])).join("  "));
 
   // ---- 2 & 3. what each role's JSON carries -------------------------------
   console.log("\nField stripping");
   const detail = async (role: StaffRole) => (await (await call(users[role], `/api/patients/${patientId}`)).json()) as Detail;
-  for (const role of ["cashier", "reception", "pharmacist"] as const) {
+  for (const role of ["cashier", "reception"] as const) {
     const leaked = leaks(await detail(role), CLINICAL_KEYS, CLINICAL_LISTS);
     check(leaked.length === 0, `${role}: the patient JSON has no clinical field`, leaked.join(", ") || "none");
   }
+  // Step 41: the pharmacy has no patient lookup at all; it sees a prescription, never the record.
+  const rxPatient = await call(users.pharmacist, `/api/patients/${patientId}`);
+  check(rxPatient.status === 403, "pharmacist: no patient record at all", String(rxPatient.status));
   const docJson = await detail("doctor");
   const docMoney = leaks(docJson, MONEY_KEYS, MONEY_LISTS);
   check(docMoney.length === 0, "doctor: the patient JSON has no amount", docMoney.join(", ") || "none");
@@ -219,9 +269,14 @@ async function main() {
   console.log("\nAwaiting folder payment");
   check(docJson.patient.registrationPaid === false, "a doctor sees AWAITING PAYMENT (registrationPaid false), and isn't blocked");
   await db.insert(schema.cashierShifts).values({ cashierId: users.cashier.userId, cashierName: "Step 37 test", openingFloatKobo: 0 });
+  // Step 54 phase 3: a receipt's number comes from this PC's block, as the desk takes it.
+  const deskId = crypto.randomUUID();
+  const receiptBlocks = (await (await call(users.cashier, "/api/cashier/blocks", { method: "POST", body: JSON.stringify({ deviceId: deskId }) })).json()) as {
+    blocks: { next: number }[];
+  };
   const receipt = await call(users.cashier, "/api/cashier/receipts", {
     method: "POST",
-    body: JSON.stringify({ patientId, payerName: "Test Payer", paymentMode: "cash", scheme: "self_paying", lines: [{ serviceId: folder.id, qty: 1 }] }),
+    body: JSON.stringify({ receiptNo: receiptBlocks.blocks[0]!.next, deviceId: deskId, patientId, payerName: "Test Payer", paymentMode: "cash", scheme: "self_paying", lines: [{ serviceId: folder.id, qty: 1 }] }),
   });
   const receiptBody = await receipt.json();
   check(receipt.status === 200, `the cashier takes the folder fee (${folder.name})`, `${receipt.status} ${receiptBody.receiptNo ?? receiptBody.error ?? ""}`);

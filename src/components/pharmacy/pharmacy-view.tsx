@@ -49,11 +49,12 @@ const FILTERS: { id: Filter; label: string; test: (r: StockRow) => boolean }[] =
   { id: "unstocked", label: "Not stocked", test: (r) => !r.isStocked },
 ];
 
-export function PharmacyView({ data }: { data: PharmacyPageData }) {
+/** startTab, Step 55: the Prescriptions page's "Dispense" opens "dispense" (/pharmacy?tab=dispense). */
+export function PharmacyView({ data, startTab = "stock" }: { data: PharmacyPageData; startTab?: "stock" | "dispense" }) {
   const router = useRouter();
   const { rows, alerts, queue, stockTakes, role } = data;
   const isSuper = role === "super_admin";
-  const [tab, setTab] = useState<"stock" | "dispense" | "takes">("stock");
+  const [tab, setTab] = useState<"stock" | "dispense" | "takes">(startTab);
   const [filter, setFilter] = useState<Filter>("stocked");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; asc: boolean }>({ key: "name", asc: true });

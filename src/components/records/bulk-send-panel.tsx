@@ -13,6 +13,13 @@ import {
   sendRecordsToColleagues,
   type ActiveAdmin,
 } from "@/lib/actions/send-to-colleague";
+import { ROLE_LABELS, canViewForm, documentsRoleOpens, isStaffRole } from "@/lib/permissions";
+
+/** "Pharmacy opens prescriptions only", for a role that can't open every form type. */
+function limitedTo(role: string): string | null {
+  const opensAll = (["lab", "prescription", "medical_report"] as const).every((k) => canViewForm({ role }, { kind: k }).ok);
+  return opensAll ? null : `${isStaffRole(role) ? ROLE_LABELS[role] : "This person"} opens ${documentsRoleOpens(role)} only`;
+}
 
 export function BulkSendToColleaguePanel({
   formRecordIds,
@@ -29,7 +36,7 @@ export function BulkSendToColleaguePanel({
   const [sending, setSending] = useState(false);
 
   useEffect(() => {
-    listActiveAdmins()
+    listActiveAdmins("documents")
       .then(setAdmins)
       .catch(() => toast.error("Failed to load colleagues"))
       .finally(() => setLoadingAdmins(false));
@@ -94,7 +101,11 @@ export function BulkSendToColleaguePanel({
                 className="flex cursor-pointer items-center gap-2.5 border-b border-border/60 px-3 py-2 text-sm last:border-0 hover:bg-muted/40"
               >
                 <Checkbox checked={selected.has(a.id)} onCheckedChange={() => toggle(a.id)} />
-                <span className="flex-1 truncate">{a.name}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{a.name}</span>
+                  {/* Step 55: said before sending; the server refuses a record they can't open. */}
+                  {limitedTo(a.role) && <span className="block truncate text-[12px] text-[#767E7A]">{limitedTo(a.role)}</span>}
+                </span>
                 {a.isSuperAdmin && <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-amber-500" />}
               </label>
             ))

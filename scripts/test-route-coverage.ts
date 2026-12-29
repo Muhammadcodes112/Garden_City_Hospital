@@ -22,6 +22,8 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import ts from "typescript";
+import { NAV_ITEMS, navHrefsFor } from "../src/components/layout/nav-items";
+import { ROLES } from "../src/lib/permissions";
 
 const ROOT = join(__dirname, "..");
 const GUARDS = new Set(["requireRole", "requireCan", "publicRoute", "cronRoute"]);
@@ -151,3 +153,37 @@ if (missing.length) {
   process.exit(1);
 }
 console.log("PASS: every one declares who may call it.");
+
+// --- Step 55: a document is checked by WHAT IT IS, at every way in -----------
+// Anything that draws a clinical document (its HTML template, or the viewer
+// page) must ask canViewForm() for that document. The one exception is the
+// public share link, whose token is the credential (publicRoute / getPublicShareData).
+const DRAWS_DOCUMENT = /\b(prescriptionPdfHtml|labRequestPdfHtml|medicalReportPdfHtml|medicalBillHtml)\(|<DocumentViewer\b/;
+const drawing = files
+  .map((f) => ({ rel: relative(ROOT, f).split(sep).join("/"), text: readFileSync(f, "utf8") }))
+  .filter(({ rel, text }) => !rel.startsWith("src/lib/pdf-templates/") && !rel.startsWith("src/components/") && DRAWS_DOCUMENT.test(text));
+const unchecked = drawing.filter(({ text }) => !/\bcanViewForm\(/.test(text) && !/\bpublicRoute\(|export async function getPublicShareData\b/.test(text));
+console.log(`Documents: ${drawing.length} places draw a clinical document.`);
+if (unchecked.length) {
+  console.error(`\nFAIL: ${unchecked.length} draw a document without asking canViewForm():`);
+  for (const u of unchecked) console.error(`  ${u.rel}`);
+  process.exit(1);
+}
+console.log("PASS: each asks canViewForm() for the document, or is the public share link.");
+
+// --- Step 55: the sidebar comes from the permission table, never the other way round ---
+{
+  const strays: string[] = [];
+  for (const role of ROLES) {
+    for (const href of navHrefsFor(role)) {
+      const item = NAV_ITEMS.find((i) => i.href === href);
+      if (!item || !item.roles.includes(role)) strays.push(`${role} → ${href}`);
+    }
+  }
+  if (strays.length) {
+    console.error(`\nFAIL: the sidebar shows links the permission table doesn't give:`);
+    for (const x of strays) console.error(`  ${x}`);
+    process.exit(1);
+  }
+  console.log("PASS: every sidebar link is one the permission table gives that role.");
+}

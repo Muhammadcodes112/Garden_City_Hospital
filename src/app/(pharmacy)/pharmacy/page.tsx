@@ -6,7 +6,8 @@ import { PharmacyView } from "@/components/pharmacy/pharmacy-view";
 export const metadata: Metadata = { title: "Pharmacy | Garden City Specialist Hospital" };
 export const dynamic = "force-dynamic";
 
-export default async function PharmacyPage() {
+export default async function PharmacyPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   await requireCan("pharmacy.dispense");
-  return <PharmacyView data={await getPharmacyPageData()} />;
+  const { tab } = await searchParams;
+  return <PharmacyView data={await getPharmacyPageData()} startTab={tab === "dispense" ? "dispense" : "stock"} />;
 }

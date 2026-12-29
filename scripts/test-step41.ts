@@ -84,7 +84,9 @@ const PARENT: Record<string, string> = {
   "/accounts/[id]": "/patients",
   "/cashier/reports": "/cashier",
   "/cashier/reports/[shiftId]": "/cashier",
-  "/documents/[recordId]": "/records",
+  // Step 55: every role reaches /documents/[recordId] (Messages attachments, the pharmacy queue);
+  // canViewForm() decides each document inside, which test-step37 checks row by row.
+  "/documents/[recordId]": "/messages",
   "/lab": "/records",
   "/lab/draft": "/doctors-workstation",
   "/prescription": "/records",

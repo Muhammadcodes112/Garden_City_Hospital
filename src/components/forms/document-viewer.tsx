@@ -22,6 +22,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { formatDate } from "@/lib/date";
 import { toast } from "sonner";
+import { DocumentUnavailable } from "@/components/forms/document-unavailable";
+import { describeDocumentFailure, type DocumentFailure } from "@/components/forms/document-failure";
 
 type DocumentViewerProps = {
   token?: string;
@@ -77,42 +79,34 @@ function ZoomControls({ scale }: { scale: number }) {
   );
 }
 
+/**
+ * One page: the rendered image, with the document's own HTML drawn in a
+ * sandboxed frame while it loads or if it fails. Step 55: the frame is only
+ * ever given HTML already fetched and allowed, never a URL, so it can't show
+ * a browser error page for a refusal.
+ */
 function PageImageItem({
-  imageUrlLow,
   imageUrlHigh,
   htmlContent,
-  htmlUrl,
   pageIndex,
   altText,
 }: {
-  imageUrlLow: string;
   imageUrlHigh: string;
-  htmlContent?: string;
-  htmlUrl: string;
+  htmlContent: string;
   pageIndex: number;
   altText: string;
 }) {
   const [highLoaded, setHighLoaded] = useState(false);
   const [imgError, setImgError] = useState(false);
 
-  // If image fails or htmlContent is available, render instant srcDoc iframe (100% reliable)
-  if (imgError || !imageUrlHigh) {
+  const frame = (title: string, extra = "") => (
+    <iframe srcDoc={htmlContent} title={title} className={`w-full h-full border-0 bg-white ${extra}`} sandbox="allow-same-origin allow-scripts" />
+  );
+
+  if (imgError) {
     return (
       <div className="relative w-full max-w-[794px] min-h-[1050px] aspect-[210/297] rounded-sm bg-white shadow-2xl overflow-hidden border border-slate-700">
-        {htmlContent ? (
-          <iframe
-            srcDoc={htmlContent}
-            title={`${altText} - Page ${pageIndex + 1}`}
-            className="w-full h-full min-h-[1050px] border-0 bg-white"
-            sandbox="allow-same-origin allow-scripts"
-          />
-        ) : (
-          <iframe
-            src={htmlUrl}
-            title={`${altText} - Page ${pageIndex + 1}`}
-            className="w-full h-full min-h-[1050px] border-0 bg-white"
-          />
-        )}
+        {frame(`${altText} - Page ${pageIndex + 1}`, "min-h-[1050px]")}
       </div>
     );
   }
@@ -129,25 +123,8 @@ function PageImageItem({
           highLoaded ? "opacity-100" : "opacity-0"
         }`}
       />
-      {/* Fallback instant HTML iframe while high-res image is loading */}
-      {!highLoaded && (
-        <div className="absolute inset-0 z-10 w-full h-full bg-white">
-          {htmlContent ? (
-            <iframe
-              srcDoc={htmlContent}
-              title={`${altText} - Preview`}
-              className="w-full h-full border-0 bg-white"
-              sandbox="allow-same-origin allow-scripts"
-            />
-          ) : (
-            <iframe
-              src={htmlUrl}
-              title={`${altText} - Preview`}
-              className="w-full h-full border-0 bg-white"
-            />
-          )}
-        </div>
-      )}
+      {/* The document's HTML while the image loads */}
+      {!highLoaded && <div className="absolute inset-0 z-10 w-full h-full bg-white">{frame(`${altText} - Preview`)}</div>}
     </div>
   );
 }
@@ -165,6 +142,7 @@ export function DocumentViewer({
   const [pageCount, setPageCount] = useState(initialPageCount);
   const [loading, setLoading] = useState(true);
   const [htmlContent, setHtmlContent] = useState<string>("");
+  const [failure, setFailure] = useState<DocumentFailure | null>(null);
 
   const getFormTitle = (type?: string) => {
     if (type === "lab") return "Laboratory Request Form";
@@ -182,29 +160,41 @@ export function DocumentViewer({
       : `/api/forms/${recordId}/image?page=${pIdx}&res=${res}`;
 
   useEffect(() => {
-    // Fetch HTML content for instant fallback rendering
-    fetch(htmlUrl)
-      .then((res) => (res.ok ? res.text() : ""))
-      .then((html) => {
-        if (html) setHtmlContent(html);
-      })
-      .catch(() => undefined);
-
-    // Fetch headers to determine real page count
-    const countUrl = isPublic && token
-      ? `/api/share/${token}/image?page=0&res=low`
-      : `/api/forms/${recordId}/image?page=0&res=low`;
-
-    fetch(countUrl)
-      .then((res) => {
-        const countStr = res.headers.get("X-Page-Count");
-        if (countStr) {
-          const cnt = parseInt(countStr, 10);
-          if (cnt > 0) setPageCount(cnt);
+    let cancelled = false;
+    // Step 55 B: ask first. Nothing is drawn until the server has said yes;
+    // a refusal, an outage or an error is shown in words in place of the page.
+    (async () => {
+      let res: Response | null = null;
+      try {
+        res = await fetch(htmlUrl);
+      } catch {
+        res = null;
+      }
+      if (cancelled) return;
+      if (!res?.ok) {
+        const why = await describeDocumentFailure(res);
+        if (!cancelled) {
+          setFailure(why);
+          setLoading(false);
         }
-      })
-      .catch(() => undefined)
-      .finally(() => setLoading(false));
+        return;
+      }
+      setHtmlContent(await res.text());
+      // The real page count, from the rendered first page.
+      try {
+        const count = await fetch(getImageApi(0, "low"));
+        const n = parseInt(count.headers.get("X-Page-Count") ?? "", 10);
+        if (!cancelled && n > 0) setPageCount(n);
+      } catch {
+        // One page until told otherwise.
+      }
+      if (!cancelled) setLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // getImageApi only reads token, recordId and isPublic.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, recordId, isPublic, htmlUrl]);
 
   const handleSaveImage = async (pIdx: number) => {
@@ -307,8 +297,8 @@ export function DocumentViewer({
           </div>
         </div>
 
-        {/* ACTION BUTTONS */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* ACTION BUTTONS: only for a document that can be shown */}
+        <div className={failure ? "hidden" : "flex items-center gap-2 shrink-0"}>
           <Button
             type="button"
             size="sm"
@@ -373,7 +363,11 @@ export function DocumentViewer({
                 contentClass="!w-full min-h-full flex flex-col items-center justify-start p-4 md:p-8"
               >
                 <div className="w-full max-w-[850px] flex flex-col items-center gap-6 my-auto">
-                  {loading ? (
+                  {failure ? (
+                    <div className="flex w-full justify-center pt-16">
+                      <DocumentUnavailable kind={failure.kind} message={failure.message} />
+                    </div>
+                  ) : loading ? (
                     <div className="w-full aspect-[210/297] rounded-sm bg-slate-900 animate-pulse border border-slate-800 flex items-center justify-center text-slate-600">
                       <FileText className="h-12 w-12 opacity-50" />
                     </div>
@@ -381,10 +375,8 @@ export function DocumentViewer({
                     Array.from({ length: pageCount }).map((_, pIdx) => (
                       <PageImageItem
                         key={pIdx}
-                        imageUrlLow={getImageApi(pIdx, "low")}
                         imageUrlHigh={getImageApi(pIdx, "high")}
                         htmlContent={htmlContent}
-                        htmlUrl={htmlUrl}
                         pageIndex={pIdx}
                         altText={getFormTitle(formType)}
                       />

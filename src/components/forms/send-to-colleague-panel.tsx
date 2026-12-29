@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { listActiveAdmins, sendRecordToColleagues, type ActiveAdmin } from "@/lib/actions/send-to-colleague";
 import { FORM_TYPE_LABELS } from "@/lib/routes";
 import type { FormType } from "@/lib/validators/form-data";
+import { cannotOpenWarning } from "@/lib/permissions";
 
 export function SendToColleaguePanel({
   formRecordId,
@@ -37,7 +38,7 @@ export function SendToColleaguePanel({
   const [sending, setSending] = useState(false);
 
   useEffect(() => {
-    listActiveAdmins()
+    listActiveAdmins("documents")
       .then(setAdmins)
       .catch(() => toast.error("Failed to load colleagues"))
       .finally(() => setLoadingAdmins(false));
@@ -105,16 +106,27 @@ export function SendToColleaguePanel({
           ) : filtered.length === 0 ? (
             <p className="p-4 text-center text-xs text-muted-foreground">No admins found.</p>
           ) : (
-            filtered.map((a) => (
-              <label
-                key={a.id}
-                className="flex cursor-pointer items-center gap-2.5 border-b border-border/60 px-3 py-2 text-sm last:border-0 hover:bg-muted/40"
-              >
-                <Checkbox checked={selected.has(a.id)} onCheckedChange={() => toggle(a.id)} />
-                <span className="flex-1 truncate">{a.name}</span>
-                {a.isSuperAdmin && <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-amber-500" />}
-              </label>
-            ))
+            filtered.map((a) => {
+              // Step 55 C: stopped here, before sending, rather than left staring at a refusal.
+              const cannot = cannotOpenWarning(a.role, { kind: formType, status });
+              return (
+                <label
+                  key={a.id}
+                  className={
+                    cannot
+                      ? "flex cursor-not-allowed items-center gap-2.5 border-b border-border/60 px-3 py-2 text-sm last:border-0"
+                      : "flex cursor-pointer items-center gap-2.5 border-b border-border/60 px-3 py-2 text-sm last:border-0 hover:bg-muted/40"
+                  }
+                >
+                  <Checkbox checked={selected.has(a.id)} disabled={Boolean(cannot)} onCheckedChange={() => toggle(a.id)} />
+                  <span className="min-w-0 flex-1">
+                    <span className={cannot ? "block truncate text-[#A7AFAB]" : "block truncate"}>{a.name}</span>
+                    {cannot && <span className="block truncate text-[12px] text-[#767E7A]">{cannot}</span>}
+                  </span>
+                  {a.isSuperAdmin && <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-amber-500" />}
+                </label>
+              );
+            })
           )}
         </div>
         {selected.size > 0 && (

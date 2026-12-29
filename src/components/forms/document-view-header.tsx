@@ -1,5 +1,6 @@
 "use client";
 
+import { allergyState } from "@/lib/allergies";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Pencil } from "lucide-react";
@@ -16,6 +17,7 @@ export function DocumentViewHeader({
   recordId,
   formType,
   isSuperAdmin,
+  allergies = null,
 }: {
   patientName: string;
   hospitalNumber: string;
@@ -24,6 +26,8 @@ export function DocumentViewHeader({
   recordId: string;
   formType: FormType;
   isSuperAdmin: boolean;
+  /** Step 55: on a prescription, the patient's allergies, for whoever gives or dispenses it. */
+  allergies?: string | null;
 }) {
   const router = useRouter();
 
@@ -43,7 +47,14 @@ export function DocumentViewHeader({
         <p className="truncate text-sm font-semibold text-white">
           {formTypeLabel} — {patientName}
         </p>
-        <p className="truncate text-xs text-slate-400">{hospitalNumber}</p>
+        <p className="truncate text-xs text-slate-400">
+          <span className="font-mono">{hospitalNumber}</span>
+          {allergies !== null && (
+            <span className={allergyState(allergies) === "allergic" ? "ml-3 font-semibold text-amber-300" : "ml-3"}>
+              {{ allergic: `Allergies: ${allergies.trim()}`, none_known: "No known allergies", not_recorded: "Allergies not recorded · ask" }[allergyState(allergies)]}
+            </span>
+          )}
+        </p>
       </div>
       <Badge variant={status} className="shrink-0">
         {status === "draft" ? "Draft" : "Completed"}
