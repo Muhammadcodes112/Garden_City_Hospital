@@ -23,8 +23,18 @@ export const ATTENTION = "#C2600C";
 export const OVERDUE = "#B12121";
 
 /** Step 47: the dashboard's title and date sit in the app bar (one heading per page). */
-export function DashHeader({ title, date }: { title: string; date: string }) {
-  return <PageHeader title={title} actions={<p className={cn("text-[13px]", MUTED)}>{date}</p>} />;
+export function DashHeader({ title, date, action }: { title: string; date: string; action?: ReactNode }) {
+  return (
+    <PageHeader
+      title={title}
+      actions={
+        <>
+          <p className={cn("text-[13px]", MUTED)}>{date}</p>
+          {action}
+        </>
+      }
+    />
+  );
 }
 
 export type Figure = {

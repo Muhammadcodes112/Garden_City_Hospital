@@ -7,6 +7,7 @@ import { SLOT_HOURS, isFebrile } from "@/lib/ward-schedule";
 import { OBSERVATIONS_DUE_HOURS } from "@/lib/ward";
 import type { RoleDashboard, TodayAppointment, WardDose } from "@/lib/role-dashboards";
 import { BUTTON, Cell, Chip, DashHeader, Empty, FigureBand, MUTED, Name, OVERDUE, ATTENTION, PANEL, PRIMARY, Panel, Row, Table, TwoColumns, n } from "./dash-ui";
+import { cn } from "@/lib/utils";
 import { StartConsultation } from "./start-consultation";
 import { ClaimButton, PaymentChip } from "@/components/lab/lab-bits";
 import { ageSex } from "@/lib/lab/labels";
@@ -476,7 +477,16 @@ function Laboratory({ d, date }: { d: Of<"laboratory">; date: string }) {
   const overdue = d.waiting.filter((w) => w.late).length;
   return (
     <Page>
-      <DashHeader title="Laboratory" date={date} />
+      <DashHeader
+        title="Laboratory"
+        date={date}
+        action={
+          // Step 60: the lab raises its own requests from here too.
+          <Link href="/lab-requests/new" className={cn(PRIMARY, "h-8")}>
+            New request
+          </Link>
+        }
+      />
       <FigureBand
         figures={[
           // Step 60: the lab's own requests for cash patients, not yet paid at the cashier.
