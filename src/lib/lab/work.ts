@@ -2,13 +2,13 @@ import "server-only";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { accountEntries, accounts, formRecords, labResults, labWork, patients, receiptLines, receipts, services, user } from "@/db/schema";
-import { accountBalancesKobo, autopostCompletedForm, lagosToday, type Client } from "@/lib/accounts";
+import { accountBalancesKobo, lagosToday, type Client } from "@/lib/accounts";
 import { lagosTimeToUtc } from "@/lib/appointments/types";
 import { logEvent, type ActorRole } from "@/lib/activity";
 import { withDoctorTitle } from "@/lib/doctor-title";
-import { ALL_LAB_TESTS, LAB_TEST_BY_ID } from "@/lib/lab-tests/catalog";
+import { LAB_TEST_BY_ID } from "@/lib/lab-tests/catalog";
+import { frozenTestsFor } from "@/lib/lab/requests";
 import { notify } from "@/lib/notifications/in-app";
-import { buildSearchText } from "@/lib/search";
 import { labRequestDataSchema } from "@/lib/validators/lab-request";
 import type { PaymentArrangement } from "@/lib/payment-arrangement";
 import {
@@ -25,7 +25,11 @@ import {
 /**
  * Step 59: the laboratory's work on lab requests (docs/LAB.md).
  *
- *   Waiting      a request the doctor completed (or the lab raised), unclaimed, no results
+ *   Drafts       (Step 60) the lab's own requests, saved, not sent
+ *   Awaiting     (Step 60) sent by the lab for a cash patient, not yet paid, unclaimed
+ *   payment
+ *   Waiting      a request the doctor completed, or the lab's own once paid or
+ *                charged to the account: unclaimed, no results
  *   In progress  claimed by someone in the lab, no results yet
  *   Completed    results entered, the first entry in the last 7 days
  *
@@ -44,17 +48,42 @@ export type LabResult<T = undefined> = { ok: true; value: T } | { ok: false; sta
 const labelOf = (id: string) => LAB_TEST_BY_ID.get(id)?.label ?? id;
 const testsOf = (data: unknown) => labRequestDataSchema.safeParse(data).data?.testsSelected ?? [];
 
+type RequestTest = { id: string; label: string };
+
+/**
+ * The tests on each request: frozen catalogue tests on a lab-raised request
+ * (Step 60), else the doctor's ticked checklist.
+ */
+async function requestTests(client: Client, records: { id: string; data: unknown }[]): Promise<Map<string, RequestTest[]>> {
+  const frozen = await frozenTestsFor(client, records.map((r) => r.id));
+  return new Map(
+    records.map((r) => [r.id, frozen.get(r.id)?.map((t) => ({ id: t.id, label: t.name })) ?? testsOf(r.data).map((id) => ({ id, label: labelOf(id) }))]),
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Payment chip
 // ---------------------------------------------------------------------------
 
-type PaymentInput = { id: string; patientId: string; accountId: string; arrangement: PaymentArrangement; createdAt: Date; tests: string[] };
+type PaymentInput = {
+  id: string;
+  patientId: string;
+  accountId: string;
+  arrangement: PaymentArrangement;
+  createdAt: Date;
+  /** Test names, as they'd be written on a receipt. */
+  tests: string[];
+  /** Step 60: a lab-raised request knows whether it was paid. */
+  billingStatus?: string | null;
+  paidReceiptId?: string | null;
+};
 
 /**
  * NHIS/KACHMA: Scheme. Billing and company accounts: On account. Cash: Paid
  * when every requested test is on an issued receipt for the patient since the
  * request was made, or, when the tests were posted to the account, when the
- * account owes nothing. Otherwise Not paid.
+ * account owes nothing. Otherwise Not paid. A request the lab raised (Step 60)
+ * is Paid once a receipt from its cashier queue paid it.
  */
 export async function labPaymentChips(client: Client, reqs: PaymentInput[]): Promise<Map<string, LabPaymentChip>> {
   const out = new Map<string, LabPaymentChip>();
@@ -65,6 +94,10 @@ export async function labPaymentChips(client: Client, reqs: PaymentInput[]): Pro
     }
     if (r.arrangement === "billing" || r.arrangement === "corporate") {
       out.set(r.id, { status: "on_account", label: "On account" });
+      return false;
+    }
+    if (r.billingStatus) {
+      out.set(r.id, r.paidReceiptId ? { status: "paid", label: "Paid" } : { status: "not_paid", label: "Not paid" });
       return false;
     }
     return true;
@@ -89,7 +122,7 @@ export async function labPaymentChips(client: Client, reqs: PaymentInput[]): Pro
 
   for (const r of cash) {
     const receipted = paidLines.filter((l) => l.patientId === r.patientId && l.issuedAt >= r.createdAt).map((l) => l.name);
-    const everyTest = r.tests.length > 0 && r.tests.every((t) => receipted.includes(labelOf(t).toLowerCase()));
+    const everyTest = r.tests.length > 0 && r.tests.every((t) => receipted.includes(t.toLowerCase()));
     const accountClear = posted.has(r.id) && (balances.get(r.accountId) ?? 0) <= 0;
     out.set(r.id, everyTest || accountClear ? { status: "paid", label: "Paid" } : { status: "not_paid", label: "Not paid" });
   }
@@ -108,8 +141,8 @@ const firstResult = db
 
 const claimer = sql<string | null>`(SELECT name FROM "user" WHERE id = ${labWork.claimedBy})`;
 
-/** Completed lab requests with the lab's state, for the queue and the dashboard. */
-function requestRows(where: ReturnType<typeof and> | ReturnType<typeof sql>, orderBy: ReturnType<typeof sql> | ReturnType<typeof asc>) {
+/** Lab requests with the lab's state (completed ones unless `drafts`), for the queue and the dashboard. */
+function requestRows(where: ReturnType<typeof and> | ReturnType<typeof sql>, orderBy: ReturnType<typeof sql> | ReturnType<typeof asc>, drafts = false) {
   return db
     .select({
       id: formRecords.id,
@@ -127,6 +160,8 @@ function requestRows(where: ReturnType<typeof and> | ReturnType<typeof sql>, ord
       accountId: patients.accountId,
       arrangement: accounts.paymentArrangement,
       raisedByLab: labWork.raisedByLab,
+      billingStatus: labWork.billingStatus,
+      paidReceiptId: labWork.paidReceiptId,
       claimedByName: claimer,
       claimedAt: labWork.claimedAt,
       resultsAt: firstResult.at,
@@ -137,22 +172,32 @@ function requestRows(where: ReturnType<typeof and> | ReturnType<typeof sql>, ord
     .innerJoin(user, eq(formRecords.createdBy, user.id))
     .leftJoin(labWork, eq(labWork.formRecordId, formRecords.id))
     .leftJoin(firstResult, eq(firstResult.formRecordId, formRecords.id))
-    .where(and(eq(formRecords.type, "lab"), eq(formRecords.status, "completed"), isNull(formRecords.deletedAt), where))
+    .where(and(eq(formRecords.type, "lab"), eq(formRecords.status, drafts ? "draft" : "completed"), isNull(formRecords.deletedAt), where))
     .orderBy(orderBy);
 }
 
 type RequestRow = Awaited<ReturnType<typeof requestRows>>[number];
 
 function requestedBy(r: { raisedByLab: boolean | null; data: unknown; creatorName: string }): string {
-  if (r.raisedByLab) return "Laboratory (walk-in)";
+  if (r.raisedByLab) return "Laboratory";
   const doctor = labRequestDataSchema.safeParse(r.data).data?.referringDoctor;
   return doctor ? withDoctorTitle(doctor) : r.creatorName;
 }
 
 async function toQueueRows(rows: RequestRow[], now: Date, waiting: boolean): Promise<LabQueueRow[]> {
+  const tests = await requestTests(db, rows);
   const chips = await labPaymentChips(
     db,
-    rows.map((r) => ({ id: r.id, patientId: r.patientId, accountId: r.accountId, arrangement: r.arrangement, createdAt: r.createdAt, tests: testsOf(r.data) })),
+    rows.map((r) => ({
+      id: r.id,
+      patientId: r.patientId,
+      accountId: r.accountId,
+      arrangement: r.arrangement,
+      createdAt: r.createdAt,
+      tests: (tests.get(r.id) ?? []).map((t) => t.label),
+      billingStatus: r.billingStatus,
+      paidReceiptId: r.paidReceiptId,
+    })),
   );
   return rows.map((r) => ({
     id: r.id,
@@ -164,10 +209,11 @@ async function toQueueRows(rows: RequestRow[], now: Date, waiting: boolean): Pro
       age: ageOf(r.age, r.dob),
       sex: r.sex ?? "",
     },
-    tests: testsOf(r.data).map(labelOf),
+    tests: (tests.get(r.id) ?? []).map((t) => t.label),
     indication: labRequestDataSchema.safeParse(r.data).data?.provisionalDiagnosis ?? "",
     requestedBy: requestedBy(r),
     raisedByLab: Boolean(r.raisedByLab),
+    billingStatus: r.billingStatus ?? null,
     claimedBy: r.claimedByName,
     claimedAt: r.claimedAt?.toISOString() ?? null,
     resultsAt: r.resultsAt ? new Date(r.resultsAt).toISOString() : null,
@@ -179,25 +225,31 @@ async function toQueueRows(rows: RequestRow[], now: Date, waiting: boolean): Pro
 export async function labQueue(tab: LabTab, now = new Date()): Promise<LabQueueRow[]> {
   const since = new Date(now.getTime() - LAB_COMPLETED_DAYS * 86_400_000);
   const raised = sql`coalesce(${formRecords.completedAt}, ${formRecords.createdAt})`;
+  // Unpaid: sent by the lab for a cash patient. Claimable all the same: payment never blocks the work.
+  const unpaid = sql`${labWork.billingStatus} = 'awaiting_payment'`;
   const rows =
-    tab === "waiting"
-      ? await requestRows(and(isNull(firstResult.at), isNull(labWork.claimedBy)), asc(raised))
-      : tab === "in_progress"
-        ? await requestRows(and(isNull(firstResult.at), isNotNull(labWork.claimedBy)), asc(labWork.claimedAt))
-        : await requestRows(sql`${firstResult.at} >= ${since.toISOString()}::timestamptz`, desc(firstResult.at));
+    tab === "drafts"
+      ? await requestRows(sql`${labWork.billingStatus} = 'draft'`, desc(formRecords.updatedAt), true)
+      : tab === "awaiting_payment"
+        ? await requestRows(and(isNull(firstResult.at), isNull(labWork.claimedBy), unpaid), asc(labWork.sentAt))
+        : tab === "waiting"
+          ? await requestRows(and(isNull(firstResult.at), isNull(labWork.claimedBy), sql`${labWork.billingStatus} IS DISTINCT FROM 'awaiting_payment'`), asc(raised))
+          : tab === "in_progress"
+            ? await requestRows(and(isNull(firstResult.at), isNotNull(labWork.claimedBy)), asc(labWork.claimedAt))
+            : await requestRows(sql`${firstResult.at} >= ${since.toISOString()}::timestamptz`, desc(firstResult.at));
   return toQueueRows(rows, now, tab === "waiting");
 }
 
 /** The dashboard's figures. */
 export async function labCounts(now = new Date()) {
-  const [waiting, inProgress] = await Promise.all([labQueue("waiting", now), labQueue("in_progress", now)]);
+  const [waiting, inProgress, awaitingPayment] = await Promise.all([labQueue("waiting", now), labQueue("in_progress", now), labQueue("awaiting_payment", now)]);
   const startOfDay = lagosTimeToUtc(lagosToday(), "00:00");
   const [today] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(firstResult)
     .innerJoin(formRecords, eq(formRecords.id, firstResult.formRecordId))
     .where(and(sql`${firstResult.at} >= ${startOfDay.toISOString()}::timestamptz`, isNull(formRecords.deletedAt)));
-  return { waiting, inProgress: inProgress.length, completedToday: today?.n ?? 0 };
+  return { waiting, inProgress: inProgress.length, awaitingPayment: awaitingPayment.length, completedToday: today?.n ?? 0 };
 }
 
 // ---------------------------------------------------------------------------
@@ -252,8 +304,8 @@ export async function enterLabResults(actor: LabActor, input: ResultsInput): Pro
     const req = await requestFor(tx, input.recordId);
     if (!req) return { ok: false, status: 404, error: "That lab request isn't there any more" };
     if (req.status !== "completed") return { ok: false, status: 409, error: "The doctor hasn't finished this request yet" };
-    const tests = testsOf(req.data);
-    const results = tests.map((id) => ({ testId: id, label: labelOf(id), value: String(input.values?.[id] ?? "").trim().slice(0, 500) }));
+    const tests = (await requestTests(tx, [req])).get(req.id) ?? [];
+    const results = tests.map((t) => ({ testId: t.id, label: t.label, value: String(input.values?.[t.id] ?? "").trim().slice(0, 500) }));
     if (!results.some((r) => r.value)) return { ok: false, status: 400, error: "Enter at least one result" };
 
     const entries = await tx.select({ id: labResults.id, correctsId: labResults.correctsId }).from(labResults).where(eq(labResults.formRecordId, input.recordId));
@@ -311,49 +363,6 @@ export async function enterLabResults(actor: LabActor, input: ResultsInput): Pro
   });
 }
 
-export type WalkInInput = { patientId: string; testIds: string[]; indication: string };
-
-/**
- * A walk-in patient asking for a test with no doctor's request. Recorded as a
- * completed lab request marked raised by the laboratory, so the record and
- * the printout say no doctor ordered it. The patient must be registered first
- * (reception's job); the charge posts as for any completed request.
- */
-export async function raiseWalkInLabRequest(actor: LabActor, input: WalkInInput): Promise<LabResult<{ id: string }>> {
-  const known = new Set(ALL_LAB_TESTS.map((t) => t.id));
-  const testIds = [...new Set(input.testIds ?? [])].filter((id) => known.has(id));
-  if (!testIds.length) return { ok: false, status: 400, error: "Tick at least one test" };
-  const indication = (input.indication ?? "").trim().slice(0, 500);
-  if (!indication) return { ok: false, status: 400, error: "Write why the test is wanted (the clinical indication)" };
-
-  return db.transaction(async (tx): Promise<LabResult<{ id: string }>> => {
-    const [patient] = await tx.select().from(patients).where(eq(patients.id, input.patientId));
-    if (!patient || patient.hospitalNumber.startsWith("DRAFT-")) return { ok: false, status: 404, error: "Choose a registered patient: reception registers walk-ins" };
-    const today = lagosToday();
-    const data = labRequestDataSchema.parse({ testsSelected: testIds, provisionalDiagnosis: indication, referringDoctor: "", formDate: today, collectionDate: today });
-    const now = new Date();
-    const [record] = await tx
-      .insert(formRecords)
-      .values({ type: "lab", patientId: patient.id, status: "completed", completedAt: now, data, searchText: buildSearchText(patient, data, "lab"), createdBy: actor.id })
-      .returning({ id: formRecords.id });
-    await tx.insert(labWork).values({ formRecordId: record!.id, raisedByLab: true, raisedBy: actor.id });
-    await autopostCompletedForm(tx, { id: actor.id, name: actor.name, role: actor.role }, { recordId: record!.id, type: "lab", patientId: patient.id, data });
-    await logEvent({
-      tx,
-      category: "records",
-      action: "lab.raised_by_lab",
-      summary: `${actor.name} raised a lab request for ${patient.firstNames} ${patient.surname} (${patient.hospitalNumber}) with no doctor's request`,
-      actorId: actor.id,
-      actorLabel: actor.name,
-      actorRoleAtTime: actor.role,
-      targetType: "form_record",
-      targetId: record!.id,
-      metadata: { formType: "lab", raisedByLab: true, tests: testIds.length },
-    });
-    return { ok: true, value: { id: record!.id } };
-  });
-}
-
 // ---------------------------------------------------------------------------
 // Reading results
 // ---------------------------------------------------------------------------
@@ -392,11 +401,11 @@ export async function labHistoryFor(patientId: string): Promise<LabHistoryItem[]
     .leftJoin(labWork, eq(labWork.formRecordId, formRecords.id))
     .where(and(eq(formRecords.patientId, patientId), eq(formRecords.type, "lab"), eq(formRecords.status, "completed"), isNull(formRecords.deletedAt)))
     .orderBy(desc(sql`coalesce(${formRecords.completedAt}, ${formRecords.createdAt})`));
-  const results = await labResultsFor(db, rows.map((r) => r.id));
+  const [results, tests] = await Promise.all([labResultsFor(db, rows.map((r) => r.id)), requestTests(db, rows)]);
   return rows.map((r) => ({
     id: r.id,
     raisedAt: (r.completedAt ?? r.createdAt).toISOString(),
-    tests: testsOf(r.data).map(labelOf),
+    tests: (tests.get(r.id) ?? []).map((t) => t.label),
     indication: labRequestDataSchema.safeParse(r.data).data?.provisionalDiagnosis ?? "",
     requestedBy: requestedBy(r),
     raisedByLab: Boolean(r.raisedByLab),
@@ -407,13 +416,24 @@ export async function labHistoryFor(patientId: string): Promise<LabHistoryItem[]
 /** The payment chip for one request (the request page). */
 export async function labPaymentFor(recordId: string): Promise<LabPaymentChip | null> {
   const [r] = await db
-    .select({ id: formRecords.id, patientId: patients.id, accountId: patients.accountId, arrangement: accounts.paymentArrangement, createdAt: formRecords.createdAt, data: formRecords.data })
+    .select({
+      id: formRecords.id,
+      patientId: patients.id,
+      accountId: patients.accountId,
+      arrangement: accounts.paymentArrangement,
+      createdAt: formRecords.createdAt,
+      data: formRecords.data,
+      billingStatus: labWork.billingStatus,
+      paidReceiptId: labWork.paidReceiptId,
+    })
     .from(formRecords)
     .innerJoin(patients, eq(formRecords.patientId, patients.id))
     .innerJoin(accounts, eq(patients.accountId, accounts.id))
+    .leftJoin(labWork, eq(labWork.formRecordId, formRecords.id))
     .where(eq(formRecords.id, recordId));
   if (!r) return null;
-  return (await labPaymentChips(db, [{ ...r, tests: testsOf(r.data) }])).get(r.id) ?? null;
+  const tests = (await requestTests(db, [r])).get(r.id) ?? [];
+  return (await labPaymentChips(db, [{ ...r, tests: tests.map((t) => t.label) }])).get(r.id) ?? null;
 }
 
 /**
@@ -422,8 +442,19 @@ export async function labPaymentFor(recordId: string): Promise<LabPaymentChip | 
  * and the latest result, so a cached PDF is never stale after results arrive.
  */
 export async function labPrintExtras(recordId: string, formUpdatedAt: Date) {
-  const [byLab, results] = await Promise.all([raisedByLab(db, recordId), labResultsFor(db, [recordId])]);
+  const [byLab, results, frozen] = await Promise.all([raisedByLab(db, recordId), labResultsFor(db, [recordId]), frozenTestsFor(db, [recordId])]);
   const entries = results.get(recordId) ?? [];
   const latest = entries.reduce((t, e) => Math.max(t, new Date(e.enteredAt).getTime()), formUpdatedAt.getTime());
-  return { raisedByLab: byLab, results: entries.find((e) => e.current) ?? null, changedAt: new Date(latest) };
+  return {
+    raisedByLab: byLab,
+    results: entries.find((e) => e.current) ?? null,
+    // Step 60: a lab-raised request lists its catalogue tests (the doctor's checklist is empty).
+    tests: (frozen.get(recordId) ?? []).map((t) => ({ name: t.name, subTests: t.subTests })),
+    changedAt: new Date(latest),
+  };
+}
+
+/** The tests on one request, for its results panel. */
+export async function labRequestTests(recordId: string, data: unknown): Promise<RequestTest[]> {
+  return (await requestTests(db, [{ id: recordId, data }])).get(recordId) ?? [];
 }

@@ -270,6 +270,7 @@ export async function getPublicShareData(token: string): Promise<{
       isDraft: form.status === "draft",
       raisedByLab: extras.raisedByLab,
       results: extras.results,
+      tests: extras.tests,
     });
     filename = labRequestPdfFilename(patientObj, data.formDate);
     formDateStr = data.formDate || "";

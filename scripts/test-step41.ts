@@ -89,6 +89,8 @@ const PARENT: Record<string, string | string[]> = {
   // canViewForm() decides each document inside, which test-step37 checks row by row.
   "/documents/[recordId]": "/messages",
   "/lab": ["/records", "/lab-requests"],
+  // Step 60: the lab's own request form opens from Lab requests.
+  "/lab-requests/new": "/lab-requests",
   "/lab/draft": "/doctors-workstation",
   "/prescription": "/records",
   "/prescription/[id]": "/records",

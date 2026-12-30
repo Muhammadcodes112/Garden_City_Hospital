@@ -16,6 +16,8 @@ import { LabResultsPanel } from "@/components/lab/lab-results-panel";
 import { canViewForm } from "@/lib/permissions";
 import { labPaymentFor, labResultsFor, raisedByLab } from "@/lib/lab/work";
 import { LAB_TEST_BY_ID } from "@/lib/lab-tests/catalog";
+import { frozenTestsFor } from "@/lib/lab/requests";
+import { LabRequestSummary } from "@/components/lab/lab-request-summary";
 import { db } from "@/db";
 
 export const dynamic = "force-dynamic";
@@ -51,17 +53,33 @@ export default async function LabFormPage(props: {
       targetId: record.recordId,
       metadata: { formType: "lab", hospitalNumber: record.patient.hospitalNumber },
     });
-    const [results, byLab, payment] = await Promise.all([
+    const [results, byLab, payment, frozen] = await Promise.all([
       labResultsFor(db, [record.recordId]),
       raisedByLab(db, record.recordId),
       allows(session.role, "lab.paymentStatus") ? labPaymentFor(record.recordId) : null,
+      frozenTestsFor(db, [record.recordId]),
     ]);
+    // Step 60: a request the lab raised from its catalogue has no doctor's checklist to show.
+    const catalogueTests = frozen.get(record.recordId) ?? [];
     return (
       <div className="space-y-4">
-        <LabFormEditor key={record.recordId} initial={record} />
+        {catalogueTests.length ? (
+          <LabRequestSummary
+            patient={record.patient}
+            indication={record.data.provisionalDiagnosis}
+            collected={[record.data.collectionDate, record.data.collectionTime].filter(Boolean).join(" ")}
+            tests={catalogueTests}
+          />
+        ) : (
+          <LabFormEditor key={record.recordId} initial={record} />
+        )}
         <LabResultsPanel
           recordId={record.recordId}
-          tests={record.data.testsSelected.map((id) => ({ id, label: LAB_TEST_BY_ID.get(id)?.label ?? id }))}
+          tests={
+            catalogueTests.length
+              ? catalogueTests.map((t) => ({ id: t.id, label: t.name }))
+              : record.data.testsSelected.map((id) => ({ id, label: LAB_TEST_BY_ID.get(id)?.label ?? id }))
+          }
           entries={results.get(record.recordId) ?? []}
           canEnter={allows(session.role, "lab.work")}
           raisedByLab={byLab}

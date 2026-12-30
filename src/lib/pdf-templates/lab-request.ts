@@ -90,8 +90,10 @@ export function labRequestPdfHtml(opts: {
   raisedByLab?: boolean;
   /** Step 59: the results as they stand (the latest entry), if any. */
   results?: LabResultEntry | null;
+  /** Step 60: a request the lab raised from its catalogue lists its tests instead of the doctor's checklist. */
+  tests?: { name: string; subTests: string | null }[];
 }): string {
-  const { patient, data, isDraft, raisedByLab = false, results = null } = opts;
+  const { patient, data, isDraft, raisedByLab = false, results = null, tests = [] } = opts;
   const selected = new Set(data.testsSelected);
   const patientName = `${patient.firstNames} ${patient.surname}`.trim();
   const collection =
@@ -260,6 +262,11 @@ export function labRequestPdfHtml(opts: {
   }
   .footer-fields { position: relative; margin-top: 4px; flex-shrink: 0; }
   .raised-by-lab { flex-shrink: 0; margin: 0 auto 6px; text-align: center; font-weight: 800; font-size: 8.5pt; color: #8A5A00; border: 1.5px solid #8A5A00; border-radius: 4px; padding: 3px 8px; }
+  .tests-list { flex-shrink: 0; margin: 4px 0; }
+  .tests-list h2 { font-size: 9pt; font-weight: 800; margin: 0 0 3px; letter-spacing: 0.04em; }
+  .tests-list ul { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: 16px; font-size: 9pt; }
+  .tests-list li { break-inside: avoid; padding: 1px 0; }
+  .tests-list li span { display: block; margin-left: 14px; font-size: 7.5pt; color: #444; }
   .results { flex-shrink: 0; margin-top: 6px; }
   .results h2 { font-size: 9pt; font-weight: 800; margin: 0 0 3px; letter-spacing: 0.04em; }
   .results table { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
@@ -354,7 +361,7 @@ export function labRequestPdfHtml(opts: {
     ])}
 
     <div class="rule-thick"></div>
-    <div class="columns">${columns}</div>
+    ${tests.length ? testsListHtml(tests) : `<div class="columns">${columns}</div>`}
     <div class="rule-thick"></div>
 
     ${resultsHtml(results)}
@@ -385,6 +392,12 @@ export function labRequestPdfHtml(opts: {
 </div>
 </body>
 </html>`;
+}
+
+/** Step 60: the catalogue tests on a lab-raised request, a panel with its contents. */
+function testsListHtml(tests: { name: string; subTests: string | null }[]): string {
+  const items = tests.map((t) => `<li>&#9745; ${escapeHtml(t.name)}${t.subTests ? `<span>${escapeHtml(t.subTests)}</span>` : ""}</li>`).join("");
+  return `<div class="tests-list"><h2>TESTS REQUESTED</h2><ul>${items}</ul></div>`;
 }
 
 /** Step 59: the results as they stand, with who entered them; a correction says so and why. */

@@ -13,7 +13,7 @@
  *         - the lab's patient JSON has no prescription, report, vitals,
  *           medication or money field, and does have age, sex and lab history;
  *         - claim, results, a correction (append-only), the doctor told;
- *         - a walk-in request is marked raised by the lab, on the record and
+ *         - a request the lab raised is marked so, on the record and
  *           the printout;
  *         - who may open a lab request: super admin, doctor, nurse, lab only.
  *       It writes test users and records, so it refuses unless
@@ -43,9 +43,10 @@ async function staticChecks() {
 
   check("seven staff roles, laboratory among them", same(STAFF_ROLES, ["super_admin", "doctor", "nurse", "laboratory", "reception", "cashier", "pharmacist"]));
   check("the lab is labelled 'Laboratory'", ROLE_LABELS.laboratory === "Laboratory");
-  check("lab tabs: Dashboard, Lab requests, Patients, Messages, Settings, nothing else", same(navHrefsFor("laboratory"), ["/dashboard", "/lab-requests", "/patients", "/messages", "/settings"]) && same(ROLE_TABS.laboratory, navHrefsFor("laboratory")), navHrefsFor("laboratory").join(", "));
+  // Step 60 adds Tests & prices.
+  check("lab tabs: Dashboard, Lab requests, Tests & prices, Patients, Messages, Settings, nothing else", same(navHrefsFor("laboratory"), ["/dashboard", "/lab-requests", "/lab-tests", "/patients", "/messages", "/settings"]) && same(ROLE_TABS.laboratory, navHrefsFor("laboratory")), navHrefsFor("laboratory").join(", "));
   const labActions = (Object.keys(PERMISSIONS) as (keyof typeof PERMISSIONS)[]).filter((a) => allows("laboratory", a));
-  check("the lab's permissions are exactly its own", same(labActions, ["dashboard", "messages", "documents.open", "patients.search", "lab.requests", "lab.work", "lab.paymentStatus", "settings.own"]), labActions.join(", "));
+  check("the lab's permissions are exactly its own", same(labActions, ["dashboard", "messages", "documents.open", "patients.search", "lab.requests", "lab.work", "lab.paymentStatus", "lab.catalogue", "settings.own"]), labActions.join(", "));
   check("lab requests open for super admin, doctor, nurse and the lab, nobody else", same(PERMISSIONS["lab.requests"], ["super_admin", "doctor", "nurse", "laboratory"]) && same(DOCUMENT_VIEWERS.lab, ["super_admin", "doctor", "nurse", "laboratory"]));
   check("the lab opens no prescription or medical report", !canViewForm({ role: "laboratory" }, { kind: "prescription", status: "completed" }).ok && !canViewForm({ role: "laboratory" }, { kind: "medical_report", status: "completed" }).ok);
   check("the lab opens a completed lab request, not a doctor's draft", canViewForm({ role: "laboratory" }, { kind: "lab", status: "completed" }).ok && !canViewForm({ role: "laboratory" }, { kind: "lab", status: "draft" }).ok);
@@ -62,14 +63,15 @@ async function staticChecks() {
 
   // Wiring.
   const page = read("src/app/(staff)/lab-requests/page.tsx");
-  check("Lab requests: Waiting, In progress, Completed", page.includes('await requireCan("lab.work")') && read("src/lib/lab/labels.ts").includes('waiting: "Waiting", in_progress: "In progress", completed: "Completed"'));
+  // Step 60 adds Drafts and Awaiting payment before them.
+  check("Lab requests: Drafts, Awaiting payment, Waiting, In progress, Completed", page.includes('await requireCan("lab.work")') && read("src/lib/lab/labels.ts").includes('["drafts", "awaiting_payment", "waiting", "in_progress", "completed"]'));
   check("the queue never refuses an unpaid test (no payment check before claim or results)", !/payment/i.test(read("src/lib/lab/work.ts").split("export async function claimLabRequest")[1]!.split("export async function labResultsFor")[0]!));
   check("results are append-only in the database", read("scripts/migrate-step59.ts").includes("BEFORE UPDATE OR DELETE ON lab_results"));
   check("the lab request page guards by lab.requests and refuses drafts to the lab", read("src/app/(staff)/lab/page.tsx").includes('requireCan("lab.requests")') && read("src/app/(staff)/lab/page.tsx").includes('canViewForm(session, { kind: "lab", status: record.status })'));
   check("the printout says the lab raised it", read("src/lib/pdf-templates/lab-request.ts").includes("RAISED_BY_LAB.toUpperCase()"));
   check("the requesting doctor is told when results are in", read("src/lib/lab/work.ts").includes('kind: "lab_result"'));
   check("the lab is told of a new request", read("src/lib/forms/form-sync.ts").includes('kind: "lab_request_waiting"'));
-  check("the dashboard: Waiting (amber over 2 h), In progress, Completed today, Unpaid among waiting", ["\"Waiting\"", "\"In progress\"", "\"Completed today\"", "\"Unpaid among waiting\""].every((l) => read("src/components/dashboard/role-dashboard.tsx").includes(`label: ${l}`)));
+  check("the dashboard (Step 60): Awaiting payment, Waiting to run (amber over 2 h), In progress, Completed today", ["\"Awaiting payment\"", "\"Waiting to run\"", "\"In progress\"", "\"Completed today\""].every((l) => read("src/components/dashboard/role-dashboard.tsx").includes(`label: ${l}`)));
   check("no naira on anything the lab's pages draw", !/formatMoney|₦|Kobo/.test(read("src/app/(staff)/lab-requests/page.tsx") + read("src/components/lab/lab-results-panel.tsx") + read("src/components/lab/lab-bits.tsx") + read("src/components/lab/patient-lab-history.tsx")));
   check("nobody is given the role by the migration", !/UPDATE\s+"?user"?\s+SET\s+role/i.test(read("scripts/migrate-step59.ts")));
 }
@@ -147,7 +149,7 @@ async function httpChecks() {
   };
 
   console.log(`Database: ${host}\nServer:   ${BASE}\n`);
-  const [{ n: assigned }] = (await db.execute(sql`SELECT count(*)::int AS n FROM "user" WHERE role::text = 'laboratory' AND email NOT LIKE '%@test-step59.invalid'`)) as unknown as { n: number }[];
+  const [{ n: assigned }] = (await db.execute(sql`SELECT count(*)::int AS n FROM "user" WHERE role::text = 'laboratory' AND email NOT LIKE '%@test-step59.invalid' AND email NOT LIKE '%@test-step60.invalid'`)) as unknown as { n: number }[];
   check("no real account was given the laboratory role", assigned === 0, String(assigned));
 
   const users: Record<string, Who> = {};
@@ -312,19 +314,22 @@ async function httpChecks() {
   const docPage = await (await call(users.doctor!, `/lab?recordId=${labId}`)).text();
   check("the doctor sees the results on the request", docPage.includes("T59 corrected") && docPage.includes("T59 transcription error"));
 
-  // ---- 4. a walk-in request ------------------------------------------------------
-  const walkIn = await lab.raiseWalkInLabRequest(labActor, { patientId: p.id, testIds: [tests[0]!], indication: "T59 walk-in asked for a test" });
-  check("the lab raises a walk-in request", walkIn.ok, walkIn.ok ? "" : walkIn.error);
-  const walkId = walkIn.ok ? walkIn.value.id : "";
+  // ---- 4. a request the lab raised (Step 60: from its priced catalogue) -----------
+  const requests = await import("../src/lib/lab/requests");
+  const [fbc] = await db.select({ id: S.labTests.id }).from(S.labTests).where(eq(S.labTests.name, "Full blood count"));
+  const raised = await requests.saveLabRequest(labActor, { patientId: p.id, testIds: [fbc!.id], indication: "T59 asked for a test", collectionTime: "09:30", send: true });
+  check("the lab raises its own request", raised.ok, raised.ok ? "" : raised.error);
+  const walkId = raised.ok ? raised.value.id : "";
   const [work] = await db.select().from(S.labWork).where(eq(S.labWork.formRecordId, walkId));
   check("on the record: raised by the laboratory", work?.raisedByLab === true && work.raisedBy === users.laboratory!.userId);
-  check("in the queue: 'Laboratory (walk-in)'", (await lab.labQueue("waiting")).find((w) => w.id === walkId)?.requestedBy === "Laboratory (walk-in)");
+  const queued = [...(await lab.labQueue("awaiting_payment")), ...(await lab.labQueue("waiting"))].find((w) => w.id === walkId);
+  check("in the queue: requested by 'Laboratory'", queued?.requestedBy === "Laboratory", queued?.requestedBy ?? "not queued");
   const walkPrint = await (await call(users.laboratory!, `/api/forms/${walkId}/pdf?html=1`)).text();
-  check("on the printout: RAISED BY THE LABORATORY", walkPrint.includes("RAISED BY THE LABORATORY") && walkPrint.includes("None: raised by the laboratory"));
+  check("on the printout: RAISED BY THE LABORATORY", walkPrint.includes("RAISED BY THE LABORATORY") && walkPrint.includes("None: raised by the laboratory") && walkPrint.includes("Full blood count"));
   const docPrint = await (await call(users.doctor!, `/api/forms/${labId}/pdf?html=1`)).text();
   check("a doctor's request is not marked so, and its printout carries the results", !docPrint.includes("RAISED BY THE LABORATORY") && docPrint.includes("LABORATORY RESULTS") && docPrint.includes("T59 corrected"));
-  const unregistered = await lab.raiseWalkInLabRequest(labActor, { patientId: "00000000-0000-4000-8000-000000000000", testIds: [tests[0]!], indication: "x" });
-  check("a walk-in needs a registered patient", !unregistered.ok);
+  const unregistered = await requests.saveLabRequest(labActor, { patientId: "00000000-0000-4000-8000-000000000000", testIds: [fbc!.id], indication: "x", collectionTime: "", send: true });
+  check("a request needs a registered patient (or Walk-in)", !unregistered.ok);
 }
 
 async function main() {

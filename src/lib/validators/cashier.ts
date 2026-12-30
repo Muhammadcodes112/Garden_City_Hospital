@@ -74,6 +74,8 @@ export const issueReceiptSchema = z
     deviceId: z.string().uuid().optional(),
     // Step 54: issued with no internet. Accepted exactly as printed when it arrives.
     offline: offlineReceiptSchema.optional(),
+    // Step 60: taken from the lab's payment queue: the receipt pays that lab request.
+    labRequestId: z.string().uuid().optional(),
   })
   .refine((v) => v.paymentMode !== "cheque" || Boolean(v.chequeNo), {
     message: "Enter the cheque number",

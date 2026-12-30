@@ -7,9 +7,16 @@
 export type LabPayment = "paid" | "not_paid" | "on_account" | "scheme";
 export type LabPaymentChip = { status: LabPayment; label: string };
 
-export const LAB_TABS = ["waiting", "in_progress", "completed"] as const;
+// Step 60: the lab's own requests add Drafts and Awaiting payment (a cash patient not yet at the cashier).
+export const LAB_TABS = ["drafts", "awaiting_payment", "waiting", "in_progress", "completed"] as const;
 export type LabTab = (typeof LAB_TABS)[number];
-export const LAB_TAB_LABELS: Record<LabTab, string> = { waiting: "Waiting", in_progress: "In progress", completed: "Completed" };
+export const LAB_TAB_LABELS: Record<LabTab, string> = {
+  drafts: "Drafts",
+  awaiting_payment: "Awaiting payment",
+  waiting: "Waiting",
+  in_progress: "In progress",
+  completed: "Completed",
+};
 
 /** Waiting longer than this turns the dashboard figure amber. */
 export const LAB_WAIT_WARN_MS = 2 * 60 * 60 * 1000;
@@ -33,6 +40,8 @@ export type LabQueueRow = {
   claimedAt: string | null;
   resultsAt: string | null;
   payment: LabPaymentChip;
+  /** Step 60: a lab-raised request's billing stage; null on a doctor's request. */
+  billingStatus: "draft" | "awaiting_payment" | "awaiting_sample" | null;
   /** Waiting longer than 2 hours (worked out on the server when the list was read). */
   late: boolean;
 };

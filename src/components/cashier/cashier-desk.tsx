@@ -19,6 +19,7 @@ import {
   getDeskAccount,
   getMyOpenShift,
   listAwaitingFolderPayment,
+  listAwaitingLabPayment,
   getPatientReceiptHistory,
   listShiftReceipts,
   postSaleToAccount,
@@ -27,6 +28,7 @@ import {
   type CashierDrugItem,
   type CashierPatient,
   type DeskAwaitingFolder,
+  type DeskAwaitingLab,
   type ReceiptSummary,
   type SaleCategory,
   type SaleService,
@@ -37,7 +39,7 @@ import type { AccountSummary } from "@/lib/accounts";
 import { getDeskBill, getDeskDischarges, settleBill, type AdmissionBoardRow, type DeskBill } from "@/lib/actions/admissions";
 import { BILL_STATUS, PrepareDialog, openBill } from "@/components/admissions/admissions-view";
 import { STALE_SHIFT_HOURS, SHIFT_VOID_ALERT_THRESHOLD, describeVariance } from "@/lib/cashier-policy";
-import { formatKobo, koboToNairaInput, parseNairaToKobo } from "@/lib/money";
+import { formatKobo, formatKoboFixed, koboToNairaInput, parseNairaToKobo } from "@/lib/money";
 import { FOLDER_SWATCH } from "@/lib/folder-colours";
 import { PAYMENT_MODES, PAYMENT_MODE_LABELS, formatReceiptNo, type PaymentMode } from "@/lib/validators/cashier";
 import { PATIENT_SCHEMES, SCHEME_LABELS, type PatientScheme } from "@/lib/patient-scheme";
@@ -248,6 +250,7 @@ export function CashierDesk({
   depositAccountId = null,
   settleBillId = null,
   initialAwaitingFolders = [],
+  initialAwaitingLab = [],
   initialDischarges = [],
   folderAccountId = null,
   closeOnOpen = false,
@@ -262,6 +265,8 @@ export function CashierDesk({
   settleBillId?: string | null;
   /** Step 37: accounts reception opened that still owe the folder fee. */
   initialAwaitingFolders?: DeskAwaitingFolder[];
+  /** Step 60: lab requests the lab sent for cash patients, waiting for the money. */
+  initialAwaitingLab?: DeskAwaitingLab[];
   /** Step 41: stays on the ward, whose discharge bill the cashier prepares here (no longer on /admissions). */
   initialDischarges?: AdmissionBoardRow[];
   /** Step 41: the dashboard's "Take payment" on a folder row. */
@@ -356,6 +361,9 @@ export function CashierDesk({
   }, [onPc.length]);
 
   const [awaitingFolders, setAwaitingFolders] = useState(initialAwaitingFolders);
+  const [awaitingLab, setAwaitingLab] = useState(initialAwaitingLab);
+  // Step 60: the lab request this sale pays (taken from the lab's queue).
+  const [labRequestId, setLabRequestId] = useState<string | null>(null);
   const [discharges, setDischarges] = useState(initialDischarges);
   const [prepareFor, setPrepareFor] = useState<AdmissionBoardRow | null>(null);
   const deskLinkHandled = useRef(false);
@@ -367,6 +375,9 @@ export function CashierDesk({
     listAwaitingFolderPayment()
       .then(setAwaitingFolders)
       .catch((err) => console.error("Awaiting folders failed:", err));
+    listAwaitingLabPayment()
+      .then(setAwaitingLab)
+      .catch((err) => console.error("Awaiting lab payments failed:", err));
     getDeskDischarges()
       .then(setDischarges)
       .catch((err) => console.error("Discharges failed:", err));
@@ -379,6 +390,16 @@ export function CashierDesk({
     setLines([]);
     if (a.folder) addService({ id: a.folder.id, name: a.folder.name, priceKobo: a.folder.priceKobo, folderColour: null, allowCustomAmount: false });
     else setPriceNotice(`Account ${a.hospitalNo} was opened without a folder type. Add the registration folder from the catalogue.`);
+  }
+
+  /** Step 60: the lab's request, pre-filled at the prices frozen on it. The cashier only takes the money. */
+  function takeLabPayment(a: DeskAwaitingLab) {
+    if (!a.patient) return;
+    pickPatient(a.patient);
+    setLines(
+      a.tests.map((t) => ({ key: crypto.randomUUID(), serviceId: null, drugId: null, name: t.name, unitPriceKobo: t.priceKobo, qty: 1, description: "", amount: koboToNairaInput(t.priceKobo), patientPays: "" })),
+    );
+    setLabRequestId(a.id);
   }
 
   // Debounced patient search (state updates happen in the timer callback, not the effect body).
@@ -439,6 +460,7 @@ export function CashierDesk({
 
   function clearPatient() {
     setPatient(null);
+    setLabRequestId(null);
     setDeskAccount(null);
     setHistory(null);
     setShowHistory(false);
@@ -783,6 +805,7 @@ export function CashierDesk({
       schemeCompanyName: schemeOverride?.scheme === "company" ? schemeOverride.companyName : undefined,
       patientPortionToAccount: portionToAccount || undefined,
       lines: saleLines(),
+      labRequestId: labRequestId ?? undefined,
     };
     try {
       if (offline) {
@@ -801,7 +824,15 @@ export function CashierDesk({
         await issueOnPc(body, finalMode);
         return;
       }
-      const res = (await response.json().catch(() => ({}))) as { receiptId?: string; receiptNo?: string; onAccountKobo?: number; stockWarnings?: string[]; error?: string };
+      const res = (await response.json().catch(() => ({}))) as {
+        receiptId?: string;
+        receiptNo?: string;
+        onAccountKobo?: number;
+        stockWarnings?: string[];
+        labRequestPaid?: boolean;
+        labRequestNote?: string;
+        error?: string;
+      };
       if (!response.ok || !res.receiptId || !res.receiptNo) {
         toast.error(res.error ?? "Could not issue the receipt");
         void returnReceiptNumber(staffId, receiptNo, `Sale refused: ${res.error ?? `HTTP ${response.status}`}`);
@@ -810,6 +841,7 @@ export function CashierDesk({
       const receiptId = res.receiptId;
       // Negative stock never blocks a sale (the drug was handed over), but it is said loudly.
       for (const w of res.stockWarnings ?? []) toast.warning(w, { duration: 12_000 });
+      if (res.labRequestPaid === false) toast.warning(`The lab request is still waiting for payment: ${res.labRequestNote ?? "the receipt doesn't match it"}.`, { duration: 12_000 });
       if (res.onAccountKobo) toast.success(`${formatKobo(res.onAccountKobo)} put on account ${deskAccount?.hospitalNo ?? ""}. No cash taken.`);
       setIssued({ id: receiptId, receiptNo: res.receiptNo, payer: payerName.trim(), totalKobo: portionToAccount ? 0 : total });
       setIssuedHtml(null);
@@ -1226,6 +1258,28 @@ export function CashierDesk({
                     <span className="shrink-0 text-muted-foreground">{a.folder ? `${a.folder.name} · ${formatKobo(a.folder.priceKobo)}` : "No folder type"}</span>
                     <Button type="button" size="sm" className="h-7 shrink-0 px-2 text-xs" disabled={!a.patient} onClick={() => takeFolderFee(a)}>
                       Take fee
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {/* Step 60: the lab's requests for cash patients, at the prices frozen when the lab sent them. */}
+          {!patient && awaitingLab.length > 0 ? (
+            <div className="shrink-0 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2" aria-label="Laboratory: awaiting payment">
+              <p className="px-1 pb-1 text-[11px] font-black uppercase tracking-wide text-amber-800 dark:text-amber-300">Laboratory: awaiting payment ({awaitingLab.length})</p>
+              <ul className="flex max-h-32 flex-col gap-1 overflow-y-auto">
+                {awaitingLab.map((a) => (
+                  <li key={a.id} className="flex items-center gap-2 rounded-md bg-background/70 px-2 py-1 text-xs">
+                    <span className="min-w-0 flex-1 truncate">
+                      <span className="font-semibold text-foreground">{a.patientName}</span> <span className="font-mono text-muted-foreground">{a.hospitalNo}</span>
+                    </span>
+                    <span className="shrink-0 text-muted-foreground" title={a.tests.map((t) => t.name).join(", ")}>
+                      Laboratory — {a.tests.length} test{a.tests.length === 1 ? "" : "s"}, {formatKoboFixed(a.totalKobo)}
+                    </span>
+                    <Button type="button" size="sm" className="h-7 shrink-0 px-2 text-xs" disabled={!a.patient} onClick={() => takeLabPayment(a)}>
+                      Take payment
                     </Button>
                   </li>
                 ))}

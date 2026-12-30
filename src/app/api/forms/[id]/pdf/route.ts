@@ -77,6 +77,7 @@ export async function GET(
       isDraft: row.status === "draft",
       raisedByLab: extras.raisedByLab,
       results: extras.results,
+      tests: extras.tests,
     });
     filename = labRequestPdfFilename(patientObj, data.formDate);
   } else if (row.type === "prescription") {

@@ -74,6 +74,7 @@ export async function GET(
       isDraft: row.status === "draft",
       raisedByLab: extras.raisedByLab,
       results: extras.results,
+      tests: extras.tests,
     });
   } else if (row.type === "prescription") {
     const data = prescriptionDataSchema.parse(row.data);

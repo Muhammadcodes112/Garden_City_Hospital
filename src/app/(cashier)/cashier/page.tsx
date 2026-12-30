@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { requireCan } from "@/lib/authz";
-import { getCashierDrugs, getMyOpenShift, getSaleCatalogue, listAwaitingFolderPayment, listShiftReceipts, listShifts } from "@/lib/actions/cashier";
+import { getCashierDrugs, getMyOpenShift, getSaleCatalogue, listAwaitingFolderPayment, listAwaitingLabPayment, listShiftReceipts, listShifts } from "@/lib/actions/cashier";
 import { getDeskDischarges } from "@/lib/actions/admissions";
 import { CashierDesk } from "@/components/cashier/cashier-desk";
 import { CashierOverview } from "@/components/cashier/cashier-overview";
@@ -30,11 +30,12 @@ export default async function CashierPage(props: { searchParams: Promise<{ accou
     return <CashierOverview initialDate={today} initialShifts={await listShifts(today)} />;
   }
 
-  const [shift, catalogue, drugs, awaitingFolders, discharges] = await Promise.all([
+  const [shift, catalogue, drugs, awaitingFolders, awaitingLab, discharges] = await Promise.all([
     getMyOpenShift(),
     getSaleCatalogue(),
     getCashierDrugs(),
     listAwaitingFolderPayment(),
+    listAwaitingLabPayment(),
     getDeskDischarges(),
   ]);
   const receipts = shift ? await listShiftReceipts(shift.id) : [];
@@ -47,6 +48,7 @@ export default async function CashierPage(props: { searchParams: Promise<{ accou
       depositAccountId={account && /^[0-9a-f-]{36}$/i.test(account) ? account : null}
       settleBillId={settleBill && /^[0-9a-f-]{36}$/i.test(settleBill) ? settleBill : null}
       initialAwaitingFolders={awaitingFolders}
+      initialAwaitingLab={awaitingLab}
       initialDischarges={discharges}
       folderAccountId={folder && /^[0-9a-f-]{36}$/i.test(folder) ? folder : null}
       closeOnOpen={close === "1"}

@@ -474,16 +474,16 @@ function Pharmacy({ d, date }: { d: Of<"pharmacist">; date: string }) {
 /** Step 59: what's waiting (amber once anything has waited over 2 hours), then the waiting queue itself. */
 function Laboratory({ d, date }: { d: Of<"laboratory">; date: string }) {
   const overdue = d.waiting.filter((w) => w.late).length;
-  const unpaid = d.waiting.filter((w) => w.payment.status === "not_paid").length;
   return (
     <Page>
       <DashHeader title="Laboratory" date={date} />
       <FigureBand
         figures={[
-          { label: "Waiting", value: n(d.waiting.length), n: overdue ? d.waiting.length : 0, tone: "attention", note: overdue ? `${n(overdue)} over 2 hours` : undefined },
+          // Step 60: the lab's own requests for cash patients, not yet paid at the cashier.
+          { label: "Awaiting payment", value: n(d.awaitingPayment), n: d.awaitingPayment },
+          { label: "Waiting to run", value: n(d.waiting.length), n: overdue ? d.waiting.length : 0, tone: "attention", note: overdue ? `${n(overdue)} over 2 hours` : undefined },
           { label: "In progress", value: n(d.inProgress), n: d.inProgress },
           { label: "Completed today", value: n(d.completedToday), n: d.completedToday },
-          { label: "Unpaid among waiting", value: n(unpaid), n: unpaid, tone: "attention" },
         ]}
       />
       <Panel title="Waiting" count={d.waiting.length} href="/lab-requests" linkText="Lab requests">
@@ -492,13 +492,13 @@ function Laboratory({ d, date }: { d: Of<"laboratory">; date: string }) {
         ) : (
           <Table
             head={[
-              { label: "Raised", width: "96px" },
+              { label: "Raised", width: "120px" },
               { label: "Patient" },
               { label: "Age/sex", width: "84px" },
               { label: "Tests requested" },
               { label: "Requested by", width: "168px" },
               { label: "Payment", width: "116px" },
-              { label: "", width: "76px" },
+              { label: "", width: "96px" },
             ]}
           >
             {d.waiting.map((w) => (
@@ -511,7 +511,7 @@ function Laboratory({ d, date }: { d: Of<"laboratory">; date: string }) {
                     {w.patient.name}
                   </Link>
                 </Cell>
-                <Cell mono>{ageSex(w.patient)}</Cell>
+                <Cell>{ageSex(w.patient)}</Cell>
                 <Cell title={w.tests.join(", ")}>{w.tests.join(", ")}</Cell>
                 <Cell title={w.requestedBy}>{w.requestedBy}</Cell>
                 <Cell>

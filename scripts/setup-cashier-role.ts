@@ -92,6 +92,10 @@ const GRANTS = `
   GRANT UPDATE ("voided_at", "voided_by", "void_reason") ON "stock_movements" TO "${ROLE}";
 
   GRANT INSERT ON "activity_events" TO "${ROLE}";
+
+  -- Step 60: the lab's payment queue; a receipt marks its request paid (a void, unpaid).
+  GRANT SELECT ON "lab_work", "lab_request_tests" TO "${ROLE}";
+  GRANT UPDATE ("billing_status", "paid_receipt_id", "paid_at") ON "lab_work" TO "${ROLE}";
 `;
 
 async function main() {

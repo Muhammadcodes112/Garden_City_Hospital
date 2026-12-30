@@ -247,6 +247,8 @@ export const accounts = pgTable(
     numberBlockId: uuid("number_block_id").references((): AnyPgColumn => hospitalNumberBlocks.id),
     // Registered with no internet: accepted as written on the folder, differences listed for review.
     registeredOffline: boolean("registered_offline").notNull().default(false),
+    // Step 60: opened by the lab for a walk-in (name, age, sex only); reception completes it.
+    registeredByLab: boolean("registered_by_lab").notNull().default(false),
     clientRegisteredAt: timestamp("client_registered_at", { withTimezone: true }),
     offlineFlags: jsonb("offline_flags").$type<string[]>(),
     flagsReviewedAt: timestamp("flags_reviewed_at", { withTimezone: true }),
@@ -371,7 +373,79 @@ export const labWork = pgTable("lab_work", {
   raisedBy: text("raised_by").references(() => user.id),
   claimedBy: text("claimed_by").references(() => user.id),
   claimedAt: timestamp("claimed_at", { withTimezone: true }),
+  // Step 60: a request the lab raised from its priced catalogue. Null on doctors' requests.
+  //   draft            saved, not sent
+  //   awaiting_payment sent; a cash patient pays at the cashier first (not enforced)
+  //   awaiting_sample  paid, or charged to the account: in the Waiting queue
+  billingStatus: text("billing_status").$type<"draft" | "awaiting_payment" | "awaiting_sample">(),
+  /** The tests' prices added up when it was sent: frozen, as the discharge bill snapshot. */
+  totalKobo: bigint("total_kobo", { mode: "number" }),
+  /** The patient, so the cashier's queue needs no clinical table. */
+  patientId: uuid("patient_id").references(() => patients.id, { onDelete: "cascade" }),
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+  paidReceiptId: uuid("paid_receipt_id").references((): AnyPgColumn => receipts.id),
+  paidAt: timestamp("paid_at", { withTimezone: true }),
 });
+
+// ---------------------------------------------------------------------------
+// Step 60: the laboratory's priced test catalogue (scripts/migrate-step60.ts).
+// Tests are deactivated, never deleted: requests reference them. Every price
+// change is in lab_test_price_history (append-only, DB trigger).
+// ---------------------------------------------------------------------------
+
+export const labTests = pgTable("lab_tests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull().unique(),
+  category: text("category").notNull(),
+  priceKobo: bigint("price_kobo", { mode: "number" }).notNull(),
+  isActive: boolean("is_active").notNull().default(true),
+  /** What a panel contains, shown as a sub-line ("bilirubin, ALP, AST…"). */
+  subTests: text("sub_tests"),
+  sortOrder: integer("sort_order").notNull().default(0),
+  /** Why the price needs checking; cleared when a super admin confirms or corrects it. */
+  priceCheck: text("price_check"),
+  createdBy: text("created_by").references(() => user.id),
+  updatedBy: text("updated_by").references(() => user.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const labTestPriceHistory = pgTable(
+  "lab_test_price_history",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    testId: uuid("test_id")
+      .notNull()
+      .references(() => labTests.id),
+    /** Null when the test was created. Equal to the new price when it was confirmed unchanged. */
+    oldPriceKobo: bigint("old_price_kobo", { mode: "number" }),
+    newPriceKobo: bigint("new_price_kobo", { mode: "number" }).notNull(),
+    /** Null for the seed from the hospital's price sheet. */
+    changedBy: text("changed_by").references(() => user.id),
+    changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
+    reason: text("reason").notNull().default(""),
+  },
+  (table) => [index("lab_test_price_history_test_idx").on(table.testId, table.changedAt)],
+);
+
+/** The tests on a lab-raised request, with the price frozen when it was sent. */
+export const labRequestTests = pgTable(
+  "lab_request_tests",
+  {
+    formRecordId: uuid("form_record_id")
+      .notNull()
+      .references(() => formRecords.id, { onDelete: "cascade" }),
+    testId: uuid("test_id")
+      .notNull()
+      .references(() => labTests.id),
+    name: text("name").notNull(),
+    category: text("category").notNull(),
+    subTests: text("sub_tests"),
+    priceKobo: bigint("price_kobo", { mode: "number" }).notNull(),
+    position: integer("position").notNull().default(0),
+  },
+  (table) => [primaryKey({ columns: [table.formRecordId, table.testId] })],
+);
 
 /** One line per requested test. Step 51 adds unit, reference range and flag to each line. */
 export type LabResultLine = { testId: string; label: string; value: string };

@@ -36,6 +36,7 @@ import { SCHEME_LABELS, type PatientScheme } from "@/lib/patient-scheme";
 import { ARRANGEMENT_LABELS, chargesGoOnAccount, hasPatientPortion, schemeForArrangement, type PaymentArrangement } from "@/lib/payment-arrangement";
 import { needsPrice, takesTypedAmount } from "@/lib/service-pricing";
 import { checkNumber } from "@/lib/receipt-blocks";
+import { payLabRequest, unpayLabRequests } from "@/lib/lab/requests";
 
 /**
  * Receipt issue/void rules and shift-report building, shared by the cashier
@@ -216,7 +217,7 @@ export async function issueReceiptAs(
   actor: Actor,
   input: unknown,
   client: Db | Tx = getCashierDb(),
-): Promise<ServiceResult<{ receiptId: string; receiptNo: string; onAccountKobo: number; stockWarnings: string[]; replayed?: true }>> {
+): Promise<ServiceResult<{ receiptId: string; receiptNo: string; onAccountKobo: number; stockWarnings: string[]; replayed?: true; labRequestPaid?: boolean; labRequestNote?: string }>> {
   if (actor.role !== "cashier") return fail(403, "Only cashier accounts issue receipts");
   const parsed = issueReceiptSchema.safeParse(input);
   if (!parsed.success) return fail(400, parsed.error.issues[0]?.message ?? "Invalid receipt");
@@ -469,12 +470,34 @@ export async function issueReceiptAs(
     const stock = await dispenseStock(tx, actor, { lines: drugLines(v.lines), receiptId: r!.id, patientId: patientId });
     // Step 37: a receipt for the account's registration folder is the folder fee.
     if (patientId) await settleRegistrationFee(tx, actor, patientId, priced.lines, r!);
-    return { ...r!, stockWarnings: stock.warnings };
+    // Step 60: taken from the lab's queue, it pays the lab request, which goes to the lab's Waiting list.
+    const lab = v.labRequestId
+      ? await payLabRequest(tx, { labRequestId: v.labRequestId, receiptId: r!.id, patientId, lineDescriptions: lines.map((l) => l.description) })
+      : null;
+    if (lab && !lab.paid) {
+      await logEvent({
+        tx,
+        category: "billing",
+        action: "receipt.lab_request_unpaid",
+        summary: `Receipt ${formatReceiptNo(r!.receiptNo)} was taken for a lab request but didn't pay it: ${lab.reason}`,
+        ...actorFields(actor),
+        targetType: "receipt",
+        targetId: r!.id,
+        metadata: { labRequestId: v.labRequestId, reason: lab.reason },
+      });
+    }
+    return { ...r!, stockWarnings: stock.warnings, lab };
   });
 
   return {
     status: 200,
-    body: { receiptId: created.id, receiptNo: formatReceiptNo(created.receiptNo), onAccountKobo, stockWarnings: created.stockWarnings },
+    body: {
+      receiptId: created.id,
+      receiptNo: formatReceiptNo(created.receiptNo),
+      onAccountKobo,
+      stockWarnings: created.stockWarnings,
+      ...(created.lab ? { labRequestPaid: created.lab.paid, labRequestNote: created.lab.reason } : {}),
+    },
   };
 }
 
@@ -740,6 +763,8 @@ export async function voidReceiptAs(
     });
     // Step 37: voiding the folder-fee receipt puts the account back on the desk as awaiting payment.
     await tx.update(accounts).set({ registrationPaid: false, registrationReceiptId: null }).where(eq(accounts.registrationReceiptId, receiptId));
+    // Step 60: a lab request it paid goes back to the cashier's queue.
+    await unpayLabRequests(tx, receiptId);
     // A deposit/payment receipt takes its account credit with it.
     await voidEntriesForReceipt(tx, actor, receiptId, formatReceiptNo(r.receiptNo), trimmed);
     // Drugs sold on it go back to the batches they came from.

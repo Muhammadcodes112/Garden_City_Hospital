@@ -49,6 +49,10 @@ export const PERMISSIONS = {
   "lab.work": ["super_admin", "laboratory"],
   /** Whether a request is paid (a chip, never an amount). */
   "lab.paymentStatus": ["super_admin", "laboratory"],
+  // Step 60: the lab's priced catalogue. The lab reads it (it orders from it);
+  // only a super admin sets a price, adds or removes a test (user's decision).
+  "lab.catalogue": ["super_admin", "laboratory"],
+  "lab.catalogue.edit": ["super_admin"],
   "records.trash": SUPER,
 
   "appointments.view": ["super_admin", "doctor", "reception"],

@@ -17,6 +17,7 @@ import {
 } from "@/db/schema";
 import { requireCan } from "@/lib/authz";
 import { awaitingFolderPayment, type AwaitingFolder } from "@/lib/registration";
+import { awaitingLabPayment, type AwaitingLabPayment } from "@/lib/lab/requests";
 import { seedInventoryIfNeeded, DEFAULT_NIGERIAN_INVENTORY } from "@/lib/inventory";
 import { logEvent } from "@/lib/activity";
 import { formatKobo, parseNairaToKobo, MAX_PRICE_KOBO } from "@/lib/money";
@@ -576,6 +577,21 @@ export async function listAwaitingFolderPayment(): Promise<DeskAwaitingFolder[]>
     : [];
   const byId = new Map(rows.map((r) => [r.id, toCashierPatient(r)]));
   return queue.map((q) => ({ ...q, patient: q.patientId ? byId.get(q.patientId) ?? null : null }));
+}
+
+export type DeskAwaitingLab = AwaitingLabPayment & { patient: CashierPatient | null };
+
+/** Step 60: lab requests the lab sent for a cash patient, waiting for the money. */
+export async function listAwaitingLabPayment(): Promise<DeskAwaitingLab[]> {
+  await requireCan("cashier.desk");
+  const client = getCashierDb();
+  const queue = await awaitingLabPayment(client);
+  const ids = [...new Set(queue.map((q) => q.patientId))];
+  const rows = ids.length
+    ? await client.select(CASHIER_PATIENT_COLUMNS).from(patients).innerJoin(accounts, eq(patients.accountId, accounts.id)).where(inArray(patients.id, ids))
+    : [];
+  const byId = new Map(rows.map((r) => [r.id, toCashierPatient(r)]));
+  return queue.map((q) => ({ ...q, patient: byId.get(q.patientId) ?? null }));
 }
 
 /** The patient's own payment history (all their receipts), shown when a patient is picked. */

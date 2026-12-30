@@ -19,6 +19,7 @@ import { ROLE_LABELS, type Role, type StaffRole } from "@/lib/permissions";
 import { needsPrice } from "@/lib/service-pricing";
 import { withDoctorTitle } from "@/lib/doctor-title";
 import { labCounts } from "@/lib/lab/work";
+import { labPricesToCheck } from "@/lib/lab/catalogue-server";
 import type { LabQueueRow } from "@/lib/lab/labels";
 
 /**
@@ -73,6 +74,8 @@ export type RoleDashboard =
       waiting: LabQueueRow[];
       inProgress: number;
       completedToday: number;
+      /** Step 60: the lab's own requests for cash patients, not yet paid at the cashier. */
+      awaitingPayment: number;
     }
   | {
       role: "cashier";
@@ -322,7 +325,7 @@ async function superAdmin(): Promise<RoleDashboard> {
     getStockOverview(db, { withCost: false }),
     getStaleShiftCount(),
   ]);
-  const unpriced = await unpricedDeskServices();
+  const [unpriced, labPrices] = await Promise.all([unpricedDeskServices(), labPricesToCheck()]);
   const roleLabel = (r: string | null) => ROLE_LABELS[(r ?? "patient") as Role] ?? r;
   const decisions: Decision[] = [
     ...staff.flatMap((u) => {
@@ -331,6 +334,10 @@ async function superAdmin(): Promise<RoleDashboard> {
     }),
     ...bills.map((b) => ({ key: `b-${b.id}`, kind: "Bill", text: `Bill Nº ${String(b.billNo).padStart(6, "0")} for ${b.name} awaits approval`, href: "/admissions" })),
     ...stockAlerts(rows).low.map((l) => ({ key: `d-${l.id}`, kind: "Stock", text: `${l.name}: ${l.onHand} on hand, reorder at ${l.reorderLevel}`, href: "/pharmacy" })),
+    // Step 60: lab prices nobody has confirmed yet (the seven ₦30,000 haematology tests and the hormones).
+    ...(labPrices > 0
+      ? [{ key: "lab-prices", kind: "Price", text: `${labPrices} lab test price${labPrices === 1 ? "" : "s"} to check: confirm or correct each on Tests & prices`, href: "/lab-tests" }]
+      : []),
     ...(stale > 0
       ? [{ key: "stale", kind: "Shift", text: `${stale} cashier shift${stale === 1 ? " has" : "s have"} been open over ${STALE_SHIFT_HOURS} hours`, href: "/settings?tab=metrics" }]
       : []),
@@ -361,7 +368,7 @@ async function unpricedDeskServices(): Promise<string[]> {
 /** Step 59: what's waiting, what's being run, what's done today. Payment as a chip, never an amount. */
 async function laboratory(): Promise<RoleDashboard> {
   const c = await labCounts();
-  return { role: "laboratory", waiting: c.waiting, inProgress: c.inProgress, completedToday: c.completedToday };
+  return { role: "laboratory", waiting: c.waiting, inProgress: c.inProgress, completedToday: c.completedToday, awaitingPayment: c.awaitingPayment };
 }
 
 export async function loadRoleDashboard(role: StaffRole, userId: string): Promise<RoleDashboard> {

@@ -18,6 +18,16 @@ export function formatKobo(kobo: number): string {
   return `${sign}₦${whole}${rem ? `.${rem.toString().padStart(2, "0")}` : ""}`;
 }
 
+/** Step 60: always two decimals, as docs/UI.md 6 asks of a figure in a column: 1000000 -> "₦10,000.00". */
+export function formatKoboFixed(kobo: number): string {
+  const sign = kobo < 0 ? "-" : "";
+  const abs = Math.abs(kobo);
+  const whole = Math.floor(abs / 100)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${sign}₦${whole}.${(abs % 100).toString().padStart(2, "0")}`;
+}
+
 /** 1200000 -> "12000" (for prefilling an edit box); keeps kobo when present. */
 export function koboToNairaInput(kobo: number): string {
   const naira = Math.floor(kobo / 100);
