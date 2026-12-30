@@ -200,7 +200,7 @@ Sentry.init({
   const cron = read("src/lib/cron-monitor.ts");
   check("cron monitor: only Vercel's own calls check in", /vercel-cron/.test(cron) && /status: "in_progress"/.test(cron) && /res\.status >= 500 \? "error" : "ok"/.test(cron));
   check("appointment reminders are monitored (the one free monitor)", /monitorCron\("\/api\/cron\/appointment-reminders"/.test(read("src/app/api/cron/appointment-reminders/route.ts")));
-  check("Settings has an Errors tab", /id: "errors"/.test(read("src/app/(staff)/(super)/settings/page.tsx")));
+  check("Settings has an Errors tab", /id: "errors"/.test(read("src/app/(staff)/settings/page.tsx")));
   check("runbook exists and names the monitor", existsSync(join(ROOT, "docs/RUNBOOK.md")) && /Uptime monitor \(Sentry/.test(read("docs/RUNBOOK.md")) && /gardencityhospital\.vercel\.app\/api\/health/.test(read("docs/RUNBOOK.md")));
 
   if (fail) console.log("\n--- payload sample ---\n" + payload.slice(0, 3000));

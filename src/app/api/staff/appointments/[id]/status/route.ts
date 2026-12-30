@@ -8,7 +8,7 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  await requireCan("appointments.manage");
+  const session = await requireCan("appointments.manage");
   try {
     const { id } = await params;
     const body = await req.json();
@@ -26,7 +26,7 @@ export async function PATCH(
       return NextResponse.json({ error: "Invalid status value" }, { status: 400 });
     }
 
-    const updated = await staffUpdateAppointmentStatus(id, status, cancelledReason);
+    const updated = await staffUpdateAppointmentStatus(id, status, cancelledReason, session.user.id);
     return NextResponse.json({ success: true, appointment: updated });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 403 });

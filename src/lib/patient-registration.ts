@@ -14,6 +14,7 @@ import { stripDoctorTitle } from "@/lib/doctor-title";
 import { needsPrice } from "@/lib/service-pricing";
 import { findDuplicateCandidates } from "@/lib/duplicate-patients";
 import { logEvent } from "@/lib/activity";
+import { notify } from "@/lib/notifications/in-app";
 import { z } from "zod";
 import { checkHospitalNumber, formatHospitalNo } from "@/lib/hospital-number-blocks";
 import { isDeviceId } from "@/lib/receipt-blocks";
@@ -322,6 +323,17 @@ export async function registerFromRequest(registrar: Registrar, body: Awaited<Re
         .from(patients)
         .innerJoin(accounts, eq(patients.accountId, accounts.id))
         .where(eq(patients.id, res.value.patientId));
+      // Step 57: a new account waiting to pay for its folder: the cashier is told.
+      if (c.mode === "new" && row && !row.registrationPaid) {
+        await notify(tx, { roles: ["cashier"] }, {
+          kind: "folder_payment",
+          title: `Folder to pay: ${cleanFirstNames} ${cleanSurname}`,
+          body: `${res.value.hospitalNo} · registered by ${actor.name}`,
+          link: "/cashier",
+          relatedType: "account",
+          relatedId: res.value.accountId,
+        });
+      }
       return { ok: true as const, value: row! };
     });
     if (!result.ok) return { status: result.status, body: { error: result.error } };

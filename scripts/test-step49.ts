@@ -84,7 +84,7 @@ check("registration lists only priced folders", read("src/lib/actions/accounts.t
 check("price list says 'Price not set'", read("src/components/admin/price-list-view.tsx").includes("Price not set"));
 check("dashboard counts with the same rule", read("src/lib/role-dashboards.ts").includes("needsPrice(r, r.category)"));
 check("drafts expire daily", read("vercel.json").includes("/api/cron/expire-drafts") && read("src/app/api/cron/expire-drafts/route.ts").includes("cronRoute("));
-check("Settings has a Duplicates tab", read("src/app/(staff)/(super)/settings/page.tsx").includes('id: "duplicates"'));
+check("Settings has a Duplicates tab", read("src/app/(staff)/settings/page.tsx").includes('id: "duplicates"'));
 
 // --- Database (Neon branch only) -------------------------------------------
 async function onBranch() {

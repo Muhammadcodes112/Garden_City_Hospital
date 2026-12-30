@@ -91,7 +91,7 @@ async function main() {
       type Sale = { service?: string; drug?: boolean; qty?: number; value: number; paid?: number; mode: "cash" | "transfer" | "pos"; shift: 1 | 2; day: number; voided?: boolean };
       const sales: Sale[] = [
         ...[1, 2, 3].map((d) => ({ service: "Pink folder — Family", value: 10_000, mode: "cash" as const, shift: 1 as const, day: d })),
-        ...[1, 2, 3].map((d) => ({ service: "White folder — Single", value: 5_000, mode: "cash" as const, shift: 2 as const, day: d })),
+        ...[1, 2, 3].map((d) => ({ service: "White folder — Private", value: 5_000, mode: "cash" as const, shift: 2 as const, day: d })),
         ...[4, 5].map((d) => ({ service: "Blue folder — NHIS", value: 2_000, mode: "pos" as const, shift: 1 as const, day: d })),
         { service: "Yellow folder — KACHMA", value: 2_000, mode: "cash", shift: 1, day: 6 },
         ...[6, 7].map((d) => ({ service: "Gynaecology (GYU)", value: 17_000, mode: "transfer" as const, shift: 2 as const, day: d })),
@@ -249,7 +249,7 @@ async function main() {
       const byMode = (m: string) => sumBy(live, (s) => s.mode === m, (s) => s.paid ?? s.value) + sumBy(payments, (p) => p.mode === m, (p) => p.v);
       const svcRev = (names: string[]) => sumBy(live, (s) => names.includes(s.service ?? ""), (s) => s.value);
       const chRev = (cat: string) => sumBy(charges, (c) => c.cat === cat, (c) => c.v);
-      const folders = ["Pink folder — Family", "White folder — Single", "Blue folder — NHIS", "Yellow folder — KACHMA", "Gynaecology (GYU)", "ANC registration"];
+      const folders = ["Pink folder — Family", "White folder — Private", "Blue folder — NHIS", "Yellow folder — KACHMA", "Gynaecology (GYU)", "ANC registration"];
       const expected: Record<string, number> = {
         registration: svcRev(folders),
         consultation: svcRev(["General Doctor", "Dr. Mrs.", "Dr. Amir", "Other doctor"]) + chRev("consultation"),

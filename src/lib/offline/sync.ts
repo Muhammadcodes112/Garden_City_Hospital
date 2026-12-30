@@ -20,6 +20,7 @@
  */
 import { checkConnection, deviceId, getConnection, reportOffline, whenOnline } from "@/lib/offline/connectivity";
 import { formatReceiptNo } from "@/lib/validators/cashier";
+import { noteSynced } from "@/lib/offline/last-sync";
 import { isFormRecord, listOutbox, nextToSend, purgeOld, touchPatient, updateRecord, type DispenseOutboxRecord, type FormOutboxRecord, type OutboxRecord, type PatientOutboxRecord, type ReceiptOutboxRecord, type ServerCopy } from "@/lib/offline/store";
 
 export const MAX_ATTEMPTS = 5;
@@ -359,6 +360,8 @@ export function onSyncResult(listener: (recordId: string, result: SyncResult) =>
   return () => resultListeners.delete(listener);
 }
 function announce(recordId: string, result: SyncResult) {
+  // Step 57: Settings → Devices shows when this PC last got work through.
+  if (result.ok) noteSynced();
   resultListeners.forEach((l) => l(recordId, result));
 }
 

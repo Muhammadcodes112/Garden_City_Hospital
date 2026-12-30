@@ -63,6 +63,17 @@ export async function reportError(
   try {
     const [row] = await db.insert(appErrors).values({ kind: opts.kind, route, role, message, sentryEventId }).returning({ id: appErrors.id });
     rowId = row?.id ?? null;
+    // Step 57: the super admins are told in the app too, once a day per distinct error.
+    const { notify } = await import("@/lib/notifications/in-app");
+    await notify(db, { roles: [] }, {
+      kind: "app_error",
+      title: `Error: ${opts.kind}${route ? ` on ${route}` : ""}`,
+      body: message.slice(0, 200),
+      link: "/settings?tab=errors",
+      relatedType: "app_error",
+      relatedId: rowId ?? undefined,
+      dedupeKey: `err:${opts.kind}:${route ?? ""}:${message.slice(0, 120)}:${new Date().toISOString().slice(0, 10)}`,
+    });
   } catch {
     // The table may not exist yet, or the database is what broke. Sentry and email still go.
   }

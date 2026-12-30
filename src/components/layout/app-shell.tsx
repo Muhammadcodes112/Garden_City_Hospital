@@ -22,6 +22,8 @@ import { SentryRole } from "@/components/layout/sentry-role";
 import { OfflineProvider } from "@/components/offline/offline-provider";
 import { ConnectionPill } from "@/components/offline/connection-pill";
 import { forgetSavedPages } from "@/lib/offline/page-cache";
+import { NotificationsProvider } from "@/components/notifications/notifications-provider";
+import { NotificationBell } from "@/components/notifications/notification-bell";
 
 export function AppShell({
   userName,
@@ -113,6 +115,7 @@ export function AppShell({
               {staff ? <ConnectionPill staffId={sidebar.userId} /> : null}
               {bars > 0 ? <span className="hidden h-6 w-px bg-border lg:block" aria-hidden /> : null}
               <GlobalSearch compact={bars > 0} />
+              <NotificationBell />
               <UserMenu userName={userName} userEmail={userEmail} initialSignatureUrl={initialSignatureUrl} />
             </div>
           </div>
@@ -125,7 +128,13 @@ export function AppShell({
       </div>
     </div>
   );
-  return staff ? <OfflineProvider staffId={sidebar.userId} hrefs={sidebar.hrefs}>{shell}</OfflineProvider> : shell;
+  // Step 57: notifications for every account; staff are fed by the message poll.
+  const told = (
+    <NotificationsProvider sound={sidebar.prefs.sound} textSize={sidebar.prefs.textSize} pollSelf={!staff}>
+      {shell}
+    </NotificationsProvider>
+  );
+  return staff ? <OfflineProvider staffId={sidebar.userId} hrefs={sidebar.hrefs}>{told}</OfflineProvider> : told;
 }
 
 /** Who is signed in, and a sign-out icon: deliberately not shaped like another nav destination. */

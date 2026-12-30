@@ -1385,3 +1385,54 @@ export const hospitalNumberReturns = pgTable("hospital_number_returns", {
   returnedBy: text("returned_by").notNull().references(() => user.id),
   returnedAt: timestamp("returned_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ---------------------------------------------------------------------------
+// Step 57: notifications for every account, and each person's own settings.
+// Created by scripts/migrate-step57.ts.
+// ---------------------------------------------------------------------------
+
+/** One row per person told something. Read rows are cleared after 30 days. */
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull().default(""),
+    link: text("link"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    relatedType: text("related_type"),
+    relatedId: text("related_id"),
+    /** A timed check's key (e.g. "obs:<admission>:<gap start>"), so no one is told twice. */
+    dedupeKey: text("dedupe_key"),
+  },
+  (table) => [
+    index("notifications_user_idx").on(table.userId, table.createdAt),
+    uniqueIndex("notifications_dedupe_idx").on(table.userId, table.dedupeKey).where(sql`dedupe_key IS NOT NULL`),
+  ],
+);
+
+/** Step 57: a person's own settings. No row = the defaults for their role. */
+export const userPreferences = pgTable("user_preferences", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  /** Notification kinds this person turned off. */
+  mutedKinds: jsonb("muted_kinds").$type<string[]>().notNull().default([]),
+  /** The chime. Null = the role's default (off for patients, on for staff). */
+  sound: boolean("sound"),
+  /** A nurse's wards, for "new admission to my ward". Empty = every ward. */
+  wards: jsonb("wards").$type<string[]>().notNull().default([]),
+  textSize: text("text_size").$type<"normal" | "large" | "larger">().notNull().default("normal"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Step 57: one row, when the timed notification checks last ran. */
+export const notificationChecks = pgTable("notification_checks", {
+  id: integer("id").primaryKey(),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull(),
+});

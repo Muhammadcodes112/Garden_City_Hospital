@@ -1,16 +1,18 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
-import { toast } from "sonner";
 import { useSession } from "@/lib/auth-client";
 import type { PersonSummary, SerializedMessage } from "@/lib/messages";
+import type { NotificationView } from "@/lib/notification-kinds";
+import { NOTIFICATIONS_EVENT } from "@/components/notifications/notifications-provider";
 
 type PollResponse = {
   serverTime: string;
   people: PersonSummary[];
   unreadTotal: number;
   messages: SerializedMessage[];
+  notifications?: NotificationView[];
+  notificationsUnread?: number;
 };
 
 type MessagesPollContextValue = {
@@ -30,8 +32,6 @@ const BASE_TITLE = "Garden City Specialist Hospital — Admin";
 export function MessagesPollProvider({ children }: { children: React.ReactNode }) {
   const { data: session } = useSession();
   const meId = session?.user?.id;
-  const pathname = usePathname();
-  const router = useRouter();
 
   const [people, setPeople] = useState<PersonSummary[]>([]);
   const [unreadTotal, setUnreadTotal] = useState(0);
@@ -42,13 +42,9 @@ export function MessagesPollProvider({ children }: { children: React.ReactNode }
   // Start the cursor at "now" so the first poll never replays pre-existing
   // history as if it just arrived (no toast flood / false "new" messages).
   const cursorRef = useRef<string>(new Date().toISOString());
-  const pathnameRef = useRef(pathname);
   const peopleRef = useRef<PersonSummary[]>([]);
   const inFlightRef = useRef(false);
 
-  useEffect(() => {
-    pathnameRef.current = pathname;
-  }, [pathname]);
 
   const poll = useCallback(async () => {
     if (!meId || inFlightRef.current) return;
@@ -61,19 +57,10 @@ export function MessagesPollProvider({ children }: { children: React.ReactNode }
       if (!res.ok) return;
       const data: PollResponse = await res.json();
 
-      const incomingBySender = new Map<string, number>();
-      for (const msg of data.messages) {
-        if (msg.senderId === meId || msg.deletedAt) continue;
-        if (pathnameRef.current === `/messages/${msg.senderId}`) continue;
-        incomingBySender.set(msg.senderId, (incomingBySender.get(msg.senderId) ?? 0) + 1);
-      }
-      for (const [senderId, count] of incomingBySender) {
-        const sender = data.people.find((p) => p.id === senderId);
-        toast(sender?.name ?? "New message", {
-          description: count > 1 ? `Sent ${count} new messages` : "Sent you a message",
-          action: { label: "Open", onClick: () => router.push(`/messages/${senderId}`) },
-        });
-      }
+      // Step 57: a new message is told as a notification (kind "message"), with
+      // every other kind, by the notifications provider: this poll only hands
+      // the batch over. It replaces the toast this poll used to show itself.
+      window.dispatchEvent(new CustomEvent(NOTIFICATIONS_EVENT, { detail: { notifications: data.notifications ?? [], unread: data.notificationsUnread ?? 0 } }));
 
       peopleRef.current = data.people;
       setPeople(data.people);
@@ -89,7 +76,7 @@ export function MessagesPollProvider({ children }: { children: React.ReactNode }
     } finally {
       inFlightRef.current = false;
     }
-  }, [meId, router]);
+  }, [meId]);
 
   useEffect(() => {
     if (!meId) return;

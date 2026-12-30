@@ -7,6 +7,7 @@ import { emailProvider } from "@/lib/notifications/email";
 import { formatKobo } from "@/lib/money";
 import { formatDate } from "@/lib/date";
 import { cronRoute } from "@/lib/authz";
+import { notify } from "@/lib/notifications/in-app";
 
 export const dynamic = "force-dynamic";
 
@@ -14,11 +15,30 @@ export const dynamic = "force-dynamic";
  * Vercel Cron, 06:00 WAT (05:00 UTC): the pharmacy's daily digest (Step 33) to
  * the pharmacists and super admins. Reorder, expiry (30/60/90 days, with the
  * value at risk) and negative balances. Nothing to report sends nothing.
+ * Step 57: also tells the pharmacy in the app of each batch expiring within 30 days.
  */
 export async function GET(req: NextRequest) {
   cronRoute(req);
 
-  const a = stockAlerts(await getStockOverview(db, { withCost: true }));
+  const rows = await getStockOverview(db, { withCost: true });
+  const a = stockAlerts(rows);
+
+  // Step 57: each batch expiring within 30 days, told once, in the app.
+  const in30 = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
+  for (const r of rows) {
+    for (const b of r.batches.filter((x) => x.remaining > 0 && x.expiryDate >= today && x.expiryDate <= in30)) {
+      await notify(db, { roles: ["pharmacist"] }, {
+        kind: "batch_expiring",
+        title: `Expires soon: ${[r.name, r.strength].filter(Boolean).join(" ")}`,
+        body: `Batch ${b.batchNo} · ${b.remaining} left · expires ${formatDate(b.expiryDate)}`,
+        link: "/pharmacy",
+        relatedType: "batch",
+        relatedId: b.id,
+        dedupeKey: `expiry:${b.id}`,
+      });
+    }
+  }
   const expiring90 = a.expiring.find((e) => e.days === 90)!;
   if (a.low.length + a.negative.length + expiring90.batches + a.expired.length === 0) {
     return NextResponse.json({ sent: 0, reason: "nothing to report" });

@@ -242,3 +242,16 @@ body {
 :is(th, td).col-fit { width: 1%; white-space: nowrap; }
 :is(th, td).col-status { width: 176px; max-width: 176px; }
 :is(th, td).col-name { max-width: 0; }
+
+/* Step 57: a notification toast slides in and, when it goes, slides away. Still for reduced motion. */
+@keyframes gch-toast-in {
+  from { opacity: 0; transform: translateX(24px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes gch-toast-out {
+  to { opacity: 0; transform: translateX(24px); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .gch-toast { animation: gch-toast-in 0.25s ease-out; }
+  .gch-toast-leaving { animation: gch-toast-out 0.25s ease-in forwards; }
+}

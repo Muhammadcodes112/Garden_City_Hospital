@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { requireCan } from "@/lib/authz";
+import { getMyAccount } from "@/lib/my-account";
+import { MyAccountSections } from "@/components/settings/my-account-sections";
 import {
   getActivitySignals,
   getActivityFilterMeta,
@@ -22,6 +24,7 @@ export const dynamic = "force-dynamic";
 
 const TABS = [
   { id: "users", label: "Users & roles" },
+  { id: "account", label: "My account" },
   { id: "activity", label: "Activity log" },
   { id: "metrics", label: "Metrics" },
   { id: "errors", label: "Errors" },
@@ -52,8 +55,22 @@ async function ActivityTab({ nav }: { nav: React.ReactNode }) {
   );
 }
 
+/**
+ * Step 57: every role has Settings. Everyone sees their own account (profile,
+ * password, devices, notifications, text size); a super admin keeps its extra
+ * tabs beside it. Same page, more sections.
+ */
 export default async function SettingsPage(props: { searchParams: Promise<{ tab?: string }> }) {
-  await requireCan("management");
+  const session = await requireCan("settings.own");
+  if (session.role !== "super_admin") {
+    const account = await getMyAccount(session.user.id, session.role, session.session.id);
+    return (
+      <div className="space-y-4">
+        <PageHeader title="Settings" />
+        <MyAccountSections account={account} />
+      </div>
+    );
+  }
   const { tab: requested } = await props.searchParams;
   const tab: TabId = TABS.some((t) => t.id === requested) ? (requested as TabId) : "users";
 
@@ -66,7 +83,12 @@ export default async function SettingsPage(props: { searchParams: Promise<{ tab?
 
   return (
     <div className="space-y-4">
-      {tab === "users" ? <UsersRolesView nav={nav} /> : tab === "activity" ? <ActivityTab nav={nav} /> : tab === "errors" ? <ErrorsView nav={nav} /> : tab === "duplicates" ? <DuplicatesView nav={nav} /> : tab === "offline" ? <OfflineView nav={nav} /> : (
+      {tab === "account" ? (
+        <>
+          <PageHeader title="Settings" nav={nav} />
+          <MyAccountSections account={await getMyAccount(session.user.id, session.role, session.session.id)} />
+        </>
+      ) : tab === "users" ? <UsersRolesView nav={nav} /> : tab === "activity" ? <ActivityTab nav={nav} /> : tab === "errors" ? <ErrorsView nav={nav} /> : tab === "duplicates" ? <DuplicatesView nav={nav} /> : tab === "offline" ? <OfflineView nav={nav} /> : (
         <div className="space-y-8">
           <PageHeader title="Settings" nav={nav} />
           <CashMetricsView />

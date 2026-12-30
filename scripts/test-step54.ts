@@ -120,7 +120,7 @@ async function main() {
   check("pill in the app bar, staff only", shell.includes("staff ? <ConnectionPill") && shell.includes('sidebar.role !== "patient"'));
   check("sign-out forgets saved pages (both buttons)", shell.includes("await forgetSavedPages()") && read("src/components/layout/user-menu.tsx").includes("await forgetSavedPages()"));
   check("pill words", read("src/components/offline/connection-pill.tsx").includes("`Offline — ${waiting ? items : \"nothing waiting\"}`"));
-  check("Settings has an Offline tab", read("src/app/(staff)/(super)/settings/page.tsx").includes('id: "offline"'));
+  check("Settings has an Offline tab", read("src/app/(staff)/settings/page.tsx").includes('id: "offline"'));
   // Phase 2: the queue.
   const { backoffMs, MAX_ATTEMPTS } = await import("../src/lib/offline/sync");
   check("backoff 30s, 1m, 2m, 4m", [1, 2, 3, 4].map(backoffMs).join() === "30000,60000,120000,240000");

@@ -769,7 +769,7 @@ async function migrate() {
       {
         category: "Registration (folders)",
         items: [
-          { name: "White folder — Single", naira: 5000, folderColour: "white" },
+          { name: "White folder — Private", naira: 5000, folderColour: "white" },
           { name: "Pink folder — Family", naira: 10000, folderColour: "pink" },
           { name: "Green folder — Dr. Mrs.", naira: 0, folderColour: "green" },
           { name: "Yellow folder — KACHMA", naira: 0, folderColour: "yellow" },

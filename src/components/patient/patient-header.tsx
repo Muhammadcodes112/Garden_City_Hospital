@@ -4,7 +4,8 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
-import { Calendar, LogOut, User, Menu, X } from "lucide-react";
+import { Calendar, LogOut, User, Menu, X, Settings } from "lucide-react";
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
 
@@ -25,8 +26,11 @@ export function PatientHeader({
     router.refresh();
   }
 
-  // Step 41: My appointments, and nothing else.
-  const navItems = [{ href: "/patient", label: "My appointments", icon: Calendar }];
+  // Step 41: My appointments. Step 57: and the patient's own Settings.
+  const navItems = [
+    { href: "/patient", label: "My appointments", icon: Calendar },
+    { href: "/patient/settings", label: "Settings", icon: Settings },
+  ];
 
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-card">
@@ -82,6 +86,7 @@ export function PatientHeader({
 
         {/* User Account / Sign Out */}
         <div className="hidden md:flex items-center gap-3">
+          <NotificationBell />
           <div className="text-right">
             <div className="text-xs font-bold text-foreground truncate max-w-[150px]">
               {userName}
@@ -105,6 +110,7 @@ export function PatientHeader({
 
         {/* Mobile menu button */}
         <div className="flex items-center gap-2 md:hidden">
+          <NotificationBell />
           <Button
             variant="ghost"
             size="icon"

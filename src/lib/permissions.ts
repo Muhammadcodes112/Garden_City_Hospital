@@ -89,6 +89,8 @@ export const PERMISSIONS = {
   finance: SUPER,
   /** Activity log, staff accounts, settings, metrics, claims. */
   management: SUPER,
+  /** Step 57: one's own Settings (profile, password, devices, notifications, text size). Every staff role; patients have theirs at /patient/settings. */
+  "settings.own": ALL,
 } as const satisfies Record<string, readonly StaffRole[]>;
 
 export type Action = keyof typeof PERMISSIONS;

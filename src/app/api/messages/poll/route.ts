@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCan } from "@/lib/authz";
 import { getMessageUpdatesSince, listMessagePeople, serializeMessages } from "@/lib/messages";
+import { notificationsSince, runTimedChecks, unreadCount } from "@/lib/notifications/in-app";
 
 export const dynamic = "force-dynamic";
 
@@ -13,9 +14,13 @@ export async function GET(req: NextRequest) {
   const serverTime = new Date();
 
   try {
-    const [people, updates] = await Promise.all([
+    // Step 57: notifications ride on this poll (the "realtime channel"), with the timed checks gated to once a minute.
+    await runTimedChecks(serverTime);
+    const [people, updates, fresh, notificationsUnread] = await Promise.all([
       listMessagePeople(meId),
       Number.isNaN(since.getTime()) ? Promise.resolve([]) : getMessageUpdatesSince(meId, since),
+      Number.isNaN(since.getTime()) ? Promise.resolve([]) : notificationsSince(meId, since),
+      unreadCount(meId),
     ]);
 
     const unreadTotal = people.reduce((sum, p) => sum + p.unreadCount, 0);
@@ -25,6 +30,8 @@ export async function GET(req: NextRequest) {
       people,
       unreadTotal,
       messages: await serializeMessages(updates),
+      notifications: fresh,
+      notificationsUnread,
     });
   } catch (err) {
     console.error("Failed to poll messages:", err);

@@ -11,6 +11,9 @@ import { PageHeaderProvider, PageHeaderSlot } from "@/components/layout/page-hea
 import { SentryRole } from "@/components/layout/sentry-role";
 import { OfflineProvider } from "@/components/offline/offline-provider";
 import { ConnectionPill } from "@/components/offline/connection-pill";
+import { NotificationsProvider } from "@/components/notifications/notifications-provider";
+import { NotificationBell } from "@/components/notifications/notification-bell";
+import { getPreferences } from "@/lib/preferences";
 
 /**
  * In production the cashier area must run on the restricted cashier_app login
@@ -54,6 +57,7 @@ export default async function CashierLayout({ children }: { children: React.Reac
   const session = await requireCan("cashier.desk");
   const role = session.role;
   const notConfigured = !isCashierDbConfigured();
+  const prefs = await getPreferences(session.user.id, role);
 
   // The page itself never scrolls: the shell is pinned to the viewport and
   // only <main> (or the desk's own lists inside it) scrolls.
@@ -61,6 +65,7 @@ export default async function CashierLayout({ children }: { children: React.Reac
   return (
     <OfflineProvider staffId={session.user.id} hrefs={["/cashier"]}>
     <MessagesPollProvider>
+    <NotificationsProvider sound={prefs.sound} textSize={prefs.textSize}>
     <SentryRole role={role} />
     <PageHeaderProvider dark>
     <div className="flex h-dvh flex-col overflow-hidden bg-background">
@@ -81,6 +86,7 @@ export default async function CashierLayout({ children }: { children: React.Reac
             <ConnectionPill staffId={session.user.id} />
             {/* Step 42: a cashier never admits anyone; messages is what she needs one click away. */}
             <CashierMessagesLink />
+            <NotificationBell onDark />
             <Link href="/dashboard" className="text-xs font-semibold text-white/80 hover:text-white underline-offset-2 hover:underline">
               Dashboard
             </Link>
@@ -96,6 +102,7 @@ export default async function CashierLayout({ children }: { children: React.Reac
       <main className="min-h-0 flex-1 overflow-y-auto p-2 sm:p-3">{notConfigured ? <SetupNotice isSuperAdmin={role === "super_admin"} /> : children}</main>
     </div>
     </PageHeaderProvider>
+    </NotificationsProvider>
     </MessagesPollProvider>
     </OfflineProvider>
   );

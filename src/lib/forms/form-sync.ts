@@ -1,4 +1,5 @@
 import "server-only";
+import { notify } from "@/lib/notifications/in-app";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
 import type { db } from "@/db";
@@ -226,6 +227,16 @@ export async function applyFormSave(tx: Tx, actor: Actor, input: FormSyncInput):
       const items = (finalData.items ?? []) as { inventoryItemId?: string | null }[];
       const drugIds = [...new Set(items.map((i) => i.inventoryItemId).filter((id): id is string => Boolean(id)))];
       if (drugIds.length) await tx.update(inventoryItems).set({ dispenseCount: sql`${inventoryItems.dispenseCount} + 1` }).where(inArray(inventoryItems.id, drugIds));
+      // Step 57: the pharmacy has a new prescription to dispense.
+      const p = patientValues.data as { firstNames?: string; surname?: string };
+      await notify(tx, { roles: ["pharmacist"] }, {
+        kind: "prescription_to_dispense",
+        title: `New prescription: ${`${p.firstNames ?? ""} ${p.surname ?? ""}`.trim() || "a patient"}`,
+        body: `From ${actor.name} · ${items.length} item${items.length === 1 ? "" : "s"}`,
+        link: "/prescriptions",
+        relatedType: "form_record",
+        relatedId: input.recordId,
+      });
     }
     // Step 29: the charge on the patient's account, when the hospital has turned it on (not for a report).
     if (input.type !== "medical_report") {

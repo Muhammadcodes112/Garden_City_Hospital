@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { appointments, doctors } from "@/db/schema";
 import { getNextAvailableSlots } from "./availability";
 import { dispatchAppointmentNotification } from "@/lib/notifications";
+import { notify } from "@/lib/notifications/in-app";
 import { withDoctorTitle } from "@/lib/doctor-title";
 
 export interface BookAppointmentInput {
@@ -46,6 +47,44 @@ export function isUniqueSlotViolation(err: any): boolean {
  * Enforces DB-level unique partial index check, 2-hour minimum lead time,
  * and catches unique collisions with friendly suggestions.
  */
+const apptWhen = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lagos", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+/**
+ * Step 57: reception hears of every booking, change, cancellation and arrival;
+ * the patient, when the appointment is on their own account, of what happened
+ * to it (and nothing clinical). `by`: whoever did it, who isn't told.
+ */
+export async function tellAppointment(
+  a: { id: string; patientName: string; patientUserId: string | null; startsAt: Date },
+  doctorName: string | null,
+  what: "booked" | "changed" | "cancelled" | "arrived",
+  by: string | null,
+) {
+  const at = apptWhen.format(a.startsAt);
+  const withDr = doctorName ? ` with ${doctorName}` : "";
+  const staffKind = what === "cancelled" ? "appointment_cancelled" : what === "arrived" ? "patient_arrived" : "appointment_booked";
+  const staffTitle = { booked: "Appointment booked", changed: "Appointment moved", cancelled: "Appointment cancelled", arrived: "Patient arrived" }[what];
+  await notify(db, { roles: ["reception"], except: by }, {
+    kind: staffKind,
+    title: `${staffTitle}: ${a.patientName}`,
+    body: `${at}${withDr}`,
+    link: "/appointments",
+    relatedType: "appointment",
+    relatedId: a.id,
+  });
+  if (a.patientUserId && what !== "arrived") {
+    const patientTitle = { booked: "Appointment confirmed", changed: "Appointment changed", cancelled: "Appointment cancelled" }[what];
+    await notify(db, { users: [a.patientUserId], except: by }, {
+      kind: "patient_appointment",
+      title: patientTitle,
+      body: `${at}${withDr}`,
+      link: "/patient",
+      relatedType: "appointment",
+      relatedId: a.id,
+    });
+  }
+}
+
 export async function bookPublicAppointment(
   input: BookAppointmentInput,
 ): Promise<BookingResult> {
@@ -110,6 +149,7 @@ export async function bookPublicAppointment(
       },
       inserted.id,
     ).catch(() => {});
+    await tellAppointment(inserted, withDoctorTitle(doctor.fullName), "booked", input.patientUserId || null);
 
     return {
       success: true,
@@ -190,6 +230,7 @@ export async function bookStaffAppointment(
       },
       inserted.id,
     ).catch(() => {});
+    await tellAppointment(inserted, withDoctorTitle(doctor.fullName), "booked", input.staffUserId);
 
     return {
       success: true,
@@ -278,6 +319,7 @@ export async function cancelPatientAppointment(
       updated.id,
     ).catch(() => {});
   }
+  await tellAppointment(updated, doctor ? withDoctorTitle(doctor.fullName) : null, "cancelled", patientUserId);
 
   return { success: true };
 }
@@ -358,6 +400,7 @@ export async function reschedulePatientAppointment(
       },
       updated.id,
     ).catch(() => {});
+    await tellAppointment(updated, withDoctorTitle(doctor.fullName), "changed", updated.patientUserId);
 
     return {
       success: true,
@@ -415,6 +458,7 @@ export async function staffUpdateAppointmentStatus(
   appointmentId: string,
   status: "arrived" | "in_consultation" | "completed" | "cancelled" | "no_show",
   cancelledReason?: string,
+  actorId: string | null = null,
 ) {
   const updateData: any = {
     status,
@@ -432,5 +476,9 @@ export async function staffUpdateAppointmentStatus(
     .where(eq(appointments.id, appointmentId))
     .returning();
 
+  if (updated && (status === "arrived" || status === "cancelled")) {
+    const doctor = await db.query.doctors.findFirst({ where: eq(doctors.id, updated.doctorId) });
+    await tellAppointment(updated, doctor ? withDoctorTitle(doctor.fullName) : null, status, actorId);
+  }
   return updated;
 }

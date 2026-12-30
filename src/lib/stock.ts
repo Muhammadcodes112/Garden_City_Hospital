@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { expenses, formRecords, inventoryItems, patients, receipts, stockBatches, stockMovements, stockTakeLines, stockTakes, user } from "@/db/schema";
 import { logEvent, type ActorRole } from "@/lib/activity";
+import { notify } from "@/lib/notifications/in-app";
 import { lagosToday, type Client } from "@/lib/accounts";
 import { prescriptionForDispensary } from "@/lib/patient-summary";
 import { formatKobo } from "@/lib/money";
@@ -127,7 +128,7 @@ export async function dispenseStock(
   }
   if (wanted.size === 0) return { allocations: [], warnings: [] };
   const drugs = await client
-    .select({ id: inventoryItems.id, name: inventoryItems.name, strength: inventoryItems.strength, isStocked: inventoryItems.isStocked, unit: inventoryItems.dispenseUnit })
+    .select({ id: inventoryItems.id, name: inventoryItems.name, strength: inventoryItems.strength, isStocked: inventoryItems.isStocked, unit: inventoryItems.dispenseUnit, reorderLevel: inventoryItems.reorderLevel })
     .from(inventoryItems)
     .where(inArray(inventoryItems.id, [...wanted.keys()]));
   const stocked = drugs.filter((d) => d.isStocked);
@@ -158,6 +159,17 @@ export async function dispenseStock(
       allocations.push(...parts.map((p) => ({ drugId: d.id, drugName: name, ...p })));
       const [after] = await tx.select({ qty: liveQty }).from(stockMovements).where(eq(stockMovements.drugId, d.id));
       const onHand = Number(after?.qty ?? 0);
+      // Step 57: this dispense took it to its reorder level (told once, as it crosses).
+      if (d.reorderLevel > 0 && onHand <= d.reorderLevel && onHand + qty > d.reorderLevel) {
+        await notify(tx, { roles: ["pharmacist"] }, {
+          kind: "reorder_level",
+          title: `Reorder: ${name}`,
+          body: `${onHand} ${unitLabel(d.unit as DispenseUnit | null, onHand)} left (reorder at ${d.reorderLevel})`,
+          link: "/pharmacy",
+          relatedType: "drug",
+          relatedId: d.id,
+        });
+      }
       if (onHand < 0) {
         const msg = `${name}: stock is now ${onHand} ${unitLabel(d.unit as DispenseUnit | null, onHand)}. More was dispensed than the system holds; it needs reconciling.`;
         warnings.push(msg);
@@ -183,6 +195,24 @@ export async function dispenseStock(
       targetId: input.prescriptionId ?? input.receiptId ?? stocked[0]!.id,
       metadata: { allocations: allocations.map((a) => ({ drugId: a.drugId, batchId: a.batchId, quantity: a.quantity })), patientId: input.patientId ?? null },
     });
+    // Step 57: the doctor who wrote the prescription is told it was dispensed.
+    if (input.prescriptionId) {
+      const [rx] = await tx
+        .select({ by: formRecords.createdBy, name: sql<string>`trim(${patients.firstNames} || ' ' || ${patients.surname})` })
+        .from(formRecords)
+        .leftJoin(patients, eq(patients.id, formRecords.patientId))
+        .where(eq(formRecords.id, input.prescriptionId));
+      if (rx?.by) {
+        await notify(tx, { users: [rx.by] }, {
+          kind: "prescription_dispensed",
+          title: `Dispensed: ${rx.name || "your prescription"}`,
+          body: `${actor.name} dispensed ${stocked.map((d) => d.name).join(", ")}`,
+          link: `/documents/${input.prescriptionId}`,
+          relatedType: "form_record",
+          relatedId: input.prescriptionId,
+        });
+      }
+    }
     return { allocations, warnings };
   });
 }

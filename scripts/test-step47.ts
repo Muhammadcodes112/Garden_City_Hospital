@@ -39,7 +39,7 @@ const PAGES = [
   "src/components/admin/price-list-view.tsx",
   "src/components/admin/users-roles-view.tsx",
   "src/components/admin/activity-log-view.tsx",
-  "src/app/(staff)/(super)/settings/page.tsx",
+  "src/app/(staff)/settings/page.tsx",
 ];
 for (const f of PAGES) {
   const s = read(f);
@@ -58,7 +58,7 @@ check("each role one sentence-ish line under 90 chars", lines.every((m) => m[2].
 check("roles table rows 45px", /<tr key=\{role\} className="h-\[45px\]">/.test(users));
 check("View opens the detail", /setRoleDetail\(role\)/.test(users) && /TIER_CARDS\.find\(\(t\) => t\.role === roleDetail\)/.test(users));
 check("no role cards grid", !/TIER CARDS/.test(users));
-check("Settings tabs in the app bar", /nav=\{nav\}/.test(read("src/app/(staff)/(super)/settings/page.tsx")));
+check("Settings tabs in the app bar", /nav=\{nav\}/.test(read("src/app/(staff)/settings/page.tsx")));
 
 // C. No Staff door.
 check("/users route deleted", !existsSync(join(ROOT, "src/app/(staff)/(super)/users/page.tsx")));

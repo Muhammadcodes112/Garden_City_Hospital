@@ -12,6 +12,7 @@ import {
   statementColumns,
   user,
 } from "@/db/schema";
+import { notify } from "@/lib/notifications/in-app";
 import { logEvent } from "@/lib/activity";
 import { formatKobo, koboToNairaInput } from "@/lib/money";
 import { getAccountSummary, lagosToday, type Client, type LedgerActor, type LedgerResult } from "@/lib/accounts";
@@ -112,6 +113,16 @@ export async function admitPatient(
       targetType: "admission",
       targetId: a!.id,
       metadata: { patientId: p.id, accountId: p.accountId, ward, bed: input.bed ?? null, admittedAt },
+    });
+    // Step 57: the ward's nurses are told.
+    await notify(tx, { roles: ["nurse"] }, {
+      kind: "ward_admission",
+      title: `New admission: ${p.name}`,
+      body: `${ward}${input.bed?.trim() ? `, bed ${input.bed.trim()}` : ""} · admitted by ${actor.name}`,
+      link: "/admissions",
+      relatedType: "admission",
+      relatedId: a!.id,
+      ward,
     });
     return a!.id;
   });
@@ -288,6 +299,15 @@ export async function approveBill(client: Client, actor: LedgerActor, billId: st
       targetId: billId,
       metadata: { billNo: b.billNo, admissionId: b.admissionId },
     });
+    // Step 57: the cashier can now settle it.
+    await notify(tx, { roles: ["cashier"] }, {
+      kind: "bill_approved",
+      title: `Bill ${formatBillNo(b.billNo)} approved: ${b.snapshot.patientName}`,
+      body: `Ready to settle · balance ${formatKobo(b.snapshot.balanceKobo)}`,
+      link: "/cashier",
+      relatedType: "discharge_bill",
+      relatedId: billId,
+    });
   });
   return { ok: true, value: { approved: true } };
 }
@@ -309,7 +329,7 @@ export async function dischargeBlocker(client: Client, admissionId: string): Pro
 
 async function closeStay(tx: Tx, actor: LedgerActor, admissionId: string, how: string) {
   const [a] = await tx
-    .select({ patientId: admissions.patientId, billId: admissions.dischargeBillId, admittedAt: admissions.admittedAt })
+    .select({ patientId: admissions.patientId, billId: admissions.dischargeBillId, admittedAt: admissions.admittedAt, admittedBy: admissions.admittedBy })
     .from(admissions)
     .where(eq(admissions.id, admissionId));
   const [b] = await tx.select({ snapshot: dischargeBills.snapshot }).from(dischargeBills).where(eq(dischargeBills.id, a!.billId!));
@@ -325,6 +345,15 @@ async function closeStay(tx: Tx, actor: LedgerActor, admissionId: string, how: s
     targetType: "admission",
     targetId: admissionId,
     metadata: { patientId: a!.patientId, dischargeDate: snap.dischargeDate, billId: a!.billId },
+  });
+  // Step 57: the doctor who admitted them is told.
+  await notify(tx, { users: [a!.admittedBy] }, {
+    kind: "admission_discharged",
+    title: `Discharged: ${snap.patientName}`,
+    body: `Discharged by ${actor.name} (${how})`,
+    link: "/admissions",
+    relatedType: "admission",
+    relatedId: admissionId,
   });
 }
 

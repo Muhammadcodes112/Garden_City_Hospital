@@ -76,7 +76,8 @@ for (const file of walk(APP).filter((f) => f.endsWith(`${sep}page.tsx`))) {
 }
 routes.sort((a, b) => a.url.localeCompare(b.url));
 
-const TABS: Record<Role, readonly string[]> = { ...ROLE_TABS, super_admin: navHrefsFor("super_admin"), patient: ["/patient"] };
+// Step 57: the patient portal has Settings beside My appointments.
+const TABS: Record<Role, readonly string[]> = { ...ROLE_TABS, super_admin: navHrefsFor("super_admin"), patient: ["/patient", "/patient/settings"] };
 const TAB_PAGES = new Set(Object.values(TABS).flat());
 
 /** A detail page belongs to the tab it is opened from. */

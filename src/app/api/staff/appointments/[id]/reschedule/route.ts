@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { appointments, doctors } from "@/db/schema";
 import { getNextAvailableSlots } from "@/lib/appointments/availability";
 import { dispatchAppointmentNotification } from "@/lib/notifications";
-import { isUniqueSlotViolation } from "@/lib/appointments/booking";
+import { isUniqueSlotViolation, tellAppointment } from "@/lib/appointments/booking";
 import { withDoctorTitle } from "@/lib/doctor-title";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +14,7 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  await requireCan("appointments.manage");
+  const session = await requireCan("appointments.manage");
   try {
     const { id } = await params;
     const body = await req.json();
@@ -66,6 +66,8 @@ export async function POST(
         },
         updated.id,
       ).catch(() => {});
+      // Step 57: reception and the patient's own account hear of the move.
+      await tellAppointment(updated, withDoctorTitle(doctor.fullName), "changed", session.user.id);
 
       return NextResponse.json({ success: true, appointment: updated });
     } catch (err: any) {

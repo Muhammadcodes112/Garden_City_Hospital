@@ -1,6 +1,8 @@
 import { requireRole } from "@/lib/authz";
 import { PatientHeader } from "@/components/patient/patient-header";
 import { SentryRole } from "@/components/layout/sentry-role";
+import { NotificationsProvider } from "@/components/notifications/notifications-provider";
+import { getPreferences } from "@/lib/preferences";
 
 // Deliberately separate from (staff)/layout.tsx's AppShell: a patient must
 // never load the staff shell (nav links to patient records, messages,
@@ -11,8 +13,11 @@ export default async function PatientLayout({
   children: React.ReactNode;
 }) {
   const session = await requireRole("patient");
+  const prefs = await getPreferences(session.user.id, "patient");
 
+  // Step 57: notifications (appointments only, never clinical), polled by the portal itself.
   return (
+    <NotificationsProvider sound={prefs.sound} textSize={prefs.textSize} pollSelf>
     <div className="flex min-h-screen flex-col bg-background">
       <SentryRole role="patient" />
       <PatientHeader
@@ -23,5 +28,6 @@ export default async function PatientLayout({
         {children}
       </main>
     </div>
+    </NotificationsProvider>
   );
 }

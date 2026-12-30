@@ -84,7 +84,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { href: "/claims", label: "Claims", icon: FileSpreadsheet, roles: may("management") },
       { href: "/finance", label: "Money", icon: Landmark, roles: may("finance") },
       { href: "/activity", label: "Activity log", icon: Activity, roles: may("management") },
-      { href: "/settings", label: "Settings", icon: Settings, roles: may("management") },
+      { href: "/settings", label: "Settings", icon: Settings, roles: may("settings.own") },
     ],
   },
 ];
@@ -95,11 +95,11 @@ export const NAV_GROUPS: readonly NavGroup[] = [
  * the order is all this adds. A super admin gets every group, in NAV_GROUPS order.
  */
 export const ROLE_TABS: Record<Exclude<StaffRole, "super_admin">, readonly string[]> = {
-  reception: ["/dashboard", "/patients", "/appointments", "/admissions", "/price-list", "/messages"],
-  doctor: ["/dashboard", "/doctors-workstation", "/records", "/patients", "/appointments", "/admissions", "/inventory", "/messages"],
-  nurse: ["/dashboard", "/admissions", "/vitals", "/medication", "/records", "/patients", "/messages"],
-  cashier: ["/dashboard", "/cashier", "/billing", "/price-list", "/patients", "/messages"],
-  pharmacist: ["/dashboard", "/prescriptions", "/pharmacy", "/inventory", "/price-list", "/messages"],
+  reception: ["/dashboard", "/patients", "/appointments", "/admissions", "/price-list", "/messages", "/settings"],
+  doctor: ["/dashboard", "/doctors-workstation", "/records", "/patients", "/appointments", "/admissions", "/inventory", "/messages", "/settings"],
+  nurse: ["/dashboard", "/admissions", "/vitals", "/medication", "/records", "/patients", "/messages", "/settings"],
+  cashier: ["/dashboard", "/cashier", "/billing", "/price-list", "/patients", "/messages", "/settings"],
+  pharmacist: ["/dashboard", "/prescriptions", "/pharmacy", "/inventory", "/price-list", "/messages", "/settings"],
 };
 
 export const NAV_ITEMS: readonly NavItem[] = NAV_GROUPS.flatMap((g) => g.items);

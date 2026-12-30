@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { notify } from "@/lib/notifications/in-app";
 import { db } from "@/db";
 import { syncFailures } from "@/db/schema";
 import { requireRole, STAFF_ROLES } from "@/lib/authz";
@@ -34,5 +35,15 @@ export async function POST(req: Request) {
     .insert(syncFailures)
     .values(values)
     .onConflictDoUpdate({ target: syncFailures.key, set: { reason: values.reason, attempts: values.attempts, reportedAt: new Date(), resolvedAt: null } });
+  // Step 57: the super admins are told, once per piece of stuck work.
+  await notify(db, { roles: [] }, {
+    kind: "sync_failed",
+    title: `Stuck on a PC: ${session.user.name}'s work`,
+    body: values.reason,
+    link: "/settings?tab=offline",
+    relatedType: "sync_failure",
+    relatedId: values.key,
+    dedupeKey: `sync:${values.key}`,
+  });
   return NextResponse.json({ ok: true });
 }

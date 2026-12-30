@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { conversationParticipants, conversations, messageAttachments, messages, user } from "@/db/schema";
 import { hydrateAttachments, type SerializedAttachment } from "@/lib/message-attachments";
 import { logEvent, type ActorRole } from "@/lib/activity";
+import { notify } from "@/lib/notifications/in-app";
 import type { MessageAttachmentInput } from "@/lib/validators/message";
 
 export function dmKeyFor(userIdA: string, userIdB: string): string {
@@ -330,6 +331,20 @@ export async function insertMessageWithAttachment(params: {
     }
 
     await tx.update(conversations).set({ lastMessageAt: message!.createdAt }).where(eq(conversations.id, conversationId));
+
+    // Step 57: the recipients are told (who it's from, never what it says).
+    const [others, [sender]] = await Promise.all([
+      tx.select({ id: conversationParticipants.userId }).from(conversationParticipants).where(and(eq(conversationParticipants.conversationId, conversationId), ne(conversationParticipants.userId, senderId))),
+      tx.select({ name: user.name }).from(user).where(eq(user.id, senderId)),
+    ]);
+    await notify(tx, { users: others.map((o) => o.id) }, {
+      kind: "message",
+      title: `Message from ${sender?.name ?? "a colleague"}`,
+      body: attachment ? "Sent you a message with an attachment" : "Sent you a message",
+      link: `/messages/${senderId}`,
+      relatedType: "conversation",
+      relatedId: conversationId,
+    });
 
     if (activityLog) {
       await logEvent({
