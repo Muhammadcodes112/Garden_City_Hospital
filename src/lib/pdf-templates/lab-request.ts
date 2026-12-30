@@ -5,6 +5,7 @@ import {
   getBaseFontFaces,
 } from "@/lib/pdf-assets";
 import { pageGeometryCssFixed } from "@/lib/pdf-templates/print-shell";
+import { RAISED_BY_LAB, type LabResultEntry } from "@/lib/lab/labels";
 import { HOSPITAL_STAMP_CSS, hospitalStampHtml } from "@/lib/pdf-templates/stamp";
 import { LAB_FORM_COLUMNS, LAB_TEST_BY_ID } from "@/lib/lab-tests/catalog";
 import { formatDate } from "@/lib/date";
@@ -85,8 +86,12 @@ export function labRequestPdfHtml(opts: {
   patient: LabPdfPatient;
   data: LabRequestData;
   isDraft: boolean;
+  /** Step 59: the lab raised it for a walk-in; no doctor ordered it. */
+  raisedByLab?: boolean;
+  /** Step 59: the results as they stand (the latest entry), if any. */
+  results?: LabResultEntry | null;
 }): string {
-  const { patient, data, isDraft } = opts;
+  const { patient, data, isDraft, raisedByLab = false, results = null } = opts;
   const selected = new Set(data.testsSelected);
   const patientName = `${patient.firstNames} ${patient.surname}`.trim();
   const collection =
@@ -254,6 +259,13 @@ export function labRequestPdfHtml(opts: {
     text-align: center;
   }
   .footer-fields { position: relative; margin-top: 4px; flex-shrink: 0; }
+  .raised-by-lab { flex-shrink: 0; margin: 0 auto 6px; text-align: center; font-weight: 800; font-size: 8.5pt; color: #8A5A00; border: 1.5px solid #8A5A00; border-radius: 4px; padding: 3px 8px; }
+  .results { flex-shrink: 0; margin-top: 6px; }
+  .results h2 { font-size: 9pt; font-weight: 800; margin: 0 0 3px; letter-spacing: 0.04em; }
+  .results table { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
+  .results td { border-bottom: 1px solid #ccc; padding: 2px 4px; }
+  .results td:first-child { width: 45%; }
+  .results .by { margin-top: 3px; font-size: 7.5pt; color: #444; }
   ${HOSPITAL_STAMP_CSS}
   .footer-fields .field-group:last-child { margin-bottom: 0; }
   .sig-img { max-height: 26px; max-width: 140px; vertical-align: bottom; }
@@ -325,6 +337,7 @@ export function labRequestPdfHtml(opts: {
     </header>
 
     <div class="title-banner">LABORATORY REQUEST FORM</div>
+    ${raisedByLab ? `<div class="raised-by-lab">${escapeHtml(RAISED_BY_LAB.toUpperCase())}</div>` : ""}
 
     ${fieldGroup([
       { label: "Patient's Name:", value: patientName, flex: 3 },
@@ -344,10 +357,12 @@ export function labRequestPdfHtml(opts: {
     <div class="columns">${columns}</div>
     <div class="rule-thick"></div>
 
+    ${resultsHtml(results)}
+
     <div class="footer-fields">
       ${hospitalStampHtml("right: 8px; top: -10px; width: 64px; height: 64px;")}
       ${fieldGroup([
-        { label: "Referring Doctor:", value: withDoctorTitle(data.referringDoctor), flex: 2 },
+        { label: "Referring Doctor:", value: raisedByLab ? "None: raised by the laboratory" : withDoctorTitle(data.referringDoctor), flex: 2 },
         { label: "Phone No.:", value: data.referringPhone || "", flex: 1 },
       ])}
       ${fieldGroup([
@@ -370,6 +385,17 @@ export function labRequestPdfHtml(opts: {
 </div>
 </body>
 </html>`;
+}
+
+/** Step 59: the results as they stand, with who entered them; a correction says so and why. */
+function resultsHtml(entry: LabResultEntry | null): string {
+  if (!entry) return "";
+  const rows = entry.results.map((r) => `<tr><td>${escapeHtml(r.label)}</td><td><b>${escapeHtml(r.value || "—")}</b></td></tr>`).join("");
+  const at = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lagos", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(entry.enteredAt));
+  const by = entry.correctsId
+    ? `Corrected by ${escapeHtml(entry.enteredByName)}, ${at}: ${escapeHtml(entry.correctionReason ?? "")}. The earlier entry is kept on the record.`
+    : `Entered by ${escapeHtml(entry.enteredByName)}, ${at}`;
+  return `<div class="results"><h2>LABORATORY RESULTS</h2><table>${rows}</table>${entry.comment ? `<div class="by">${escapeHtml(entry.comment)}</div>` : ""}<div class="by">${by}</div></div>`;
 }
 
 export function labRequestPdfFilename(patient: LabPdfPatient, formDate: string) {

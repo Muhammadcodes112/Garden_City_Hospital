@@ -14,6 +14,8 @@ export default async function PatientsPage() {
     clinicalWrite: allows(role, "clinical.write"),
     // Step 42: the Payments tab and receipts, read-only for reception.
     ledger: allows(role, "billing.history"),
+    // Step 59: the lab sees a patient's lab requests and results, nothing else of the record.
+    labHistory: allows(role, "lab.requests") && !allows(role, "clinical.read"),
     export: allows(role, "patients.export"),
     delete: allows(role, "patients.delete"),
   };

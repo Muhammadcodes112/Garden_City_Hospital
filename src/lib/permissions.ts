@@ -7,7 +7,7 @@
  * No server-only import here, so client components can read it for display.
  */
 
-export const STAFF_ROLES = ["super_admin", "doctor", "nurse", "reception", "cashier", "pharmacist"] as const;
+export const STAFF_ROLES = ["super_admin", "doctor", "nurse", "laboratory", "reception", "cashier", "pharmacist"] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 /** "patient" is the patient portal's own account, never staff. */
 export type Role = StaffRole | "patient";
@@ -24,7 +24,8 @@ export const PERMISSIONS = {
 
   // Patients. Search returns identity only; the serialiser decides the rest.
   // Step 41: the pharmacy works from the dispensing queue, not the patient list.
-  "patients.search": ["super_admin", "doctor", "nurse", "reception", "cashier"],
+  // Step 59: the lab looks patients up too; the serialiser gives it identity (with age and sex) and lab history only.
+  "patients.search": ["super_admin", "doctor", "nurse", "laboratory", "reception", "cashier"],
   "patients.register": ["super_admin", "reception"],
   /** Identity and contact details, next of kin, payment scheme. */
   "patients.editIdentity": ["super_admin", "reception"],
@@ -40,6 +41,14 @@ export const PERMISSIONS = {
   /** Lab requests, prescriptions, medical reports: create, edit, complete, share. */
   "clinical.write": ["super_admin", "doctor"],
   workstation: ["super_admin", "doctor"],
+
+  // Step 59: the laboratory.
+  /** Open lab requests and their results. Nobody else: not reception, the cashier or the pharmacy. */
+  "lab.requests": ["super_admin", "doctor", "nurse", "laboratory"],
+  /** The lab's queue: claim, enter results, correct them, raise a walk-in request. */
+  "lab.work": ["super_admin", "laboratory"],
+  /** Whether a request is paid (a chip, never an amount). */
+  "lab.paymentStatus": ["super_admin", "laboratory"],
   "records.trash": SUPER,
 
   "appointments.view": ["super_admin", "doctor", "reception"],
@@ -105,7 +114,7 @@ export type DocumentKind = "lab" | "prescription" | "medical_report" | "discharg
 
 export const DOCUMENT_VIEWERS = {
   prescription: ["super_admin", "doctor", "nurse", "pharmacist"],
-  lab: ["super_admin", "doctor", "nurse"],
+  lab: ["super_admin", "doctor", "nurse", "laboratory"],
   medical_report: ["super_admin", "doctor", "nurse"],
   /** Reception reads it; only the cashier and a super admin change a bill (admissions.billing). */
   discharge_bill: ["super_admin", "doctor", "reception", "cashier"],
@@ -120,7 +129,8 @@ export const DOCUMENT_NOUNS: Record<DocumentKind, { one: string; many: string }>
 };
 
 /** Roles that see only completed documents of a kind: the pharmacy dispenses what the doctor finished. */
-const COMPLETED_ONLY: Partial<Record<DocumentKind, readonly StaffRole[]>> = { prescription: ["pharmacist"] };
+// Step 59: likewise the lab runs a lab request once the doctor has finished it.
+const COMPLETED_ONLY: Partial<Record<DocumentKind, readonly StaffRole[]>> = { prescription: ["pharmacist"], lab: ["laboratory"] };
 
 export type DocumentAccess = { ok: true } | { ok: false; reason: string };
 
@@ -175,6 +185,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   super_admin: "Super admin",
   doctor: "Doctor",
   nurse: "Nurse",
+  laboratory: "Laboratory",
   reception: "Reception",
   cashier: "Cashier",
   pharmacist: "Pharmacy",

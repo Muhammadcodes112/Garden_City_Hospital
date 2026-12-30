@@ -49,6 +49,7 @@ const ROLE_BADGE: Record<Role, string> = {
   pharmacist: "bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/20",
   doctor: "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-transparent",
   nurse: "bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/20",
+  laboratory: "bg-teal-500/10 text-teal-700 dark:text-teal-300 border-teal-500/20",
   reception: "bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/20",
   super_admin: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
 };
@@ -57,6 +58,7 @@ const ROLE_BADGE: Record<Role, string> = {
 const ROLE_LINE: Record<Role, string> = {
   doctor: "Writes lab requests, prescriptions and reports; admits and discharges.",
   nurse: "The wards: reads the record, records vitals and medication.",
+  laboratory: "Runs lab requests and enters results. Sees age, sex and lab history; no other records, no amounts.",
   reception: "Registers patients and appointments; sees balances read-only. Nothing clinical.",
   cashier: "Takes payments and folder fees, issues receipts, keeps the ledgers. Nothing clinical.",
   pharmacist: "Dispenses prescriptions and runs stock. Sees only drugs, doses and allergies.",
@@ -69,6 +71,7 @@ const ROLE_SUMMARY: { role: Role; line: string }[] = [
   { role: "super_admin", line: "Everything, including money, the activity log and settings." },
   { role: "doctor", line: "Writes lab requests, prescriptions and reports. Admits and discharges." },
   { role: "nurse", line: "Vitals and medication given. Reads the whole clinical record, writes no forms." },
+  { role: "laboratory", line: "Works the lab queue and enters results. Sees lab requests only, and paid or not, never an amount." },
   { role: "reception", line: "Registers patients and books appointments. Sees balances, never records." },
   { role: "cashier", line: "Folder fees, payments, receipts and shifts. Nothing clinical." },
   { role: "pharmacist", line: "Receives stock, dispenses and runs stock takes. Sees prescriptions only." },
@@ -79,6 +82,7 @@ const TIER_CARDS: { role: Role; description: string }[] = [
   { role: "patient", description: "Signs up freely, no code needed. No access to staff tools, patient records, or forms — only their own account." },
   { role: "reception", description: "Front desk. Registers patients and opens their accounts, manages appointments, sees an account's balance (read-only) and changes how it pays. Nothing clinical." },
   { role: "nurse", description: "The wards. Reads the whole clinical record, records vitals and gives medication, admits and discharges. Views prescriptions, lab requests and reports; doesn't write them." },
+  { role: "laboratory", description: "The laboratory. Claims lab requests, enters results (a correction is a new entry, never an edit) and raises a request for a walk-in patient, marked as raised by the lab. Of a patient, sees identity, age, sex and their lab requests and results: no prescriptions, reports, vitals or medication. Sees whether a request is paid, never an amount." },
   { role: "doctor", description: "Clinical. Writes lab requests, prescriptions and reports, uses the workstation, admits and discharges. On an account sees only the cover type and whether it's overdue: no amounts." },
   { role: "cashier", description: "Cash desk. Takes folder fees and payments, issues and voids receipts in their own shift, keeps the account ledgers. Sees identity and money, nothing clinical. One shared account for the desk: each cashier types their name when starting a shift." },
   { role: "pharmacist", description: "Pharmacy. Receives stock, dispenses prescriptions, runs stock takes, and sees stock costs. Of the record, sees only the drugs, doses and the patient's allergies." },
@@ -496,7 +500,7 @@ export function UsersRolesView({ nav }: { nav?: React.ReactNode }) {
               <option value="" disabled>
                 Choose a role
               </option>
-              {(["doctor", "nurse", "reception", "cashier", "pharmacist", "super_admin", "patient"] as const).map((r) => (
+              {(["doctor", "nurse", "laboratory", "reception", "cashier", "pharmacist", "super_admin", "patient"] as const).map((r) => (
                 <option key={r} value={r} disabled={roleTarget?.role === r}>
                   {roleTarget?.role === r ? `${ROLE_LABEL[r]} — current role` : ROLE_LABEL[r]}
                 </option>

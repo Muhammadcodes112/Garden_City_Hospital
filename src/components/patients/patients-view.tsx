@@ -43,6 +43,7 @@ import { AccountLink } from "@/components/accounts/account-link";
 import { ExportPatientsModal } from "@/components/patients/export-patients-modal";
 import { BulkSendPatientFilesPanel } from "@/components/patients/bulk-send-patient-files-panel";
 import { PatientReceipts, PatientVitals, RecentRecordsList } from "@/components/patients/patient-history";
+import { PatientLabHistory } from "@/components/lab/patient-lab-history";
 import { SchemeChip } from "@/components/patients/scheme-chip";
 import { PageHeader } from "@/components/layout/page-header";
 import { bulkDeletePatients } from "@/lib/actions/patients";
@@ -494,6 +495,12 @@ export function PatientsView({ access }: { access: PatientAccess }) {
 
             {access.clinical ? <AllergyLine allergies={selectedPatient.allergies} /> : null}
           </div>
+
+          {access.labHistory ? (
+            <div className="rounded-[10px] border border-[#E3E6E4] bg-white p-4 dark:border-border dark:bg-card">
+              <PatientLabHistory patientId={selectedPatient.id} />
+            </div>
+          ) : null}
 
           {access.ledger || access.clinical || isSuperAdmin ? (
             <div className="space-y-4 rounded-[10px] border border-[#E3E6E4] bg-white p-4 text-[13px] dark:border-border dark:bg-card">

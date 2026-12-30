@@ -7,7 +7,7 @@ import { ROLES, type Role } from "@/lib/permissions";
 import { logEvent } from "@/lib/activity";
 
 // Only orders a change as a promotion or a demotion for the activity log.
-const ROLE_RANK: Record<Role, number> = { patient: 0, reception: 1, cashier: 1, pharmacist: 1, nurse: 1, doctor: 2, super_admin: 3 };
+const ROLE_RANK: Record<Role, number> = { patient: 0, reception: 1, cashier: 1, pharmacist: 1, nurse: 1, laboratory: 1, doctor: 2, super_admin: 3 };
 
 const LAST_SUPER_ADMIN_ERROR = "LAST_SUPER_ADMIN";
 

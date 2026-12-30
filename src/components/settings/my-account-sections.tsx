@@ -178,9 +178,6 @@ function NotificationsSection({ account }: { account: MyAccount }) {
             </li>
           ))}
         </ul>
-        {account.role === "doctor" || account.role === "super_admin" ? (
-          <p className={MUTED}>&ldquo;A lab result is ready&rdquo; comes once lab results are entered in the app: today the lab form is the request only.</p>
-        ) : null}
         {account.wards.length ? (
           <div>
             <p className="text-[13px] font-semibold text-[#141917] dark:text-foreground">My wards</p>

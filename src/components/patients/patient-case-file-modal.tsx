@@ -85,6 +85,8 @@ export type PatientAccess = {
   clinical: boolean;
   clinicalWrite: boolean;
   ledger: boolean;
+  /** Step 59: the lab's view of the patient: lab requests and results, nothing else clinical. */
+  labHistory: boolean;
   export: boolean;
   delete: boolean;
 };

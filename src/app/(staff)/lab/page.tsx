@@ -1,4 +1,4 @@
-import { notFound, redirect } from "next/navigation";
+import { forbidden, notFound, redirect } from "next/navigation";
 import { listFormRecords } from "@/lib/form-records";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -12,13 +12,19 @@ import { createLabDraftRecord, getLabFormRecord } from "@/lib/actions/lab-form";
 import { allows, requireCan } from "@/lib/authz";
 import { logEvent, type ActorRole } from "@/lib/activity";
 import { LabFormEditor } from "@/components/lab/lab-form-editor";
+import { LabResultsPanel } from "@/components/lab/lab-results-panel";
+import { canViewForm } from "@/lib/permissions";
+import { labPaymentFor, labResultsFor, raisedByLab } from "@/lib/lab/work";
+import { LAB_TEST_BY_ID } from "@/lib/lab-tests/catalog";
+import { db } from "@/db";
 
 export const dynamic = "force-dynamic";
 
 export default async function LabFormPage(props: {
   searchParams: Promise<{ recordId?: string; new?: string }>;
 }) {
-  const session = await requireCan("clinical.read");
+  // Step 59: the lab opens lab requests too (read-only), and enters results under them.
+  const session = await requireCan("lab.requests");
   const canEdit = allows(session.role, "clinical.write");
   const searchParams = await props.searchParams;
 
@@ -32,6 +38,8 @@ export default async function LabFormPage(props: {
     if (!record) {
       notFound();
     }
+    // Step 55/59: what the document is decides who opens it; the lab sees a request once the doctor finished it.
+    if (!canViewForm(session, { kind: "lab", status: record.status }).ok) forbidden();
     await logEvent({
       category: "records",
       action: "record.viewed",
@@ -43,8 +51,29 @@ export default async function LabFormPage(props: {
       targetId: record.recordId,
       metadata: { formType: "lab", hospitalNumber: record.patient.hospitalNumber },
     });
-    return <LabFormEditor key={record.recordId} initial={record} />; // Step 56: a new record is a new editor
+    const [results, byLab, payment] = await Promise.all([
+      labResultsFor(db, [record.recordId]),
+      raisedByLab(db, record.recordId),
+      allows(session.role, "lab.paymentStatus") ? labPaymentFor(record.recordId) : null,
+    ]);
+    return (
+      <div className="space-y-4">
+        <LabFormEditor key={record.recordId} initial={record} />
+        <LabResultsPanel
+          recordId={record.recordId}
+          tests={record.data.testsSelected.map((id) => ({ id, label: LAB_TEST_BY_ID.get(id)?.label ?? id }))}
+          entries={results.get(record.recordId) ?? []}
+          canEnter={allows(session.role, "lab.work")}
+          raisedByLab={byLab}
+          payment={payment}
+          completed={record.status === "completed"}
+        />
+      </div>
+    ); // Step 56: a new record is a new editor
   }
+
+  // The list of every lab request is the clinical team's; the lab works from its queue.
+  if (!allows(session.role, "clinical.read")) redirect("/lab-requests");
 
   const rows = await listFormRecords("lab");
 

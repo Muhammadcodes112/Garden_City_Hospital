@@ -80,15 +80,15 @@ routes.sort((a, b) => a.url.localeCompare(b.url));
 const TABS: Record<Role, readonly string[]> = { ...ROLE_TABS, super_admin: navHrefsFor("super_admin"), patient: ["/patient", "/patient/settings"] };
 const TAB_PAGES = new Set(Object.values(TABS).flat());
 
-/** A detail page belongs to the tab it is opened from. */
-const PARENT: Record<string, string> = {
+/** A detail page belongs to the tab it is opened from (Step 59: or tabs: the lab opens /lab from Lab requests). */
+const PARENT: Record<string, string | string[]> = {
   "/accounts/[id]": "/patients",
   "/cashier/reports": "/cashier",
   "/cashier/reports/[shiftId]": "/cashier",
   // Step 55: every role reaches /documents/[recordId] (Messages attachments, the pharmacy queue);
   // canViewForm() decides each document inside, which test-step37 checks row by row.
   "/documents/[recordId]": "/messages",
-  "/lab": "/records",
+  "/lab": ["/records", "/lab-requests"],
   "/lab/draft": "/doctors-workstation",
   "/prescription": "/records",
   "/prescription/[id]": "/records",
@@ -112,15 +112,15 @@ for (const r of routes) {
     if (TAB_PAGES.has(r.url)) {
       const expect = TABS[role].includes(r.url);
       check(`${role} ${expect ? "opens" : "is refused"} ${r.url}`, opens(r, role) === expect, `guard gives ${opens(r, role) ? 200 : 403}`);
-    } else if (parent && !TABS[role].includes(parent)) {
-      check(`${role} is refused ${r.url} (no ${parent} tab)`, !opens(r, role), "guard gives 200");
+    } else if (parent && ![parent].flat().some((p) => TABS[role].includes(p))) {
+      check(`${role} is refused ${r.url} (no ${[parent].flat().join(" or ")} tab)`, !opens(r, role), "guard gives 200");
     }
   }
 }
 for (const role of ROLES) for (const href of TABS[role]) check(`${role}'s tab ${href} is a page`, routes.some((r) => r.url === href));
 
 if (process.argv.includes("--table")) {
-  const cols: [Role, string][] = [["reception", "reception"], ["doctor", "doctor"], ["nurse", "nurse"], ["cashier", "cashier"], ["pharmacist", "pharmacy"], ["patient", "patient"], ["super_admin", "super"]];
+  const cols: [Role, string][] = [["reception", "reception"], ["doctor", "doctor"], ["nurse", "nurse"], ["cashier", "cashier"], ["pharmacist", "pharmacy"], ["laboratory", "lab"], ["patient", "patient"], ["super_admin", "super"]];
   const pad = (s: string, n: number) => s + " ".repeat(Math.max(0, n - s.length));
   console.log(`\n| ${pad("route", 28)} | ${cols.map(([, l]) => pad(l, 9)).join(" | ")} |`);
   console.log(`|${"-".repeat(30)}|${cols.map(() => "-".repeat(11)).join("|")}|`);

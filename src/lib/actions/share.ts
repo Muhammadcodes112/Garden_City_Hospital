@@ -10,6 +10,7 @@ import { labRequestDataSchema } from "@/lib/validators/lab-request";
 import { prescriptionDataSchema } from "@/lib/validators/prescription";
 import { medicalReportDataSchema } from "@/lib/validators/medical-report";
 import { labRequestPdfFilename, labRequestPdfHtml } from "@/lib/pdf-templates/lab-request";
+import { labPrintExtras } from "@/lib/lab/work";
 import { prescriptionPdfFilename, prescriptionPdfHtml } from "@/lib/pdf-templates/prescription";
 import { medicalReportPdfFilename, medicalReportPdfHtml } from "@/lib/pdf-templates/medical-report";
 
@@ -261,10 +262,14 @@ export async function getPublicShareData(token: string): Promise<{
 
   if (form.type === "lab") {
     const data = labRequestDataSchema.parse(form.data);
+    // Step 59: a shared copy says too that the lab raised it, and carries the results as they stand.
+    const extras = await labPrintExtras(form.id, new Date());
     html = labRequestPdfHtml({
       patient: patientObj,
       data,
       isDraft: form.status === "draft",
+      raisedByLab: extras.raisedByLab,
+      results: extras.results,
     });
     filename = labRequestPdfFilename(patientObj, data.formDate);
     formDateStr = data.formDate || "";

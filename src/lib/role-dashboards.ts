@@ -18,6 +18,8 @@ import type { PaymentArrangement } from "@/lib/payment-arrangement";
 import { ROLE_LABELS, type Role, type StaffRole } from "@/lib/permissions";
 import { needsPrice } from "@/lib/service-pricing";
 import { withDoctorTitle } from "@/lib/doctor-title";
+import { labCounts } from "@/lib/lab/work";
+import type { LabQueueRow } from "@/lib/lab/labels";
 
 /**
  * The dashboard for each role (Step 41): each opens on the question that role
@@ -65,6 +67,13 @@ export type RoleDashboard =
       formsThisWeek: number;
     }
   | { role: "nurse"; ward: WardPatient[]; doses: WardDose[]; givenThisShift: number }
+  | {
+      role: "laboratory";
+      /** Oldest first: the table under the figures. */
+      waiting: LabQueueRow[];
+      inProgress: number;
+      completedToday: number;
+    }
   | {
       role: "cashier";
       shift: { openedAt: string; openingFloatKobo: number; split: ShiftSplit; receiptCount: number } | null;
@@ -349,6 +358,12 @@ async function unpricedDeskServices(): Promise<string[]> {
   return rows.filter((r) => needsPrice(r, r.category)).map((r) => r.name);
 }
 
+/** Step 59: what's waiting, what's being run, what's done today. Payment as a chip, never an amount. */
+async function laboratory(): Promise<RoleDashboard> {
+  const c = await labCounts();
+  return { role: "laboratory", waiting: c.waiting, inProgress: c.inProgress, completedToday: c.completedToday };
+}
+
 export async function loadRoleDashboard(role: StaffRole, userId: string): Promise<RoleDashboard> {
   switch (role) {
     case "reception":
@@ -361,6 +376,8 @@ export async function loadRoleDashboard(role: StaffRole, userId: string): Promis
       return cashier(userId);
     case "pharmacist":
       return pharmacy();
+    case "laboratory":
+      return laboratory();
     case "super_admin":
       return superAdmin();
   }

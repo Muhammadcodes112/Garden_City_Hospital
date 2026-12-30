@@ -25,15 +25,16 @@ Table `notifications` (one row per person told). Created by `notify()` in `src/l
 
 | Role | Told when |
 | --- | --- |
-| Doctor | a message; a patient they admitted is discharged; their prescription is dispensed |
+| Doctor | a message; results are in for their lab request (Step 59); a patient they admitted is discharged; their prescription is dispensed |
 | Nurse | a message; medication due (per patient and round); no vitals for 6 hours; new admission to their ward |
+| Laboratory | a message; a doctor completes a new lab request (Step 59) |
 | Pharmacy | a message; a prescription is completed; a drug falls to its reorder level; a batch expires within 30 days (daily) |
 | Cashier | a message; a new patient's folder is unpaid; an admission bill is approved |
 | Reception | a message; an appointment booked, moved or cancelled; a patient arrives |
 | Super admin | every staff kind but others' messages, plus stuck offline work, app errors (once a day per distinct error), roles to review (daily) |
 | Patient | their own appointment confirmed, changed or cancelled. Nothing clinical, ever. |
 
-"A lab result is ready" is not built: the app stores lab requests only, no results. Settings says so to doctors.
+Lab results arrived in Step 59 (docs/LAB.md): the requesting doctor is told when the lab enters them, and again on a correction.
 
 **Delivery.** Staff: the existing 4-second message poll (`/api/messages/poll`) also returns new notifications and runs the timed checks (medication due, observations overdue), at most once a minute across the whole hospital (`notification_checks`). Patients: `/api/notifications?since=` every 15 seconds. Offline, the poll's cursor doesn't move, so whatever arrived meanwhile shows on reconnect.
 

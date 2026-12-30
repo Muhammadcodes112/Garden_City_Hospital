@@ -8,6 +8,8 @@ import { OBSERVATIONS_DUE_HOURS } from "@/lib/ward";
 import type { RoleDashboard, TodayAppointment, WardDose } from "@/lib/role-dashboards";
 import { BUTTON, Cell, Chip, DashHeader, Empty, FigureBand, MUTED, Name, OVERDUE, ATTENTION, PANEL, PRIMARY, Panel, Row, Table, TwoColumns, n } from "./dash-ui";
 import { StartConsultation } from "./start-consultation";
+import { ClaimButton, PaymentChip } from "@/components/lab/lab-bits";
+import { ageSex } from "@/lib/lab/labels";
 
 /** Step 41: one dashboard per role, each opening on the question that role asks first. */
 export function RoleDashboardView({ data, todayLabel }: { data: RoleDashboard; todayLabel: string }) {
@@ -22,6 +24,8 @@ export function RoleDashboardView({ data, todayLabel }: { data: RoleDashboard; t
       return <Cashier d={data} date={todayLabel} />;
     case "pharmacist":
       return <Pharmacy d={data} date={todayLabel} />;
+    case "laboratory":
+      return <Laboratory d={data} date={todayLabel} />;
     case "super_admin":
       return <Super d={data} date={todayLabel} />;
   }
@@ -461,6 +465,66 @@ function Pharmacy({ d, date }: { d: Of<"pharmacist">; date: string }) {
           )}
         </Panel>
       </TwoColumns>
+    </Page>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+/** Step 59: what's waiting (amber once anything has waited over 2 hours), then the waiting queue itself. */
+function Laboratory({ d, date }: { d: Of<"laboratory">; date: string }) {
+  const overdue = d.waiting.filter((w) => w.late).length;
+  const unpaid = d.waiting.filter((w) => w.payment.status === "not_paid").length;
+  return (
+    <Page>
+      <DashHeader title="Laboratory" date={date} />
+      <FigureBand
+        figures={[
+          { label: "Waiting", value: n(d.waiting.length), n: overdue ? d.waiting.length : 0, tone: "attention", note: overdue ? `${n(overdue)} over 2 hours` : undefined },
+          { label: "In progress", value: n(d.inProgress), n: d.inProgress },
+          { label: "Completed today", value: n(d.completedToday), n: d.completedToday },
+          { label: "Unpaid among waiting", value: n(unpaid), n: unpaid, tone: "attention" },
+        ]}
+      />
+      <Panel title="Waiting" count={d.waiting.length} href="/lab-requests" linkText="Lab requests">
+        {d.waiting.length === 0 ? (
+          <Empty>No lab request is waiting.</Empty>
+        ) : (
+          <Table
+            head={[
+              { label: "Raised", width: "96px" },
+              { label: "Patient" },
+              { label: "Age/sex", width: "84px" },
+              { label: "Tests requested" },
+              { label: "Requested by", width: "168px" },
+              { label: "Payment", width: "116px" },
+              { label: "", width: "76px" },
+            ]}
+          >
+            {d.waiting.map((w) => (
+              <Row key={w.id} tint={w.late ? "attention" : undefined}>
+                <Cell mono muted>
+                  {when(w.raisedAt)}
+                </Cell>
+                <Cell>
+                  <Link href={`/lab?recordId=${w.id}`} className="block truncate font-medium text-[#141917] hover:underline dark:text-foreground" title={`${w.patient.name} · ${w.patient.hospitalNumber}`}>
+                    {w.patient.name}
+                  </Link>
+                </Cell>
+                <Cell mono>{ageSex(w.patient)}</Cell>
+                <Cell title={w.tests.join(", ")}>{w.tests.join(", ")}</Cell>
+                <Cell title={w.requestedBy}>{w.requestedBy}</Cell>
+                <Cell>
+                  <PaymentChip chip={w.payment} />
+                </Cell>
+                <Cell align="right">
+                  <ClaimButton recordId={w.id} />
+                </Cell>
+              </Row>
+            ))}
+          </Table>
+        )}
+      </Panel>
     </Page>
   );
 }

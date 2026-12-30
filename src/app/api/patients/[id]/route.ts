@@ -12,6 +12,7 @@ import { billingApprovalError } from "@/lib/accounts";
 import { ARRANGEMENT_LABELS, PAYMENT_ARRANGEMENTS, schemeForArrangement, type PaymentArrangement } from "@/lib/payment-arrangement";
 import { personName } from "@/lib/person-name";
 import { stripDoctorTitle } from "@/lib/doctor-title";
+import { labHistoryFor } from "@/lib/lab/work";
 
 const CLINICAL_FIELDS = ["bloodGroup", "rhesus", "genotype", "allergies", "xRayNumber", "caseFileData", "doctor", "status"];
 
@@ -102,7 +103,10 @@ export async function GET(
       .where(eq(patientVitals.patientId, id))
       .orderBy(desc(patientVitals.recordedAt));
 
-    return NextResponse.json(patientDetailFor(role, { patient, records, receipts: patientReceipts, payments, vitals }));
+    // Step 59: lab requests with their results, for those who may open lab requests (the lab included).
+    const labHistory = allows(role, "lab.requests") ? await labHistoryFor(id) : [];
+
+    return NextResponse.json(patientDetailFor(role, { patient, records, receipts: patientReceipts, payments, vitals, labHistory }));
   } catch (err) {
     console.error("Failed to fetch patient detail:", err);
     return NextResponse.json({ error: "Failed to fetch patient" }, { status: 500 });

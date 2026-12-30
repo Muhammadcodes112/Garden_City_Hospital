@@ -12,6 +12,7 @@ import { medicalReportDataSchema } from "@/lib/validators/medical-report";
 import { medicalReportPdfFilename, medicalReportPdfHtml } from "@/lib/pdf-templates/medical-report";
 import { renderPdf } from "@/lib/pdf";
 import { renderPdfCached } from "@/lib/pdf-cache";
+import { labPrintExtras } from "@/lib/lab/work";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -64,13 +65,18 @@ export async function GET(
 
   let html = "";
   let filename = "";
+  let changedAt = row.updatedAt;
 
   if (row.type === "lab") {
     const data = labRequestDataSchema.parse(row.data);
+    const extras = await labPrintExtras(id, row.updatedAt);
+    changedAt = extras.changedAt;
     html = labRequestPdfHtml({
       patient: patientObj,
       data,
       isDraft: row.status === "draft",
+      raisedByLab: extras.raisedByLab,
+      results: extras.results,
     });
     filename = labRequestPdfFilename(patientObj, data.formDate);
   } else if (row.type === "prescription") {
@@ -103,7 +109,7 @@ export async function GET(
   }
 
   try {
-    const pdf = await renderPdfCached(id, row.updatedAt, () => renderPdf(html));
+    const pdf = await renderPdfCached(id, changedAt, () => renderPdf(html));
 
     return new NextResponse(new Uint8Array(pdf), {
       headers: {

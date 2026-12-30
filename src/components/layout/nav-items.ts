@@ -5,6 +5,7 @@ import {
   Calendar,
   ClipboardList,
   FileSpreadsheet,
+  FlaskConical,
   FolderOpen,
   HeartPulse,
   Landmark,
@@ -59,6 +60,13 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     ],
   },
   {
+    label: "Laboratory",
+    items: [
+      // Step 59: the lab's working page: waiting, in progress, completed.
+      { href: "/lab-requests", label: "Lab requests", icon: FlaskConical, roles: may("lab.work") },
+    ],
+  },
+  {
     label: "Front desk",
     items: [
       { href: "/patients", label: "Patients", icon: Users, roles: may("patients.search") },
@@ -97,6 +105,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
 export const ROLE_TABS: Record<Exclude<StaffRole, "super_admin">, readonly string[]> = {
   reception: ["/dashboard", "/patients", "/appointments", "/admissions", "/price-list", "/messages", "/settings"],
   doctor: ["/dashboard", "/doctors-workstation", "/records", "/patients", "/appointments", "/admissions", "/inventory", "/messages", "/settings"],
+  laboratory: ["/dashboard", "/lab-requests", "/patients", "/messages", "/settings"],
   nurse: ["/dashboard", "/admissions", "/vitals", "/medication", "/records", "/patients", "/messages", "/settings"],
   cashier: ["/dashboard", "/cashier", "/billing", "/price-list", "/patients", "/messages", "/settings"],
   pharmacist: ["/dashboard", "/prescriptions", "/pharmacy", "/inventory", "/price-list", "/messages", "/settings"],

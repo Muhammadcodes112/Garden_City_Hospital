@@ -77,7 +77,7 @@ export async function createLabDraftRecord(): Promise<{ recordId: string }> {
 }
 
 export async function getLabFormRecord(recordId: string): Promise<LabFormBundle | null> {
-  const session = await requireCan("clinical.read");
+  const session = await requireCan("lab.requests");
   const rows = await db
     .select({
       recordId: formRecords.id,

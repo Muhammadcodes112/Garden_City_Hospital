@@ -16,6 +16,11 @@ import { allows, type Role } from "@/lib/permissions";
  *   balance   what the account owes, read-only                 super, reception, cashier
  *   money     the old per-patient payment fields               super, cashier
  *   clinical  blood group, genotype, ALLERGIES, the case file  super, doctor, nurse
+ *   lab       lab requests and their results (Step 59)       super, doctor, nurse, laboratory
+ *
+ * The laboratory gets identity (which carries age and sex: reference ranges
+ * differ by both) and lab history only: no prescriptions, reports, vitals,
+ * medication or amounts.
  *
  * A doctor gets the cover type and an overdue flag, never an amount.
  */
@@ -98,10 +103,11 @@ export function patientSummaries<T extends object>(role: Role | string | null | 
 /** The patient detail endpoint: the record plus the lists around it, each gated. */
 export function patientDetailFor<P extends object>(
   role: Role | string | null | undefined,
-  detail: { patient: P; records: unknown[]; receipts: unknown[]; payments: unknown[]; vitals: unknown[] },
+  detail: { patient: P; records: unknown[]; receipts: unknown[]; payments: unknown[]; vitals: unknown[]; labHistory?: unknown[] },
 ) {
   return {
     patient: patientSummary(role, detail.patient),
+    ...(allows(role, "lab.requests") ? { labHistory: detail.labHistory ?? [] } : {}),
     ...(allows(role, "clinical.read") ? { records: detail.records, vitals: detail.vitals } : {}),
     ...(allows(role, "billing.history") ? { receipts: detail.receipts, payments: detail.payments } : {}),
   };

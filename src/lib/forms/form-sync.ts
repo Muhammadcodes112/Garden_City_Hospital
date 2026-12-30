@@ -238,6 +238,19 @@ export async function applyFormSave(tx: Tx, actor: Actor, input: FormSyncInput):
         relatedId: input.recordId,
       });
     }
+    if (input.type === "lab") {
+      // Step 59: the laboratory has a new request waiting.
+      const p = patientValues.data as { firstNames?: string; surname?: string };
+      const tests = ((finalData.testsSelected ?? []) as string[]).length;
+      await notify(tx, { roles: ["laboratory"] }, {
+        kind: "lab_request_waiting",
+        title: `New lab request: ${`${p.firstNames ?? ""} ${p.surname ?? ""}`.trim() || "a patient"}`,
+        body: `From ${actor.name} · ${tests} test${tests === 1 ? "" : "s"}`,
+        link: "/lab-requests",
+        relatedType: "form_record",
+        relatedId: input.recordId,
+      });
+    }
     // Step 29: the charge on the patient's account, when the hospital has turned it on (not for a report).
     if (input.type !== "medical_report") {
       await autopostCompletedForm(tx, { id: actor.id, name: actor.name, role: actor.role }, { recordId: input.recordId, type: input.type, patientId: incomingPatient.id, data: finalData });

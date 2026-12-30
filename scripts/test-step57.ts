@@ -31,21 +31,22 @@ async function main() {
   const same = (a: string[], b: string[]) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 
   // --- Who is told what (the spec's table) ----------------------------------
-  check("doctor: message, discharge of their patient, their prescription dispensed", same(kindsFor("doctor"), ["message", "admission_discharged", "prescription_dispensed"]), kindsFor("doctor").join());
+  check("doctor: message, discharge of their patient, their prescription dispensed", same(kindsFor("doctor"), ["message", "lab_result", "admission_discharged", "prescription_dispensed"]), kindsFor("doctor").join());
   check("nurse: message, medication due, observations overdue, ward admission", same(kindsFor("nurse"), ["message", "medication_due", "observations_overdue", "ward_admission"]), kindsFor("nurse").join());
   check("pharmacy: message, new prescription, reorder level, batch expiring", same(kindsFor("pharmacist"), ["message", "prescription_to_dispense", "reorder_level", "batch_expiring"]));
   check("cashier: message, folder payment, bill approved", same(kindsFor("cashier"), ["message", "folder_payment", "bill_approved"]));
   check("reception: message, booked, cancelled, arrived", same(kindsFor("reception"), ["message", "appointment_booked", "appointment_cancelled", "patient_arrived"]));
   const staffKinds = (Object.keys(NOTIFICATION_KINDS) as K[]).filter((k) => k !== "patient_appointment");
+  check("laboratory: message, a new lab request waiting (Step 59)", same(kindsFor("laboratory"), ["message", "lab_request_waiting"]));
   check("super admin: every staff kind, plus failed sync, errors, flagged roles", same(kindsFor("super_admin"), staffKinds) && ["sync_failed", "app_error", "role_flagged"].every((k) => kindsFor("super_admin").includes(k as K)));
   check("patient: their appointments only", same(kindsFor("patient"), ["patient_appointment"]));
   check("a patient can never receive a clinical kind", staffKinds.every((k) => !mayReceive("patient", k)));
-  check("no staff role receives the patient's kind", (["doctor", "nurse", "reception", "cashier", "pharmacist", "super_admin"] as const).every((r) => !mayReceive(r, "patient_appointment")));
+  check("no staff role receives the patient's kind", (["doctor", "nurse", "laboratory", "reception", "cashier", "pharmacist", "super_admin"] as const).every((r) => !mayReceive(r, "patient_appointment")));
   check("sound: off by default for patients, on for staff", !soundByDefault("patient") && soundByDefault("nurse") && soundByDefault("super_admin"));
 
   // --- Settings for every role ----------------------------------------------
   const { navHrefsFor } = await import("../src/components/layout/nav-items");
-  for (const r of ["super_admin", "doctor", "nurse", "reception", "cashier", "pharmacist"] as const) check(`${r} has Settings in the sidebar`, navHrefsFor(r).includes("/settings"));
+  for (const r of ["super_admin", "doctor", "nurse", "laboratory", "reception", "cashier", "pharmacist"] as const) check(`${r} has Settings in the sidebar`, navHrefsFor(r).includes("/settings"));
   const settings = read("src/app/(staff)/settings/page.tsx");
   check("Settings opens for every staff role", settings.includes('requireCan("settings.own")'));
   check("...a non-super role sees only their own sections", /session\.role !== "super_admin"[\s\S]{0,200}<MyAccountSections/.test(settings));
@@ -56,7 +57,8 @@ async function main() {
   check("...no offline PIN (the user chose to keep 'stay signed in')", !/offline pin/i.test(sections));
   check("...Sign out everywhere asks first", sections.includes("Sign out everywhere?") && sections.includes("authClient.revokeSessions()"));
   check("...wards only for a nurse", read("src/lib/my-account.ts").includes('wards: role === "nurse" ? [...WARDS] : []'));
-  check("...the lab-result notification is explained, not offered", sections.includes("today the lab form is the request only") && !("lab_result" in NOTIFICATION_KINDS));
+  // Step 59 built lab results: the doctor is now told of them, so Settings no longer explains their absence.
+  check("...the lab-result notification is offered to doctors (Step 59)", !sections.includes("today the lab form is the request only") && kindsFor("doctor").includes("lab_result" as K));
 
   // --- Toasts, sound, bell --------------------------------------------------
   const prov = read("src/components/notifications/notifications-provider.tsx");

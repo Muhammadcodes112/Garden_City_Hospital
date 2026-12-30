@@ -28,12 +28,13 @@ export const GRACE_DAYS = 14;
 /** Words in an email or name that say which desk an account belongs to. */
 const HINTS: { re: RegExp; role: Role; word: string }[] = [
   { re: /pharm/i, role: "pharmacist", word: "pharmacy" },
+  { re: /laborator|\blab\b/i, role: "laboratory", word: "laboratory" },
   { re: /cashier|cash\b|accounts?\b|billing/i, role: "cashier", word: "cashier" },
   { re: /recep|front.?desk/i, role: "reception", word: "reception" },
   { re: /nurse|nursing/i, role: "nurse", word: "nurse" },
 ];
 
-const STAFF_DESK: Role[] = ["doctor", "nurse", "reception", "cashier", "pharmacist"];
+const STAFF_DESK: Role[] = ["doctor", "nurse", "laboratory", "reception", "cashier", "pharmacist"];
 
 export function roleReviewReasons(s: RoleSignals, now = new Date()): string[] {
   if (!STAFF_DESK.includes(s.role)) return [];

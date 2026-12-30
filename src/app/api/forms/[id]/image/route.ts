@@ -11,6 +11,7 @@ import { prescriptionPdfHtml } from "@/lib/pdf-templates/prescription";
 import { medicalReportDataSchema } from "@/lib/validators/medical-report";
 import { medicalReportPdfHtml } from "@/lib/pdf-templates/medical-report";
 import { renderFormPageImage } from "@/lib/pdf-page-renderer";
+import { labPrintExtras } from "@/lib/lab/work";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -66,10 +67,13 @@ export async function GET(
 
   if (row.type === "lab") {
     const data = labRequestDataSchema.parse(row.data);
+    const extras = await labPrintExtras(id, row.updatedAt);
     html = labRequestPdfHtml({
       patient: patientObj,
       data,
       isDraft: row.status === "draft",
+      raisedByLab: extras.raisedByLab,
+      results: extras.results,
     });
   } else if (row.type === "prescription") {
     const data = prescriptionDataSchema.parse(row.data);

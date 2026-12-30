@@ -21,7 +21,8 @@ import { sql } from "drizzle-orm";
 // ---------------------------------------------------------------------------
 
 // Step 37: 'admin' is gone (admins became doctors). scripts/step37-roles.ts rebuilt the type.
-export const userRole = pgEnum("user_role", ["patient", "super_admin", "doctor", "nurse", "reception", "cashier", "pharmacist"]);
+// Step 59: 'laboratory' (scripts/migrate-step59.ts).
+export const userRole = pgEnum("user_role", ["patient", "super_admin", "doctor", "nurse", "laboratory", "reception", "cashier", "pharmacist"]);
 
 export const user = pgTable(
   "user",
@@ -352,6 +353,50 @@ export const formRecords = pgTable(
     index("form_records_updated_at_idx").on(table.updatedAt),
     index("form_records_deleted_at_idx").on(table.deletedAt),
     index("form_records_search_text_idx").on(table.searchText),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Step 59: the laboratory's work on a lab request (scripts/migrate-step59.ts).
+// lab_results is APPEND-ONLY (DB trigger): a correction is a new row pointing
+// at the one it corrects, never an edit.
+// ---------------------------------------------------------------------------
+
+export const labWork = pgTable("lab_work", {
+  formRecordId: uuid("form_record_id")
+    .primaryKey()
+    .references(() => formRecords.id, { onDelete: "cascade" }),
+  /** The lab raised it for a walk-in: no doctor ordered this test. */
+  raisedByLab: boolean("raised_by_lab").notNull().default(false),
+  raisedBy: text("raised_by").references(() => user.id),
+  claimedBy: text("claimed_by").references(() => user.id),
+  claimedAt: timestamp("claimed_at", { withTimezone: true }),
+});
+
+/** One line per requested test. Step 51 adds unit, reference range and flag to each line. */
+export type LabResultLine = { testId: string; label: string; value: string };
+
+export const labResults = pgTable(
+  "lab_results",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    formRecordId: uuid("form_record_id")
+      .notNull()
+      .references(() => formRecords.id, { onDelete: "cascade" }),
+    results: jsonb("results").$type<LabResultLine[]>().notNull(),
+    comment: text("comment").notNull().default(""),
+    enteredBy: text("entered_by")
+      .notNull()
+      .references(() => user.id),
+    enteredByName: text("entered_by_name").notNull(),
+    enteredAt: timestamp("entered_at", { withTimezone: true }).notNull().defaultNow(),
+    correctsId: uuid("corrects_id").references((): AnyPgColumn => labResults.id, { onDelete: "cascade" }),
+    correctionReason: text("correction_reason"),
+  },
+  (table) => [
+    index("lab_results_request_idx").on(table.formRecordId, table.enteredAt),
+    uniqueIndex("lab_results_first_idx").on(table.formRecordId).where(sql`corrects_id IS NULL`),
+    uniqueIndex("lab_results_corrects_idx").on(table.correctsId).where(sql`corrects_id IS NOT NULL`),
   ],
 );
 

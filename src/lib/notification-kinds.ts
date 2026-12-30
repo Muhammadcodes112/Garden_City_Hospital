@@ -8,13 +8,16 @@ import type { Role } from "@/lib/permissions";
  */
 export const NOTIFICATION_KINDS = {
   // Doctor.
-  message: { label: "A message", roles: ["doctor", "nurse", "reception", "cashier", "pharmacist"] },
+  message: { label: "A message", roles: ["doctor", "nurse", "laboratory", "reception", "cashier", "pharmacist"] },
+  lab_result: { label: "Results are in for a lab request you made", roles: ["doctor"] },
   admission_discharged: { label: "A patient you admitted is discharged", roles: ["doctor"] },
   prescription_dispensed: { label: "A prescription you wrote was dispensed", roles: ["doctor"] },
   // Nurse.
   medication_due: { label: "Medication due on the ward", roles: ["nurse"] },
   observations_overdue: { label: "Observations overdue (no vitals for 6 hours)", roles: ["nurse"] },
   ward_admission: { label: "A new admission to your ward", roles: ["nurse"] },
+  // Laboratory (Step 59).
+  lab_request_waiting: { label: "A new lab request is waiting", roles: ["laboratory"] },
   // Pharmacy.
   prescription_to_dispense: { label: "A new prescription to dispense", roles: ["pharmacist"] },
   reorder_level: { label: "A drug reaches its reorder level", roles: ["pharmacist"] },
