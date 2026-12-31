@@ -4,6 +4,7 @@ import { formatDate } from "@/lib/date";
 import type { LabPdfPatient } from "@/lib/pdf-templates/lab-request";
 import {
   MEDICAL_REPORT_SECTIONS,
+  medicalReportForPrint,
   type MedicalReportData,
 } from "@/lib/validators/medical-report";
 import { withDoctorTitle } from "@/lib/doctor-title";
@@ -84,7 +85,9 @@ export function medicalReportPdfHtml(opts: {
   data: MedicalReportData;
   isDraft: boolean;
 }): string {
-  const { patient, data, isDraft } = opts;
+  // Step 62: History and the follow-up print inside the existing sections; nothing else changes.
+  const { patient, isDraft } = opts;
+  const data = medicalReportForPrint(opts.data);
   const logoFull = getLogoFullDataUri();
   const wordmark = getWordmarkDataUri();
   const watermark = isDraft ? `<div class="watermark">DRAFT</div>` : "";

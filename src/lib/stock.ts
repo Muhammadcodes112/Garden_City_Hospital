@@ -695,6 +695,8 @@ export type DispenseQueueItem = {
   hospitalNo: string;
   /** Step 37: shown beside the drugs. The pharmacy sees allergies, never the rest of the record. */
   allergies: string;
+  /** Step 62: the doctor's note for the pharmacy, if any. */
+  pharmacyNotes: string;
   items: {
     key: string;
     drugId: string | null;
@@ -749,6 +751,7 @@ export async function getDispenseQueue(client: Client, days = 14): Promise<Dispe
       patientName: r.patientName,
       hospitalNo: r.hospitalNo,
       allergies: r.allergies,
+      pharmacyNotes: r.pharmacyNotes,
       items: r.items
         .filter((i) => i.drugName.trim() || i.inventoryItemId)
         .map((i) => ({

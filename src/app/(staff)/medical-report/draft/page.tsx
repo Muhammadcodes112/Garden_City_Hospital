@@ -8,5 +8,5 @@ export const dynamic = "force-dynamic";
 export default async function NewMedicalReportDraftPage() {
   const session = await requireCan("clinical.write");
   const savedSignatureUrl = await getSavedSignatureUrl(session.user.id);
-  return <LocalForm type="medical_report" savedSignatureUrl={savedSignatureUrl} />;
+  return <LocalForm type="medical_report" savedSignatureUrl={savedSignatureUrl} userName={session.user.name} />;
 }

@@ -39,7 +39,7 @@ type Opened =
  * Also opens unsent work from the "On this PC" list. A form that has gone
  * online and has nothing waiting here opens from the server, never as a blank.
  */
-export function LocalForm({ type, savedSignatureUrl }: { type: FormType; savedSignatureUrl: string | null }) {
+export function LocalForm({ type, savedSignatureUrl, userName }: { type: FormType; savedSignatureUrl: string | null; userName: string }) {
   const staffId = useStaffId();
   const router = useRouter();
   const connection = useConnection();
@@ -103,6 +103,7 @@ export function LocalForm({ type, savedSignatureUrl }: { type: FormType; savedSi
     updatedAt: new Date().toISOString(),
     version: opened.version,
     savedSignatureUrl,
+    userName,
     canEdit: true,
     patient: opened.patient,
   };

@@ -21,6 +21,8 @@ export type MedicalReportFormBundle = {
   /** Step 54: the version this page was rendered from; null for a form made on a PC and not yet sent. */
   version: number | null;
   savedSignatureUrl: string | null;
+  /** Step 62: the signed-in doctor: "Seen by" when the report has no name yet. */
+  userName: string;
   /** Step 37: false for a nurse, who reads the form but cannot change it. */
   canEdit: boolean;
   patient: {
@@ -123,6 +125,7 @@ export async function getMedicalReportFormRecord(
     updatedAt: row.updatedAt.toISOString(),
     version: row.version,
     savedSignatureUrl: await getSavedSignatureUrl(session.user.id),
+    userName: session.user.name,
     canEdit: allows(session.role, "clinical.write"),
     data: medicalReportDataSchema.parse(row.data),
     patient: {

@@ -862,6 +862,7 @@ function DispenseQueue({ queue, onDone }: { queue: PharmacyPageData["queue"]; on
           <p className={cn("mt-1 rounded-md px-2 py-1 text-xs font-semibold", rx.allergies ? "bg-rose-500/10 text-rose-800 dark:text-rose-300" : "text-muted-foreground")}>
             Allergies: {rx.allergies || "none recorded"}
           </p>
+          {rx.pharmacyNotes ? <p className="mt-1 px-2 text-xs text-[#4A524E]">Note from the doctor: {rx.pharmacyNotes}</p> : null}
           <table className="mt-2 w-full text-sm">
             <tbody className="divide-y divide-border">
               {rx.items.map((i) => {

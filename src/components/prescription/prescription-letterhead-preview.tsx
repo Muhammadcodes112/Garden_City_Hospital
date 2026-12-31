@@ -2,7 +2,7 @@
 
 import { formatDate } from "@/lib/date";
 import type { PatientFields } from "@/components/lab/patient-picker";
-import type { PrescriptionData } from "@/lib/validators/prescription";
+import { prescriptionForPrint, type PrescriptionData } from "@/lib/validators/prescription";
 import { HospitalStamp } from "@/components/forms/hospital-stamp";
 import { withDoctorTitle } from "@/lib/doctor-title";
 
@@ -12,7 +12,9 @@ type Props = {
   isDraft: boolean;
 };
 
-export function PrescriptionLetterheadPreview({ patient, data, isDraft }: Props) {
+export function PrescriptionLetterheadPreview({ patient, data: stored, isDraft }: Props) {
+  // Step 62: as the paper shows it (src/lib/validators/prescription.ts).
+  const data = prescriptionForPrint(stored);
   const patientName = `${patient.surname} ${patient.firstNames}`.trim() || "Unnamed Patient";
   const formattedDate = data.prescriberDate ? formatDate(data.prescriberDate) : formatDate(new Date());
 

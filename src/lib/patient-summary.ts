@@ -183,8 +183,8 @@ export type DispensaryItem = {
 const str = (v: unknown) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
 
 /** A prescription form's data, as the pharmacy may see it: the items' drug and dose fields, and the patient's allergies. */
-export function prescriptionForDispensary(data: unknown, patient: { allergies?: string | null }): { items: DispensaryItem[]; allergies: string } {
-  const raw = (data ?? {}) as { items?: unknown };
+export function prescriptionForDispensary(data: unknown, patient: { allergies?: string | null }): { items: DispensaryItem[]; allergies: string; pharmacyNotes: string } {
+  const raw = (data ?? {}) as { items?: unknown; pharmacyNotes?: unknown };
   const items = Array.isArray(raw.items) ? (raw.items as Record<string, unknown>[]) : [];
   return {
     items: items.map((i, n) => ({
@@ -199,6 +199,8 @@ export function prescriptionForDispensary(data: unknown, patient: { allergies?: 
       quantity: str(i.quantity),
     })),
     allergies: (patient.allergies ?? "").trim(),
+    // Step 62: the doctor's one line for the pharmacy.
+    pharmacyNotes: str(raw.pharmacyNotes).trim(),
   };
 }
 

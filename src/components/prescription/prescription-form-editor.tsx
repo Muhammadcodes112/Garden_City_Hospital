@@ -2,42 +2,34 @@
 
 import { findMismatch } from "@/lib/patient-guard";
 import { RecordMismatch } from "@/components/patients/record-mismatch";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Trash2, ArrowUp, ArrowDown, Pill, StickyNote } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { PatientPicker, type PatientFields } from "@/components/lab/patient-picker";
-import { DrugPicker } from "@/components/prescription/drug-picker";
-import type { DrugForm } from "@/lib/formulary";
-import { SignaturePad } from "@/components/forms/signature-pad";
-import { FindingsSuggestField } from "@/components/forms/findings-suggest";
+import { Download, Eye, Share2, Unlock } from "lucide-react";
+import { toast } from "sonner";
+import type { PatientFields } from "@/components/lab/patient-picker";
+import { PageHeader } from "@/components/layout/page-header";
+import { PatientStrip, usePatientStrip } from "@/components/forms/patient-strip";
+import { BarButton, FormActionBar, leaveDateOnTab, type BarTone } from "@/components/forms/form-action-bar";
+import { PreviewDialog, SignDialog } from "@/components/forms/sign-dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { saveToClinicalHistory } from "@/lib/clinical-history-storage";
 import { SaveStatus } from "@/components/forms/save-status";
 import { useFormAutosave } from "@/hooks/use-form-autosave";
-import {
-  getDrugAutocompleteSuggestions,
-  type PrescriptionFormBundle,
-} from "@/lib/actions/prescription-form";
-import {
-  DOSAGE_FORMS,
-  ROUTES,
-  type PrescriptionData,
-  type PrescriptionItem,
-} from "@/lib/validators/prescription";
+import { formEditHref } from "@/lib/routes";
+import { useConnection } from "@/components/offline/connection-pill";
+import type { PrescriptionFormBundle } from "@/lib/actions/prescription-form";
+import type { PrescriptionData } from "@/lib/validators/prescription";
+import type { CatalogueDrug } from "@/lib/drug-search";
+import { allergyConflicts, overrideCovers } from "@/lib/allergy-check";
+import { stripDoctorTitle } from "@/lib/doctor-title";
 import { prescriptionPdfFilename } from "@/lib/pdf-templates/prescription";
-
 import { ShareDialog } from "@/components/forms/share-dialog";
 import { ActiveShareLinks } from "@/components/forms/active-share-links";
 import { SharedWithLine } from "@/components/forms/shared-with-line";
 import { logFormDownload, reopenFormRecord } from "@/lib/actions/share";
-import { Download, Share2, Unlock, Eye } from "lucide-react";
-import { toast } from "sonner";
 import { PrescriptionLetterheadPreview } from "./prescription-letterhead-preview";
 import { MedicationChart } from "./medication-chart";
+import { MedicinesTable, isBlankItem } from "./medicines-table";
 
 type AutosavePayload = {
   patient: PatientFields;
@@ -48,17 +40,16 @@ type Props = {
   initial: PrescriptionFormBundle;
 };
 
-/** The prescription's dosage form for each formulary form (IV ones are injections given IV). */
-const PICKER_DOSAGE_FORM: Record<DrugForm, string> = {
-  tablet: "tablet",
-  capsule: "capsule",
-  syrup: "syrup",
-  suspension: "suspension",
-  injection: "injection",
-  iv_antibiotic: "injection",
-  iv_fluid: "other",
-};
+type Signature = NonNullable<PrescriptionData["prescriberSignature"]>;
 
+const field = "h-[34px] rounded-[8px] border border-[#E3E6E4] bg-white px-2.5 text-[13px] text-[#141917] outline-none placeholder:text-[#767E7A] focus:border-[#086639] disabled:bg-[#F7F8F7] disabled:text-[#4A524E] dark:bg-background dark:text-foreground";
+
+/**
+ * Step 62: the prescription on one screen, with no scrolling. The patient strip (with
+ * the allergies, always), the diagnosis and date, the medicines as a table, one line
+ * for the pharmacy, and a pinned bar: Save draft, Preview, Sign & send to pharmacy (F9).
+ * The printed layout is unchanged (src/lib/pdf-templates/prescription.ts).
+ */
 export function PrescriptionFormEditor({ initial }: Props) {
   const router = useRouter();
   // Step 37: a nurse reads the form; only a doctor (or super admin) edits, completes, shares or reopens it.
@@ -69,11 +60,20 @@ export function PrescriptionFormEditor({ initial }: Props) {
   // Step 56: the record this editor's state was loaded for; it must stay the record in the URL.
   const [loadedRecord] = useState(initial.recordId);
   const mismatch = findMismatch(initial.recordId, [loadedRecord], "form editor");
-  const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [shareRefreshKey, setShareRefreshKey] = useState(0);
   const [reopening, setReopening] = useState(false);
   const [completeError, setCompleteError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // Step 62: signed here: locked from then on, also after the sync (a form started on this PC opened as a draft).
+  const [signed, setSigned] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [signOpen, setSignOpen] = useState(false);
+  const [overrideOpen, setOverrideOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [catalogue, setCatalogue] = useState<CatalogueDrug[]>([]);
+  // The prescription waiting for a signature while the sign dialog is open.
+  const waiting = useRef<PrescriptionData | null>(null);
 
   const getPayload = useCallback((): AutosavePayload => ({ patient, data }), [patient, data]);
 
@@ -93,7 +93,7 @@ export function PrescriptionFormEditor({ initial }: Props) {
   });
   const { scheduleSave } = autosave;
   // Completed on this PC and waiting to go online: locked like a completed form.
-  const readOnly = locked || autosave.completingOffline;
+  const readOnly = locked || autosave.completingOffline || signed;
   // Made on this PC and never yet opened from the server: sharing needs the online record.
   const onServer = initial.version !== null;
 
@@ -101,78 +101,83 @@ export function PrescriptionFormEditor({ initial }: Props) {
     if (!readOnly) scheduleSave();
   }, [patient, data, readOnly, scheduleSave]);
 
-  function addItem() {
-    setData((prev) => ({
-      ...prev,
-      items: [
-        ...prev.items,
-        {
-          id: crypto.randomUUID(),
-          drugName: "",
-          strength: "",
-          dosageForm: "tablet",
-          dose: "",
-          route: "oral",
-          frequency: "",
-          duration: "",
-          quantity: "",
-          unitPrice: 0,
-          instructions: "",
-        },
-      ],
-    }));
-  }
+  // The formulary, once, for every row's drug field.
+  useEffect(() => {
+    let live = true;
+    fetch("/api/inventory")
+      .then((res) => (res.ok ? res.json() : { items: [] }))
+      .then((d) => live && d.items && setCatalogue(d.items))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
 
-  function removeItem(index: number) {
-    setData((prev) => ({
-      ...prev,
-      items: prev.items.filter((_, i) => i !== index),
-    }));
-  }
+  const strip = usePatientStrip(patient);
+  const online = useConnection() === "online";
+  const medicines = useMemo(() => data.items.filter((i) => !isBlankItem(i)), [data.items]);
+  const conflicts = useMemo(() => (strip.state === "known" ? allergyConflicts(medicines, strip.allergies) : []), [medicines, strip]);
+  const conflictNames = useMemo(() => new Set(conflicts.map((c) => c.drug)), [conflicts]);
+  const overridden = conflicts.length > 0 && overrideCovers(conflicts, data.allergyOverride);
 
-  function moveItem(index: number, direction: "up" | "down") {
-    const newItems = [...data.items];
-    const targetIdx = direction === "up" ? index - 1 : index + 1;
-    if (targetIdx < 0 || targetIdx >= newItems.length) return;
-    const temp = newItems[index]!;
-    newItems[index] = newItems[targetIdx]!;
-    newItems[targetIdx] = temp;
-    setData((prev) => ({ ...prev, items: newItems }));
-  }
+  // What is still missing, in the order the doctor fills the form.
+  const missing: string[] = [];
+  if (!patient.surname.trim() || !patient.firstNames.trim()) missing.push(patient.hospitalNumber ? "the patient's name" : "the patient");
+  if (medicines.length === 0) missing.push("a medicine");
+  medicines.forEach((m, i) => {
+    const need = [!m.drugName.trim() && "a drug", !m.dose.trim() && "a dose", !m.frequency.trim() && "a frequency"].filter(Boolean);
+    if (need.length) missing.push(`medicine ${i + 1} needs ${need.join(" and ")}`);
+  });
 
-  function updateItem(index: number, field: keyof PrescriptionItem, value: string) {
-    setData((prev) => {
-      const newItems = [...prev.items];
-      const item = { ...newItems[index]! };
-      (item as Record<string, unknown>)[field] = value;
-      newItems[index] = item;
-      return { ...prev, items: newItems };
-    });
-  }
-
-  async function handleComplete() {
+  async function send(d: PrescriptionData) {
+    const next: PrescriptionData = { ...d, prescriberName: d.prescriberName || stripDoctorTitle(initial.userName), items: d.items.filter((i) => !isBlankItem(i)) };
+    setData(next);
     setCompleteError(null);
+    setBusy(true);
     try {
-      const res = await autosave.complete();
+      const res = await autosave.complete({ patient, data: next });
       if (!res.ok) {
         setCompleteError(res.error);
         toast.error(res.error);
         return;
       }
-      if (data.clinicalNotes?.trim()) {
-        saveToClinicalHistory(data.clinicalNotes);
-      }
+      setSigned(true);
+      if (next.clinicalNotes?.trim()) saveToClinicalHistory(next.clinicalNotes);
       if (res.queued) {
-        toast.success("Completed on this PC. It goes online when the internet returns.");
+        toast.success(online ? "Signed. Sending to the pharmacy…" : "Signed on this PC. It goes to the pharmacy when the internet returns.");
         return;
       }
-      toast.success("Prescription marked as completed!");
-      router.refresh();
+      toast.success("Signed and sent to the pharmacy.");
+      // Started on this PC: open the online record, signed.
+      if (onServer) router.refresh();
+      else router.replace(formEditHref("prescription", initial.recordId));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Could not complete form";
+      const msg = err instanceof Error ? err.message : "Could not send the prescription";
       setCompleteError(msg);
       toast.error(msg);
+    } finally {
+      setBusy(false);
     }
+  }
+
+  function sign(d: PrescriptionData) {
+    const saved: Signature | null = initial.savedSignatureUrl ? { mode: "image", data: initial.savedSignatureUrl } : null;
+    const sig = d.prescriberSignature?.data ? d.prescriberSignature : saved;
+    if (!sig) {
+      waiting.current = d;
+      setSignOpen(true);
+      return;
+    }
+    void send({ ...d, prescriberSignature: sig });
+  }
+
+  function signAndSend() {
+    if (conflicts.length && !overridden) {
+      setReason(data.allergyOverride?.reason ?? "");
+      setOverrideOpen(true);
+      return;
+    }
+    sign(data);
   }
 
   async function handleReopen() {
@@ -191,409 +196,167 @@ export function PrescriptionFormEditor({ initial }: Props) {
 
   const pdfFilename = prescriptionPdfFilename(patient, data.prescriberDate);
 
-  function handleDownloadClick() {
-    toast.info("Downloading PDF...");
-    logFormDownload(initial.recordId);
-  }
-
   if (mismatch) return <RecordMismatch mismatch={mismatch} />;
 
+  const count = `${medicines.length} medicine${medicines.length === 1 ? "" : "s"}`;
+  let state: React.ReactNode;
+  let tone: BarTone = "ok";
+  if (readOnly) {
+    tone = "muted";
+    state = !canEdit ? `${initial.status === "completed" ? "Signed" : "Draft"} · view only` : autosave.completingOffline ? (online ? "Signed · sending to the pharmacy…" : "Signed on this PC · goes to the pharmacy when the internet returns") : `Signed and sent to the pharmacy · ${count}`;
+  } else if (completeError) {
+    tone = "danger";
+    state = completeError;
+  } else if (missing.length) {
+    tone = "missing";
+    state = `Still needed: ${missing.join(" · ")}`;
+  } else if (conflicts.length && !overridden) {
+    tone = "danger";
+    state = `Allergy: ${conflicts.map((c) => `${c.drug} (allergic to ${c.allergy})`).join(", ")}. Sign & send asks for your reason.`;
+  } else if (overridden) {
+    tone = "missing";
+    state = `${count} · allergy overridden: ${data.allergyOverride!.reason}`;
+  } else if (strip.state !== "known") {
+    tone = "missing";
+    state = `${count} · ${strip.state === "loading" ? "checking allergies…" : "allergies not checked: no internet"}`;
+  } else if (!strip.allergies) {
+    tone = "missing";
+    state = `${count} · allergies not asked: ask before sending`;
+  } else {
+    state = `${count} · allergy check passed`;
+  }
+
   return (
-    <div className="flex flex-col gap-6 pb-24">
-      {/* MOBILE LIVE PREVIEW TOGGLE CONTAINER AT VERY TOP */}
-      {mobilePreviewOpen ? (
-        <div className="lg:hidden my-2 p-2 bg-slate-900 rounded-lg border border-slate-800">
-          <div className="text-xs font-semibold text-slate-400 mb-2 px-2 flex items-center justify-between">
-            <span>Live Letterhead Preview</span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-6 px-2 text-[10px] text-slate-400 hover:text-white"
-              onClick={() => setMobilePreviewOpen(false)}
-            >
-              Close Preview
-            </Button>
-          </div>
-          <PrescriptionLetterheadPreview patient={patient} data={data} isDraft={!readOnly} />
-        </div>
-      ) : null}
+    <div className="flex flex-col gap-3 pb-[60px]">
+      <PageHeader title="Prescription" actions={<SaveStatus autosave={autosave} />} />
 
-      {/* ACTION BAR */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <SaveStatus autosave={autosave} />
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            className="lg:hidden"
-            onClick={() => setMobilePreviewOpen(!mobilePreviewOpen)}
+      <PatientStrip patient={patient} info={strip} onPatientChange={setPatient} disabled={readOnly} />
+
+      <div className="flex gap-3">
+        <input
+          data-after-patient
+          aria-label="Diagnosis / indication"
+          placeholder="Diagnosis / indication"
+          value={data.clinicalNotes}
+          onChange={(e) => setData((d) => ({ ...d, clinicalNotes: e.target.value }))}
+          disabled={readOnly}
+          className={`${field} min-w-0 flex-1`}
+        />
+        <input aria-label="Date" type="date" onKeyDown={leaveDateOnTab} value={data.prescriberDate} onChange={(e) => setData((d) => ({ ...d, prescriberDate: e.target.value }))} disabled={readOnly} className={`${field} w-[116px] px-2`} />
+      </div>
+
+      <section className="rounded-[10px] border border-[#E3E6E4] bg-white dark:bg-card">
+        <header className="flex h-9 items-center gap-2 border-b border-[#EEF0EF] px-3">
+          <h2 className="text-[13px] font-semibold text-[#141917] dark:text-foreground">Medicines</h2>
+          <span className={`text-[12px] tabular-nums ${medicines.length ? "text-[#4A524E]" : "text-[#A7AFAB]"}`}>{medicines.length}</span>
+          {!readOnly ? <span className="ml-auto text-[11px] text-[#767E7A]">Tab moves across · Enter adds a medicine</span> : null}
+        </header>
+        <MedicinesTable items={data.items} onChange={(items) => setData((d) => ({ ...d, items }))} catalogue={catalogue} conflicts={conflictNames} readOnly={readOnly} />
+      </section>
+
+      <input
+        aria-label="Notes for the pharmacy"
+        placeholder="Notes for the pharmacy (optional)"
+        value={data.pharmacyNotes ?? ""}
+        onChange={(e) => setData((d) => ({ ...d, pharmacyNotes: e.target.value }))}
+        disabled={readOnly}
+        className={field}
+      />
+
+      {onServer ? (
+        <>
+          <ActiveShareLinks recordId={initial.recordId} refreshKey={shareRefreshKey} />
+          <SharedWithLine recordId={initial.recordId} refreshKey={shareRefreshKey} />
+        </>
+      ) : null}
+      {/* Doses are given against a signed prescription; a draft has nothing to chart. */}
+      {onServer && initial.status === "completed" ? <MedicationChart recordId={initial.recordId} items={data.items} canRecord={initial.canAdminister} /> : null}
+
+      <FormActionBar
+        state={state}
+        tone={tone}
+        primary={readOnly ? undefined : { label: "Sign & send to pharmacy", onClick: signAndSend, disabled: missing.length > 0, busy, title: missing.length ? `Still needed: ${missing.join(", ")}` : undefined }}
+      >
+        <BarButton onClick={() => setPreviewOpen(true)}>
+          <Eye className="h-4 w-4" /> Preview
+        </BarButton>
+        {readOnly && !autosave.completingOffline ? (
+          <a
+            href={`/api/forms/${initial.recordId}/pdf?download=1`}
+            download={pdfFilename}
+            onClick={() => {
+              toast.info("Downloading PDF...");
+              logFormDownload(initial.recordId);
+            }}
+            className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-[#E3E6E4] bg-white px-3 text-[13px] font-medium text-[#141917] hover:bg-[#F7F8F7] dark:bg-background dark:text-foreground"
           >
-            <Eye className="mr-1.5 h-4 w-4" />
-            {mobilePreviewOpen ? "Hide Live Preview" : "Live Preview"}
-          </Button>
-          {readOnly && !autosave.completingOffline ? (
-            <Button asChild variant="outline">
-              <a
-                href={`/api/forms/${initial.recordId}/pdf?download=1`}
-                download={pdfFilename}
-                onClick={handleDownloadClick}
-              >
-                <Download className="mr-1.5 h-4 w-4" /> Download PDF
-              </a>
-            </Button>
-          ) : null}
-          {canEdit && onServer ? (
-          <Button type="button" variant="outline" onClick={() => setShareOpen(true)}>
-            <Share2 className="mr-1.5 h-4 w-4" /> Share
-          </Button>
-          ) : null}
-          {!canEdit ? (
-            <Badge variant={initial.status === "completed" ? "completed" : "draft"}>{initial.status === "completed" ? "Completed" : "Draft"} · view only</Badge>
-          ) : !readOnly ? (
-            <Button type="button" onClick={handleComplete}>
-              Mark as Completed
-            </Button>
-          ) : autosave.completingOffline ? (
-            <Badge variant="completed">Completed on this PC</Badge>
-          ) : (
-            <div className="flex items-center gap-2">
-              <Badge variant="completed">Completed</Badge>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={reopening}
-                onClick={handleReopen}
-                className="gap-1 text-xs text-muted-foreground hover:text-foreground"
-              >
-                <Unlock className="h-3.5 w-3.5" /> {reopening ? "Reopening..." : "Edit"}
-              </Button>
-            </div>
-          )}
-        </div>
-      </div>
-      {completeError ? (
-        <p className="text-sm text-destructive" role="alert">
-          {completeError}
-        </p>
-      ) : null}
+            <Download className="h-4 w-4" /> Download PDF
+          </a>
+        ) : null}
+        {canEdit && onServer ? (
+          <BarButton onClick={() => setShareOpen(true)}>
+            <Share2 className="h-4 w-4" /> Share
+          </BarButton>
+        ) : null}
+        {!readOnly ? <BarButton onClick={() => void autosave.flushSave().then(() => toast.success("Draft saved"))}>Save draft</BarButton> : null}
+        {canEdit && initial.status === "completed" && !autosave.completingOffline ? (
+          <BarButton disabled={reopening} onClick={handleReopen}>
+            <Unlock className="h-4 w-4" /> {reopening ? "Reopening…" : "Edit"}
+          </BarButton>
+        ) : null}
+      </FormActionBar>
 
+      <PreviewDialog open={previewOpen} onOpenChange={setPreviewOpen} title="Prescription">
+        <PrescriptionLetterheadPreview patient={patient} data={data} isDraft={!readOnly} />
+      </PreviewDialog>
 
-      {/* TWO-COLUMN LAYOUT: EDITOR LEFT, LIVE PREVIEW RIGHT */}
-      <div className="grid gap-6 grid-cols-1 lg:grid-cols-12 items-start">
-        {/* LEFT PANE: FORM INPUTS */}
-        <div className="lg:col-span-7 flex flex-col gap-6">
-          <Card>
-        <CardHeader>
-          <CardTitle>Patient</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <PatientPicker patient={patient} onPatientChange={setPatient} disabled={readOnly} />
-        </CardContent>
-      </Card>
+      <SignDialog
+        open={signOpen}
+        onOpenChange={setSignOpen}
+        action="Sign & send to pharmacy"
+        onSign={(sig) => {
+          setSignOpen(false);
+          if (waiting.current) void send({ ...waiting.current, prescriberSignature: sig });
+          waiting.current = null;
+        }}
+      />
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-sm sm:text-base">
-            <StickyNote className="h-5 w-5 text-brand-green" /> Clinical Notes / Diagnosis / Findings
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <FindingsSuggestField
-            value={data.clinicalNotes}
-            onChange={(val) => setData((d) => ({ ...d, clinicalNotes: val }))}
-            placeholder="e.g. Hypertension, Headache x2 days. BP 130/85, Temp 37.2°C."
-            disabled={readOnly}
-            rows={3}
-            mode="all"
-          />
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <CardTitle className="flex items-center gap-2 text-sm sm:text-base">
-            <Pill className="h-5 w-5 text-brand-green" /> Prescribed Medications ({data.items.length})
-          </CardTitle>
-          {!readOnly ? (
-            <div className="flex items-center gap-2">
-              <Button type="button" size="sm" onClick={addItem} variant="outline" className="text-xs h-8">
-                <Plus className="mr-1 h-3.5 w-3.5" /> Add Blank Row
-              </Button>
-            </div>
-          ) : null}
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="space-y-4">
-            {data.items.map((item, index) => (
-              <div
-                key={item.id ?? index}
-                className="rounded-lg border border-border p-4 space-y-3 bg-card"
-              >
-                <div className="flex items-center justify-between font-medium">
-                  <span>Medication #{index + 1}</span>
-                  {!readOnly ? (
-                    <div className="flex items-center gap-1">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7"
-                        disabled={index === 0}
-                        onClick={() => moveItem(index, "up")}
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7"
-                        disabled={index === data.items.length - 1}
-                        onClick={() => moveItem(index, "down")}
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 text-destructive"
-                        onClick={() => removeItem(index)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  ) : null}
-                </div>
-                <div>
-                  <Label>Drug Name</Label>
-                  <DrugPicker
-                    value={item.drugName}
-                    selectedId={item.inventoryItemId}
-                    onType={(val) => {
-                      // Editing the name breaks the link to the catalogue drug it was chosen from.
-                      setData((prev) => {
-                        const nextItems = [...prev.items];
-                        nextItems[index] = { ...nextItems[index]!, drugName: val, inventoryItemId: undefined };
-                        return { ...prev, items: nextItems };
-                      });
-                    }}
-                    onSelect={(drug) => {
-                      setData((prev) => {
-                        const nextItems = [...prev.items];
-                        const cur = nextItems[index]!;
-                        nextItems[index] = {
-                          ...cur,
-                          inventoryItemId: drug.id,
-                          drugName: drug.name,
-                          // Strength is its own field: two strengths are two catalogue rows.
-                          strength: drug.strength || "",
-                          dosageForm: drug.form ? PICKER_DOSAGE_FORM[drug.form] : cur.dosageForm,
-                          route: drug.form === "iv_antibiotic" || drug.form === "iv_fluid" ? "IV" : cur.route,
-                          frequency: drug.defaultFrequency || cur.frequency,
-                          duration: drug.defaultDuration || cur.duration,
-                          unitPrice: drug.unitPrice,
-                        };
-                        return { ...prev, items: nextItems };
-                      });
-                    }}
-                    disabled={readOnly}
-                  />
-                </div>
-                <div className="grid grid-cols-[repeat(auto-fit,minmax(110px,1fr))] gap-2">
-                  <div>
-                    <Label>Strength</Label>
-                    <Input
-                      value={item.strength}
-                      onChange={(e) => updateItem(index, "strength", e.target.value)}
-                      placeholder="500mg"
-                      disabled={readOnly}
-                    />
-                  </div>
-                  <div>
-                    <Label>Form</Label>
-                    <select
-                      value={item.dosageForm}
-                      onChange={(e) => updateItem(index, "dosageForm", e.target.value)}
-                      disabled={readOnly}
-                      className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-                    >
-                      {DOSAGE_FORMS.map((f) => (
-                        <option key={f} value={f}>
-                          {f}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <Label>Dose</Label>
-                    <Input
-                      value={item.dose}
-                      onChange={(e) => updateItem(index, "dose", e.target.value)}
-                      placeholder="1 cap"
-                      disabled={readOnly}
-                    />
-                  </div>
-                  <div>
-                    <Label>Route</Label>
-                    <select
-                      value={item.route}
-                      onChange={(e) => updateItem(index, "route", e.target.value)}
-                      disabled={readOnly}
-                      className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-                    >
-                      {ROUTES.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                <div className="grid grid-cols-[repeat(auto-fit,minmax(110px,1fr))] gap-2">
-                  <div>
-                    <Label>Frequency</Label>
-                    <Input
-                      value={item.frequency}
-                      onChange={(e) => updateItem(index, "frequency", e.target.value)}
-                      placeholder="8-hourly"
-                      disabled={readOnly}
-                    />
-                  </div>
-                  <div>
-                    <Label>Duration</Label>
-                    <Input
-                      value={item.duration}
-                      onChange={(e) => updateItem(index, "duration", e.target.value)}
-                      placeholder="5 days"
-                      disabled={readOnly}
-                    />
-                  </div>
-                  <div>
-                    <Label>Qty</Label>
-                    <Input
-                      value={item.quantity}
-                      onChange={(e) => updateItem(index, "quantity", e.target.value)}
-                      placeholder="15"
-                      disabled={readOnly}
-                    />
-                  </div>
-                </div>
-                <div>
-                  <Label>Instructions</Label>
-                  <Input
-                    value={item.instructions}
-                    onChange={(e) => updateItem(index, "instructions", e.target.value)}
-                    placeholder="Take after meals"
-                    disabled={readOnly}
-                  />
-                </div>
-              </div>
+      <Dialog open={overrideOpen} onOpenChange={setOverrideOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-[#B12121]">Recorded allergy</DialogTitle>
+            <DialogDescription>
+              {patient.firstNames || "The patient"} is recorded as allergic to {strip.allergies}.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="space-y-1 text-[13px]">
+            {conflicts.map((c) => (
+              <li key={c.drug} className="rounded-[8px] bg-[#B12121]/[0.06] px-3 py-2 text-[#B12121]">
+                <b>{c.drug}</b> · allergic to {c.allergy}
+              </li>
             ))}
-          </div>
-
-          {!readOnly ? (
-            <Button type="button" variant="outline" className="w-full" onClick={addItem}>
-              <Plus className="mr-1 h-4 w-4" /> Add Another Medication
-            </Button>
-          ) : null}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Signatures & Authorization</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <div className="space-y-4 border-b border-border pb-4">
-            <h4 className="font-semibold text-sm">Prescriber Details</h4>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <Label htmlFor="prescriber-name">Prescriber's Name</Label>
-                <Input
-                  id="prescriber-name"
-                  value={data.prescriberName}
-                  onChange={(e) => setData((d) => ({ ...d, prescriberName: e.target.value }))}
-                  disabled={readOnly}
-                  className="mt-1"
-                />
-              </div>
-              <div>
-                <Label htmlFor="prescriber-date">Date</Label>
-                <Input
-                  id="prescriber-date"
-                  type="date"
-                  value={data.prescriberDate}
-                  onChange={(e) => setData((d) => ({ ...d, prescriberDate: e.target.value }))}
-                  disabled={readOnly}
-                  className="mt-1"
-                />
-              </div>
-            </div>
-            <SignaturePad
-              value={data.prescriberSignature}
-              onChange={(sig) => setData((d) => ({ ...d, prescriberSignature: sig }))}
-              disabled={readOnly}
-              savedSignatureUrl={initial.savedSignatureUrl}
-            />
-          </div>
-
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h4 className="font-semibold text-sm">Pharmacist Details (Optional)</h4>
-              <span className="text-xs text-muted-foreground">
-                Often signed manually at dispensing
-              </span>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <Label htmlFor="pharmacist-name">Pharmacist's Name</Label>
-                <Input
-                  id="pharmacist-name"
-                  value={data.pharmacistName}
-                  onChange={(e) => setData((d) => ({ ...d, pharmacistName: e.target.value }))}
-                  disabled={readOnly}
-                  className="mt-1"
-                />
-              </div>
-              <div>
-                <Label htmlFor="pharmacist-date">Date</Label>
-                <Input
-                  id="pharmacist-date"
-                  type="date"
-                  value={data.pharmacistDate}
-                  onChange={(e) => setData((d) => ({ ...d, pharmacistDate: e.target.value }))}
-                  disabled={readOnly}
-                  className="mt-1"
-                />
-              </div>
-            </div>
-            <SignaturePad
-              value={data.pharmacistSignature}
-              onChange={(sig) => setData((d) => ({ ...d, pharmacistSignature: sig }))}
-              disabled={readOnly}
-            />
-          </div>
-        </CardContent>
-      </Card>
-
-          {onServer ? (
-            <>
-              <ActiveShareLinks recordId={initial.recordId} refreshKey={shareRefreshKey} />
-              <SharedWithLine recordId={initial.recordId} refreshKey={shareRefreshKey} />
-            </>
-          ) : null}
-        </div>
-
-        {/* RIGHT PANE: LIVE A4 LETTERHEAD PREVIEW */}
-        <div className="lg:col-span-5 hidden lg:block sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto">
-          <PrescriptionLetterheadPreview patient={patient} data={data} isDraft={!readOnly} />
-        </div>
-      </div>
-
-      {onServer ? <MedicationChart recordId={initial.recordId} items={data.items} canRecord={initial.canAdminister} /> : null}
+          </ul>
+          <label className="block text-[13px] font-medium text-[#141917] dark:text-foreground">
+            To prescribe it anyway, give your reason. It is kept with the prescription and in the activity log.
+            <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} autoFocus className="mt-1.5 w-full rounded-[8px] border border-[#E3E6E4] p-2 text-[13px] outline-none focus:border-[#086639] dark:bg-background" />
+          </label>
+          <DialogFooter>
+            <BarButton onClick={() => setOverrideOpen(false)}>Change the drug</BarButton>
+            <button
+              type="button"
+              disabled={reason.trim().length < 5}
+              onClick={() => {
+                const next = { ...data, allergyOverride: { reason: reason.trim(), drugs: conflicts.map((c) => c.drug) } };
+                setOverrideOpen(false);
+                sign(next);
+              }}
+              className="inline-flex h-9 items-center rounded-[8px] bg-[#141917] px-4 text-[13px] font-semibold text-white hover:bg-black disabled:cursor-not-allowed disabled:bg-[#E3E6E4] disabled:text-[#A7AFAB]"
+            >
+              Prescribe anyway
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <ShareDialog
         open={shareOpen}
@@ -609,4 +372,3 @@ export function PrescriptionFormEditor({ initial }: Props) {
     </div>
   );
 }
-

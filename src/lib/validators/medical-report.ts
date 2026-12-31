@@ -20,6 +20,17 @@ export const MEDICAL_REPORT_SECTIONS = [
 
 export type SectionKey = (typeof MEDICAL_REPORT_SECTIONS)[number]["key"];
 
+/** Step 62: the report type sets the title printed in the same place (reportTitle). */
+export const REPORT_TYPES = [
+  { value: "consultation", label: "Consultation report", title: "CONSULTATION REPORT" },
+  { value: "discharge", label: "Discharge summary", title: "DISCHARGE SUMMARY" },
+  { value: "referral", label: "Referral letter", title: "REFERRAL LETTER" },
+  { value: "fitness", label: "Fitness note", title: "FITNESS NOTE" },
+] as const;
+
+/** Step 62: the sections a report can't be completed without. */
+export const REQUIRED_SECTIONS: SectionKey[] = ["presentingComplaint", "diagnosis", "treatmentManagement"];
+
 export const medicalReportDataSchema = z.object({
   refNo: z.string().default(""),
   reportDate: z.string().default(""),
@@ -55,6 +66,11 @@ export const medicalReportDataSchema = z.object({
     })
     .default({ mode: "draw", data: "" }),
   hospitalStamp: z.string().default(""),
+  // Step 62. Empty on a report made before Step 62, which keeps its own title.
+  reportType: z.string().optional(),
+  history: z.string().optional(),
+  followUp: z.string().optional(),
+  reviewDate: z.string().optional(),
 });
 
 export type MedicalReportData = z.infer<typeof medicalReportDataSchema>;
@@ -64,7 +80,8 @@ export function defaultMedicalReportData(refNo = ""): MedicalReportData {
     refNo,
     reportDate: new Date().toISOString().split("T")[0]!,
     addressee: "To Whom It May Concern",
-    reportTitle: "MEDICAL REPORT",
+    // Step 62: a new report starts as a consultation report (REPORT_TYPES).
+    reportTitle: "CONSULTATION REPORT",
     admissionDate: "",
     dischargeDate: "",
     sections: {
@@ -80,6 +97,38 @@ export function defaultMedicalReportData(refNo = ""): MedicalReportData {
     doctorDesignation: "Medical Officer",
     doctorSignature: { mode: "draw", data: "" },
     hospitalStamp: "",
+    reportType: "consultation",
+    history: "",
+    followUp: "",
+    reviewDate: "",
+  };
+}
+
+function printDate(iso: string): string {
+  const d = new Date(`${iso}T12:00:00`);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}
+
+/**
+ * Step 62: the report as the paper shows it. The printed sections and layout are
+ * unchanged: History prints in "Presenting Complaint / History" after the complaint,
+ * and the follow-up instructions and review date print in Recommendations.
+ */
+export function medicalReportForPrint(data: MedicalReportData): MedicalReportData {
+  const history = (data.history ?? "").trim();
+  const followUp = (data.followUp ?? "").trim();
+  const review = data.reviewDate ? `Review: ${printDate(data.reviewDate)}.` : "";
+  if (!history && !followUp && !review) return data;
+  const join = (...parts: string[]) => parts.map((p) => p.trim()).filter(Boolean).join("\n");
+  const pc = data.sections.presentingComplaint;
+  const rec = data.sections.recommendations;
+  return {
+    ...data,
+    sections: {
+      ...data.sections,
+      presentingComplaint: history ? { enabled: true, content: join(pc.enabled ? pc.content : "", `History: ${history}`) } : pc,
+      recommendations: followUp || review ? { enabled: true, content: join(rec.enabled ? rec.content : "", followUp, review) } : rec,
+    },
   };
 }
 
@@ -97,6 +146,13 @@ export const medicalReportCompleteSchema = medicalReportDataSchema.superRefine((
       message: "Report date is required",
       path: ["reportDate"],
     });
+  }
+  // Step 62: Presenting complaint, Diagnosis and Treatment and plan are required.
+  for (const key of REQUIRED_SECTIONS) {
+    if (!val.sections[key].content.trim()) {
+      const label = { presentingComplaint: "Presenting complaint", diagnosis: "Diagnosis", treatmentManagement: "Treatment and plan" }[key as string];
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${label} is required`, path: ["sections", key] });
+    }
   }
   const hasActiveSection = Object.values(val.sections).some(
     (sec) => sec.enabled && sec.content.trim().length > 0,

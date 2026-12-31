@@ -3,7 +3,7 @@ import { pageGeometryCssFlow } from "@/lib/pdf-templates/print-shell";
 import { HOSPITAL_STAMP_CSS, hospitalStampHtml } from "@/lib/pdf-templates/stamp";
 import { formatDate } from "@/lib/date";
 import type { LabPdfPatient } from "@/lib/pdf-templates/lab-request";
-import type { PrescriptionData, PrescriptionItem } from "@/lib/validators/prescription";
+import { prescriptionForPrint, type PrescriptionData, type PrescriptionItem } from "@/lib/validators/prescription";
 import { withDoctorTitle } from "@/lib/doctor-title";
 
 const BRAND = {
@@ -63,7 +63,9 @@ export function prescriptionPdfHtml(opts: {
   data: PrescriptionData;
   isDraft: boolean;
 }): string {
-  const { patient, data, isDraft } = opts;
+  // Step 62: the note for the pharmacy prints with the clinical notes; nothing else changes.
+  const { patient, isDraft } = opts;
+  const data = prescriptionForPrint(opts.data);
   const logoMark = getLogoMarkDataUri();
   const wordmark = getWordmarkDataUri();
 

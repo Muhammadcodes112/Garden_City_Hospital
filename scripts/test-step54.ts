@@ -140,7 +140,8 @@ async function main() {
   check("pill counts this person's waiting work", read("src/components/layout/app-shell.tsx").includes("<ConnectionPill staffId={sidebar.userId} />"));
   for (const f of ["src/components/lab/lab-form-editor.tsx", "src/components/prescription/prescription-form-editor.tsx", "src/components/medical-report/medical-report-editor.tsx"]) {
     const src = read(f);
-    check(`${f.split("/").pop()} saves through the queue`, src.includes("useFormAutosave({") && src.includes("autosave.complete()") && !/save(Lab|Prescription|MedicalReport)Form\(/.test(src));
+    // Step 62: the prescription and report pass what they complete (signed): autosave.complete({ ... }).
+    check(`${f.split("/").pop()} saves through the queue`, src.includes("useFormAutosave({") && src.includes("autosave.complete(") && !/save(Lab|Prescription|MedicalReport)Form\(/.test(src));
   }
   check("new forms start on the PC", read("src/lib/routes.ts").includes("return `${FORM_ROUTES[type]}/draft`;"));
   check("draft pages are warmable", isWarmable("/lab/draft") && isWarmable("/medical-report/draft"));
@@ -657,7 +658,8 @@ async function formSyncOnBranch() {
     const r7 = await send(key(), { data: { ...merged, doctorName: "" }, baseVersion: 3, complete: true });
     check("completion with a field missing is refused (422) with the reason", r7.status === 422 && /Doctor/.test((r7.body as { error: string }).error));
     const k8 = key();
-    const done = { ...merged, doctorName: "Dr Test", reportDate: "2026-12-28", sections: { ...merged.sections, diagnosis: { enabled: true, content: "Test only" } } };
+    // Step 62: a report completes with its presenting complaint, diagnosis and treatment and plan.
+    const done = { ...merged, doctorName: "Dr Test", reportDate: "2026-12-28", sections: { ...merged.sections, presentingComplaint: { enabled: true, content: "Test only" }, diagnosis: { enabled: true, content: "Test only" }, treatmentManagement: { enabled: true, content: "Test only" } } };
     const r8 = await send(k8, { data: done, baseVersion: 3, complete: true });
     check("completion goes through", r8.status === 200 && (r8.body as { formStatus: string }).formStatus === "completed", JSON.stringify(r8.body));
     const r8b = await send(k8, { data: done, baseVersion: 3, complete: true });

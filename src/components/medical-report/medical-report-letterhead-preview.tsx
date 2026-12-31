@@ -4,6 +4,7 @@ import { formatDate } from "@/lib/date";
 import type { PatientFields } from "@/components/lab/patient-picker";
 import {
   MEDICAL_REPORT_SECTIONS,
+  medicalReportForPrint,
   type MedicalReportData,
 } from "@/lib/validators/medical-report";
 import { HospitalStamp } from "@/components/forms/hospital-stamp";
@@ -15,7 +16,9 @@ type Props = {
   isDraft: boolean;
 };
 
-export function MedicalReportLetterheadPreview({ patient, data, isDraft }: Props) {
+export function MedicalReportLetterheadPreview({ patient, data: stored, isDraft }: Props) {
+  // Step 62: as the paper shows it (src/lib/validators/medical-report.ts).
+  const data = medicalReportForPrint(stored);
   const patientName = `${patient.surname} ${patient.firstNames}`.trim() || "Unnamed Patient";
   const formattedDate = data.reportDate ? formatDate(data.reportDate) : formatDate(new Date());
 

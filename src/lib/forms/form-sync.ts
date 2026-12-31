@@ -8,6 +8,7 @@ import { countChangedFields, logEvent, type ActorRole } from "@/lib/activity";
 import { autopostCompletedForm, registerPatient } from "@/lib/accounts";
 import { buildSearchText } from "@/lib/search";
 import { personName } from "@/lib/person-name";
+import { allergyConflicts, overrideCovers } from "@/lib/allergy-check";
 import { labRequestCompleteSchema, labRequestDataSchema } from "@/lib/validators/lab-request";
 import { prescriptionCompleteSchema, prescriptionDataSchema } from "@/lib/validators/prescription";
 import { medicalReportCompleteSchema, medicalReportDataSchema } from "@/lib/validators/medical-report";
@@ -193,6 +194,24 @@ export async function applyFormSave(tx: Tx, actor: Actor, input: FormSyncInput):
     const d = cfg.complete.safeParse(data);
     if (!d.success) return { status: 422, body: { error: `${cfg.incomplete}: ${d.error.issues[0]?.message ?? "required fields are missing"}` } };
     finalData = d.data as Record<string, unknown>;
+    if (input.type === "prescription") {
+      // Step 62: a drug the patient's recorded allergies rule out needs the doctor's reason, here as in the editor.
+      const [a] = await tx.select({ allergies: patients.allergies }).from(patients).where(eq(patients.id, incomingPatient.id)).limit(1);
+      const rx = finalData as { items: { drugName: string }[]; allergyOverride?: { reason: string; drugs: string[] } };
+      const conflicts = allergyConflicts(rx.items, a?.allergies);
+      if (!overrideCovers(conflicts, rx.allergyOverride)) {
+        const list = conflicts.map((c) => `${c.drug} (allergic to ${c.allergy})`).join(", ");
+        return { status: 422, body: { error: `Allergy: ${list}. Give a reason to prescribe it anyway, or change the drug.` } };
+      }
+      if (conflicts.length) {
+        await log(tx, actor, "prescription.allergy_override", `${actor.name} prescribed despite a recorded allergy: ${conflicts.map((c) => `${c.drug} (allergic to ${c.allergy})`).join(", ")}`, input, {
+          formType: input.type,
+          drugs: conflicts.map((c) => c.drug),
+          allergies: conflicts.map((c) => c.allergy),
+          reason: rx.allergyOverride!.reason.trim().slice(0, 500),
+        });
+      }
+    }
   }
 
   if (input.type === "medical_report" && !finalData.refNo) finalData = { ...finalData, refNo: await nextMedicalReportRef(tx) };

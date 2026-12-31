@@ -21,6 +21,8 @@ export type PrescriptionFormBundle = {
   /** Step 54: the version this page was rendered from; null for a form made on a PC and not yet sent. */
   version: number | null;
   savedSignatureUrl: string | null;
+  /** Step 62: the signed-in doctor, the prescriber when the form has none yet. */
+  userName: string;
   /** Step 37: false for a nurse, who reads the form but cannot change it. */
   canEdit: boolean;
   /** Step 37: a nurse records doses on the medication chart; a doctor reads it. */
@@ -112,6 +114,7 @@ export async function getPrescriptionFormRecord(
     updatedAt: row.updatedAt.toISOString(),
     version: row.version,
     savedSignatureUrl: await getSavedSignatureUrl(session.user.id),
+    userName: session.user.name,
     canEdit: allows(session.role, "clinical.write"),
     canAdminister: allows(session.role, "medication.administer"),
     data: prescriptionDataSchema.parse(row.data),

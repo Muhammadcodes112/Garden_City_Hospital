@@ -146,9 +146,10 @@ export function useFormAutosave<TPayload extends FormPayload>({ formType, record
    * it will complete online. Online, waits for the server's answer; offline, it is
    * queued and the form says so.
    */
-  const complete = useCallback(async (): Promise<{ ok: true; queued: boolean } | { ok: false; error: string }> => {
+  // Step 62: the form may pass what it is completing (signed, empty rows dropped) before it has re-rendered.
+  const complete = useCallback(async (override?: FormPayload): Promise<{ ok: true; queued: boolean } | { ok: false; error: string }> => {
     if (!staffId) return { ok: false, error: "Not signed in" };
-    const payload = getPayload();
+    const payload = (override as TPayload | undefined) ?? getPayload();
     const p = patientSchema.safeParse(payload.patient);
     if (!p.success) return { ok: false, error: `Patient Info Required: ${p.error.issues[0]?.message ?? "Please fill in all required patient info"}` };
     const d = COMPLETE[formType].schema.safeParse(payload.data);

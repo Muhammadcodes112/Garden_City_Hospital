@@ -8,5 +8,5 @@ export const dynamic = "force-dynamic";
 export default async function NewPrescriptionDraftPage() {
   const session = await requireCan("clinical.write");
   const savedSignatureUrl = await getSavedSignatureUrl(session.user.id);
-  return <LocalForm type="prescription" savedSignatureUrl={savedSignatureUrl} />;
+  return <LocalForm type="prescription" savedSignatureUrl={savedSignatureUrl} userName={session.user.name} />;
 }
