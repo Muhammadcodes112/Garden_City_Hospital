@@ -225,11 +225,12 @@ async function toQueueRows(rows: RequestRow[], now: Date, waiting: boolean): Pro
 export async function labQueue(tab: LabTab, now = new Date()): Promise<LabQueueRow[]> {
   const since = new Date(now.getTime() - LAB_COMPLETED_DAYS * 86_400_000);
   const raised = sql`coalesce(${formRecords.completedAt}, ${formRecords.createdAt})`;
-  // Unpaid: sent by the lab for a cash patient. Claimable all the same: payment never blocks the work.
+  // Unpaid: sent for a cash patient (by the lab or, Step 61, a doctor). Claimable all the same: payment never blocks the work.
   const unpaid = sql`${labWork.billingStatus} = 'awaiting_payment'`;
   const rows =
     tab === "drafts"
-      ? await requestRows(sql`${labWork.billingStatus} = 'draft'`, desc(formRecords.updatedAt), true)
+      ? // Step 61: the lab's own drafts; a doctor's unfinished request stays with the doctor.
+        await requestRows(sql`${labWork.billingStatus} = 'draft' AND ${labWork.raisedByLab}`, desc(formRecords.updatedAt), true)
       : tab === "awaiting_payment"
         ? await requestRows(and(isNull(firstResult.at), isNull(labWork.claimedBy), unpaid), asc(labWork.sentAt))
         : tab === "waiting"

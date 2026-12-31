@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, desc, eq, gte, isNull, lt, lte, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { getCashierDb } from "@/db/cashier";
-import { accounts, activityEvents, admissions, appointments, cashierShifts, dischargeBills, doctors, formRecords, patients, receipts, serviceCategories, services, stockMovements, user } from "@/db/schema";
+import { accounts, activityEvents, admissions, appointments, cashierShifts, dischargeBills, doctors, formRecords, notifications, patients, receipts, serviceCategories, services, stockMovements, user } from "@/db/schema";
 import { lagosToday } from "@/lib/accounts";
 import { lagosTimeToUtc } from "@/lib/appointments/types";
 import { awaitingFolderCount, awaitingFolderPayment, type AwaitingFolder } from "@/lib/registration";
@@ -64,7 +64,8 @@ export type RoleDashboard =
       /** False when the doctor has no bookable profile: the list is the whole clinic's. */
       ownList: boolean;
       admittedUnder: WardPatient[];
-      draftsToFinish: number;
+      /** Step 61: lab requests of theirs with results they haven't opened (unread result notices). */
+      resultsToReview: number;
       formsThisWeek: number;
     }
   | { role: "nurse"; ward: WardPatient[]; doses: WardDose[]; givenThisShift: number }
@@ -193,10 +194,13 @@ async function reception(): Promise<RoleDashboard> {
 async function doctor(userId: string): Promise<RoleDashboard> {
   // A doctor linked to a bookable profile sees their own clinic; otherwise the day's whole list.
   const [mine] = await db.select({ id: doctors.id }).from(doctors).where(eq(doctors.userId, userId)).limit(1);
-  const [list, ward, [drafts], [week]] = await Promise.all([
+  const [list, ward, [results], [week]] = await Promise.all([
     todaysAppointments(mine ? userId : undefined),
     wardList(),
-    db.select({ n: count }).from(formRecords).where(and(eq(formRecords.createdBy, userId), eq(formRecords.status, "draft"), isNull(formRecords.deletedAt))),
+    db
+      .select({ n: sql<number>`count(distinct ${notifications.relatedId})::int` })
+      .from(notifications)
+      .where(and(eq(notifications.userId, userId), eq(notifications.kind, "lab_result"), isNull(notifications.readAt))),
     db.select({ n: count }).from(formRecords).where(and(eq(formRecords.createdBy, userId), gte(formRecords.createdAt, weekStart()), isNull(formRecords.deletedAt))),
   ]);
   return {
@@ -204,7 +208,7 @@ async function doctor(userId: string): Promise<RoleDashboard> {
     appointments: list,
     ownList: Boolean(mine),
     admittedUnder: ward.filter((w) => w.admittedBy === userId),
-    draftsToFinish: drafts?.n ?? 0,
+    resultsToReview: results?.n ?? 0,
     formsThisWeek: week?.n ?? 0,
   };
 }

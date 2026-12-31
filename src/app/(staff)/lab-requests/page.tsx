@@ -4,9 +4,9 @@ import { requireCan } from "@/lib/authz";
 import { labQueue } from "@/lib/lab/work";
 import { LAB_TAB_LABELS, LAB_TABS, ageSex, type LabTab } from "@/lib/lab/labels";
 import { PageHeader } from "@/components/layout/page-header";
-import { HEADER_TAB, HEADER_TAB_OFF, HEADER_TAB_ON } from "@/components/layout/header-tab";
 import { ClaimButton, PaymentChip } from "@/components/lab/lab-bits";
 import { Button } from "@/components/ui/button";
+import { Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Lab requests | Garden City Specialist Hospital" };
@@ -34,27 +34,44 @@ export default async function LabRequestsPage(props: { searchParams: Promise<{ t
   await requireCan("lab.work");
   const { tab: requested } = await props.searchParams;
   const tab: LabTab = (LAB_TABS as readonly string[]).includes(requested ?? "") ? (requested as LabTab) : "waiting";
-  const rows = await labQueue(tab);
-
-  const nav = LAB_TABS.map((t) => (
-    <Link key={t} href={`/lab-requests?tab=${t}`} aria-current={tab === t ? "page" : undefined} className={cn(HEADER_TAB, tab === t ? HEADER_TAB_ON : HEADER_TAB_OFF)}>
-      {LAB_TAB_LABELS[t]}
-    </Link>
-  ));
+  // Step 61: every tab's count, for the strip on the panel (the queues are short).
+  const all = await Promise.all(LAB_TABS.map((t) => labQueue(t)));
+  const counts = Object.fromEntries(LAB_TABS.map((t, i) => [t, all[i]!.length])) as Record<LabTab, number>;
+  const rows = all[LAB_TABS.indexOf(tab)]!;
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="Lab requests"
         count={rows.length}
-        nav={nav}
-        actions={
+        nav={
+          // Step 61: the app bar holds the page's action; the filters sit on the panel they filter.
           <Button asChild size="sm" className="h-8">
-            <Link href="/lab-requests/new">New request</Link>
+            <Link href="/lab-requests/new">
+              <Plus className="h-3.5 w-3.5" /> New request
+            </Link>
           </Button>
         }
       />
       <section className="overflow-hidden rounded-[10px] border border-[#E3E6E4] bg-card dark:border-border">
+        <div className="border-b border-[#EEF0EF] px-3 py-2 dark:border-border">
+          <nav aria-label="Status" className="inline-flex max-w-full gap-0.5 overflow-x-auto rounded-[8px] bg-[#EEF0EF] p-0.5 scrollbar-none dark:bg-muted">
+            {LAB_TABS.map((t) => (
+              <Link
+                key={t}
+                href={`/lab-requests?tab=${t}`}
+                aria-current={tab === t ? "page" : undefined}
+                className={cn(
+                  "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[6px] px-2.5 text-[12px] font-medium",
+                  tab === t ? "bg-white text-[#141917] shadow-sm dark:bg-card dark:text-foreground" : "text-[#4A524E] hover:text-[#141917] dark:text-muted-foreground",
+                )}
+              >
+                {LAB_TAB_LABELS[t]}
+                <span className={cn("tabular-nums", counts[t] === 0 ? "font-normal text-[#A7AFAB]" : "font-semibold", tab === t && counts[t] > 0 && "text-[#086639]")}>{counts[t]}</span>
+              </Link>
+            ))}
+          </nav>
+        </div>
         {rows.length === 0 ? (
           <p className="px-4 py-10 text-center text-[13px] text-[#767E7A]">
             {EMPTY[tab]}

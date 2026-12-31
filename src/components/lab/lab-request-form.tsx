@@ -4,14 +4,14 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { useConnection } from "@/components/offline/connection-pill";
 import { labPatientCoverAction, saveLabRequestAction } from "@/lib/actions/lab";
 import { LAB_CATEGORIES, LAB_CATEGORY_LABELS, LAB_FORM_LAYOUT, type LabCatalogueTest, type LabCategory } from "@/lib/lab/catalogue";
-import { RAISED_BY_LAB } from "@/lib/lab/labels";
 import type { LabDraft } from "@/lib/lab/requests";
 import { formatKoboFixed } from "@/lib/money";
 import { cn } from "@/lib/utils";
 
-type Found = { id: string; surname: string; firstNames: string; hospitalNumber: string; age?: string | null; sex?: string | null };
+export type Found = { id: string; surname: string; firstNames: string; hospitalNumber: string; age?: string | null; sex?: string | null };
 type Cover = { route: "cashier" | "account"; label: string };
 
 const FIELD =
@@ -19,6 +19,7 @@ const FIELD =
 const LABEL = "mb-0.5 block text-[11px] font-semibold uppercase tracking-wider text-[#767E7A]";
 // docs/UI.md 11: a disabled button looks disabled, not a pale version of itself.
 const DISABLED = "disabled:opacity-100 disabled:border-[#E3E6E4] disabled:bg-[#E3E6E4] disabled:text-[#A7AFAB]";
+const NEEDS_INTERNET = "Needs the internet: the request is priced and sent on the server.";
 
 function lagosNow(): string {
   return new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lagos", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date());
@@ -30,13 +31,33 @@ function lagosNow(): string {
  * the right what is ticked, with the total added up: nobody adds a column of
  * figures by hand. Send goes to the cashier (cash) or the account (everyone
  * else); the prices are frozen on the request when it is sent.
+ *
+ * Step 61: the ONE lab request form. A doctor and the lab see the same grid,
+ * the same prices and the same total; the only differences are who it is
+ * marked as raised by, and that Walk-in is the lab's (a doctor's patient is
+ * registered). Online only: it is priced and charged on the server.
  */
-export function LabRequestForm({ tests, draft }: { tests: LabCatalogueTest[]; draft: LabDraft | null }) {
+export function LabRequestForm({
+  tests,
+  draft,
+  caller,
+  raisedBy,
+  initialPatient = null,
+}: {
+  tests: LabCatalogueTest[];
+  draft: LabDraft | null;
+  caller: "doctor" | "laboratory";
+  /** The footnote's "raised by" line: the doctor's name, or the laboratory. */
+  raisedBy: string;
+  /** A patient already open (from their record): the form starts against them. */
+  initialPatient?: Found | null;
+}) {
   const router = useRouter();
+  const offline = useConnection() === "offline";
   const [q, setQ] = useState("");
   const [found, setFound] = useState<Found[]>([]);
   const [patient, setPatient] = useState<Found | null>(
-    draft ? { id: draft.patient.id, surname: "", firstNames: draft.patient.name, hospitalNumber: draft.patient.hospitalNumber, age: draft.patient.age, sex: draft.patient.sex } : null,
+    draft ? { id: draft.patient.id, surname: "", firstNames: draft.patient.name, hospitalNumber: draft.patient.hospitalNumber, age: draft.patient.age, sex: draft.patient.sex } : initialPatient,
   );
   const [cover, setCover] = useState<Cover | null>(null);
   const [walkIn, setWalkIn] = useState(false);
@@ -93,7 +114,7 @@ export function LabRequestForm({ tests, draft }: { tests: LabCatalogueTest[]; dr
   async function save(send: boolean) {
     if (!selected.length || busy) return;
     if (!walkIn && !patient) {
-      toast.error("Find the patient, or tick Walk-in");
+      toast.error(caller === "doctor" ? "Find the patient" : "Find the patient, or tick Walk-in");
       return;
     }
     setBusy(true);
@@ -113,8 +134,15 @@ export function LabRequestForm({ tests, draft }: { tests: LabCatalogueTest[]; dr
       }
       const v = res.value;
       const what = `${v.tests} test${v.tests === 1 ? "" : "s"}, ${formatKoboFixed(v.totalKobo)}`;
-      toast.success(v.route === "draft" ? "Saved as a draft." : v.route === "cashier" ? `Sent to the cashier: ${what}.` : `Charged to the account: ${what}. It is in the Waiting list.`);
-      router.push(`/lab-requests?tab=${v.route === "draft" ? "drafts" : v.route === "cashier" ? "awaiting_payment" : "waiting"}`);
+      toast.success(v.route === "draft" ? "Saved as a draft." : v.route === "cashier" ? `Sent to the cashier: ${what}.` : `Ordered: ${what}, charged to the account. It is in the lab's Waiting list.`);
+      // The lab goes back to its queue; a doctor to the request (sent) or their list of lab requests (draft).
+      router.push(
+        caller === "laboratory"
+          ? `/lab-requests?tab=${v.route === "draft" ? "drafts" : v.route === "cashier" ? "awaiting_payment" : "waiting"}`
+          : v.route === "draft"
+            ? "/lab"
+            : `/lab?recordId=${v.id}`,
+      );
       router.refresh();
     } finally {
       setBusy(false);
@@ -169,7 +197,7 @@ export function LabRequestForm({ tests, draft }: { tests: LabCatalogueTest[]; dr
       <div className="min-w-0 flex-1 space-y-3">
         <section className="space-y-2 rounded-[10px] border border-[#E3E6E4] bg-card p-3 dark:border-border">
           {/* Row 1: who. */}
-          <div className="grid grid-cols-[minmax(0,1fr)_auto_72px_104px] items-end gap-2">
+          <div className={cn("grid items-end gap-2", caller === "laboratory" ? "grid-cols-[minmax(0,1fr)_auto_72px_104px]" : "grid-cols-[minmax(0,1fr)_72px_104px]")}>
             {walkIn ? (
               <div className="grid grid-cols-2 gap-2">
                 <div>
@@ -213,7 +241,7 @@ export function LabRequestForm({ tests, draft }: { tests: LabCatalogueTest[]; dr
                   </div>
                 ) : (
                   <>
-                    <input id="lab-patient" className={FIELD} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name or hospital number" autoComplete="off" />
+                    <input id="lab-patient" autoFocus className={FIELD} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name or hospital number" autoComplete="off" />
                     {q.trim().length >= 2 && found.length ? (
                       <ul className="absolute inset-x-0 top-full z-20 mt-1 max-h-56 overflow-y-auto rounded-[10px] border border-[#E3E6E4] bg-popover shadow-md dark:border-border">
                         {found.map((p) => (
@@ -239,6 +267,7 @@ export function LabRequestForm({ tests, draft }: { tests: LabCatalogueTest[]; dr
                 )}
               </div>
             )}
+            {caller === "laboratory" ? (
             <label className={cn("flex h-8 items-center gap-1.5 whitespace-nowrap text-[13px] font-medium", draft && "opacity-60")}>
               <input
                 type="checkbox"
@@ -253,6 +282,7 @@ export function LabRequestForm({ tests, draft }: { tests: LabCatalogueTest[]; dr
               />
               Walk-in
             </label>
+            ) : null}
             <div>
               <label htmlFor="lab-age" className={LABEL}>
                 Age
@@ -333,14 +363,15 @@ export function LabRequestForm({ tests, draft }: { tests: LabCatalogueTest[]; dr
           </p>
         </div>
         <div className="mt-3 flex flex-col gap-2">
-          <Button type="button" className={cn("h-9 w-full", DISABLED)} disabled={!selected.length || busy} onClick={() => save(true)}>
-            {route === "account" ? "Charge to account" : "Send to cashier"}
+          {/* Step 61: cash → the cashier; an account → ordered, charged, straight to the lab's Waiting list. */}
+          <Button type="button" className={cn("h-9 w-full", DISABLED)} disabled={!selected.length || busy || offline} title={offline ? NEEDS_INTERNET : undefined} onClick={() => save(true)}>
+            {route === "account" ? "Order tests" : "Send to cashier"}
           </Button>
-          <Button type="button" variant="outline" className={cn("h-9 w-full", DISABLED)} disabled={!selected.length || busy} onClick={() => save(false)}>
+          <Button type="button" variant="outline" className={cn("h-9 w-full", DISABLED)} disabled={!selected.length || busy || offline} title={offline ? NEEDS_INTERNET : undefined} onClick={() => save(false)}>
             Save as draft
           </Button>
         </div>
-        <p className="mt-2 text-[11px] leading-snug text-[#767E7A]">{RAISED_BY_LAB}.</p>
+        <p className="mt-2 text-[11px] leading-snug text-[#767E7A]">{offline ? NEEDS_INTERNET : `${raisedBy}.`}</p>
       </aside>
     </div>
   );

@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireCan } from "@/lib/authz";
 import type { ActorRole } from "@/lib/activity";
 import { claimLabRequest, enterLabResults, type ResultsInput } from "@/lib/lab/work";
-import { labPatientCover, saveLabRequest, type LabRequestInput, type SentRequest } from "@/lib/lab/requests";
+import { labDraft, labPatientCover, mayFinishDraft, saveLabRequest, type LabRequestInput, type SentRequest } from "@/lib/lab/requests";
 import { addLabTest, confirmLabTestPrice, priceHistoryOf, setLabTestActive, updateLabTest, type LabPriceChange } from "@/lib/lab/catalogue-server";
 
 type Result<T = undefined> = { success: true; value: T } | { success: false; error: string };
@@ -39,7 +39,13 @@ export async function enterLabResultsAction(input: ResultsInput): Promise<Result
 
 /** Step 60: save the lab's own request as a draft, or send it (to the cashier, or to the account). */
 export async function saveLabRequestAction(input: LabRequestInput): Promise<Result<SentRequest>> {
-  const actor = await labActor();
+  // Step 61: a doctor or the lab, through the same form. A doctor's request is marked as theirs.
+  const session = await requireCan("lab.order");
+  const actor = { id: session.user.id, name: session.user.name, role: session.role as ActorRole };
+  if (input.draftId) {
+    const d = await labDraft(String(input.draftId));
+    if (d && !mayFinishDraft(session.role, session.user.id, d)) return { success: false, error: "That draft belongs to someone else" };
+  }
   const w = input.walkIn;
   const res = await saveLabRequest(actor, {
     draftId: input.draftId ? String(input.draftId) : null,
@@ -49,15 +55,17 @@ export async function saveLabRequestAction(input: LabRequestInput): Promise<Resu
     collectionTime: String(input.collectionTime ?? ""),
     testIds: Array.isArray(input.testIds) ? input.testIds.map(String) : [],
     send: input.send === true,
+    by: session.role === "doctor" ? "doctor" : "laboratory",
   });
   revalidatePath("/lab-requests");
+  revalidatePath("/lab");
   revalidatePath("/dashboard");
   return res.ok ? { success: true, value: res.value } : { success: false, error: res.error };
 }
 
 /** Step 60: whether a request for this patient goes to the cashier or to their account. */
 export async function labPatientCoverAction(patientId: string): Promise<{ route: "cashier" | "account"; label: string } | null> {
-  await labActor();
+  await requireCan("lab.order");
   return labPatientCover(String(patientId));
 }
 

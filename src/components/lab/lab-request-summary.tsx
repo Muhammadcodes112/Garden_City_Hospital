@@ -2,25 +2,31 @@ import { ageSex } from "@/lib/lab/labels";
 import { LAB_CATEGORY_LABELS, isLabCategory } from "@/lib/lab/catalogue";
 
 /**
- * Step 60: a request the lab raised from its catalogue: who, why, when the
- * sample was taken, and the tests. (A doctor's request shows the doctor's
- * form instead.) No prices: the cashier and the account hold those.
+ * Step 60: a request raised from the catalogue: who, why, when the sample was
+ * taken, and the tests. Step 61: a doctor's request too (one form for both);
+ * a doctor's request from before Step 61 shows its own form instead.
+ * No prices: the cashier and the account hold those.
  */
 export function LabRequestSummary({
   patient,
   indication,
   collected,
   tests,
+  requestedBy,
 }: {
   patient: { surname: string; firstNames: string; hospitalNumber: string; age: string; sex: string };
   indication: string;
   collected: string;
   tests: { id: string; name: string; category: string; subTests: string | null }[];
+  /** Step 61: "Laboratory", or the doctor who ordered it. */
+  requestedBy: string;
 }) {
   return (
     <section className="rounded-[10px] border border-[#E3E6E4] bg-card dark:border-border">
       <div className="flex items-center justify-between gap-3 border-b border-[#EEF0EF] px-4 py-2.5 dark:border-border">
-        <h2 className="text-[14px] font-semibold">Laboratory request</h2>
+        <h2 className="text-[14px] font-semibold">
+          Laboratory request <span className="font-normal text-[#767E7A]">· requested by {requestedBy}</span>
+        </h2>
         <span className="text-[12px] text-[#767E7A]">
           {tests.length} test{tests.length === 1 ? "" : "s"}
         </span>

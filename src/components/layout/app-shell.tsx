@@ -79,8 +79,8 @@ export function AppShell({
             className="h-1 w-full bg-gradient-to-r from-brand-black via-brand-red to-brand-orange"
             aria-hidden
           />
-          {/* Step 46: 10px vertical padding; a page's own heading fills the slot. */}
-          <div className="flex min-h-14 items-center justify-between gap-2 px-3 py-[10px] sm:px-4 lg:px-8">
+          {/* Step 46: a page's own heading fills the slot. Step 61: the bar is 48px. */}
+          <div className="flex min-h-12 items-center justify-between gap-2 px-3 py-1.5 sm:px-4 lg:px-8">
             <div className="flex min-w-0 items-center gap-2 sm:gap-3 flex-1">
               <Sheet open={open} onOpenChange={setOpen}>
                 <SheetTrigger asChild>

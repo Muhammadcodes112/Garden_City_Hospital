@@ -120,6 +120,14 @@ export async function markRead(userId: string, id: string | null): Promise<void>
     .where(and(eq(notifications.userId, userId), isNull(notifications.readAt), id ? eq(notifications.id, id) : undefined));
 }
 
+/** Step 61: opening something marks the person's own notices about it read (a doctor opening a request with results). */
+export async function markReadFor(userId: string, relatedId: string, kind: NotificationKind): Promise<void> {
+  await db
+    .update(notifications)
+    .set({ readAt: new Date() })
+    .where(and(eq(notifications.userId, userId), eq(notifications.relatedId, relatedId), eq(notifications.kind, kind), isNull(notifications.readAt)));
+}
+
 /** Daily: read notifications older than 30 days go. */
 export async function pruneNotifications(): Promise<number> {
   const gone = await db

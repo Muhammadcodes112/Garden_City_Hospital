@@ -13,7 +13,9 @@ import {
   CheckCircle,
   XCircle,
   RotateCcw,
+  History,
 } from "lucide-react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -94,7 +96,7 @@ export function UsersRolesView({ nav }: { nav?: React.ReactNode }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [roleFilter, setRoleFilter] = useState<"all" | "review" | Role>("all");
+  const [roleFilter, setRoleFilter] = useState<"all" | "review" | "deleted" | Role>("all");
   const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null);
   const [confirmEmailInput, setConfirmEmailInput] = useState("");
   const [deleting, setDeleting] = useState(false);
@@ -230,28 +232,21 @@ export function UsersRolesView({ nav }: { nav?: React.ReactNode }) {
   }, [users]);
 
   const reviewCount = users.filter((u) => u.roleReview.length > 0).length;
+  const deletedCount = users.filter((u) => u.status === "deleted").length;
 
   const filteredUsers = users.filter((u) => {
     const q = search.toLowerCase().trim();
     const matchesSearch = u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
-    const matchesRole = roleFilter === "all" || (roleFilter === "review" ? u.roleReview.length > 0 : u.role === roleFilter);
+    const matchesRole =
+      roleFilter === "all" || (roleFilter === "review" ? u.roleReview.length > 0 : roleFilter === "deleted" ? u.status === "deleted" : u.role === roleFilter && u.status !== "deleted");
     return matchesSearch && matchesRole;
   });
 
   return (
     <div className="mx-auto max-w-7xl space-y-4">
-      {/* Steps 46–47: Settings' title, its tabs and the account search live in the app bar. */}
-      <PageHeader
-        title="Settings"
-        nav={nav}
-        search={
-          <label className="relative block">
-            <span className="sr-only">Search accounts</span>
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-            <Input type="text" placeholder="Search by name or email" value={search} onChange={(e) => setSearch(e.target.value)} className="h-9 pl-8 text-[13px]" />
-          </label>
-        }
-      />
+      {/* Steps 46–47: Settings' title and its tabs live in the app bar. Step 61: the account
+          search filters the accounts table, so it sits on that panel, not in the app bar. */}
+      <PageHeader title="Settings" nav={nav} />
 
       {/* Step 47: what each role does, as a table (one line each; the detail is behind View). */}
       <section className="overflow-hidden rounded-[10px] border border-[#E3E6E4] bg-white dark:border-border dark:bg-card" aria-label="Roles" data-roles-table>
@@ -276,7 +271,10 @@ export function UsersRolesView({ nav }: { nav?: React.ReactNode }) {
                 <td className={`col-fit px-[9px] text-right tabular-nums ${!loading && counts[role] === 0 ? "font-normal text-[#767E7A]" : "font-semibold text-foreground"}`}>
                   {loading ? "…" : counts[role]}
                 </td>
-                <td className="col-name truncate px-[9px] text-[#4A524E] dark:text-muted-foreground" title={line}>{line}</td>
+                <td className="col-name px-[9px] text-[#4A524E] dark:text-muted-foreground">
+                  {/* Step 61: an ellipsis, never clipped mid-word; the whole line on hover. */}
+                  <span className="block truncate" title={line}>{line}</span>
+                </td>
                 <td className="col-fit pr-[14px] text-right">
                   <Button type="button" size="sm" variant="outline" className="h-7 px-2.5 text-[12px]" onClick={() => setRoleDetail(role)} aria-label={`View what ${ROLE_LABEL[role]} can do`}>
                     View
@@ -288,7 +286,8 @@ export function UsersRolesView({ nav }: { nav?: React.ReactNode }) {
         </table>
       </section>
 
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_400px]">
+      {/* Step 61: the access code sits beside the accounts only from 1280px; narrower, it goes below, so the accounts table keeps its room. */}
+      <div className="grid grid-cols-1 items-start gap-4 min-[1280px]:grid-cols-[minmax(0,1fr)_400px]">
       <div className="min-w-0 space-y-3 rounded-[10px] border border-[#E3E6E4] bg-white p-4 dark:border-border dark:bg-card">
         {/* docs/UI.md rule 1: one row, title left, the role chips beside it (rule 13: they scroll sideways). */}
         <div className="flex items-center gap-3">
@@ -296,8 +295,9 @@ export function UsersRolesView({ nav }: { nav?: React.ReactNode }) {
           All accounts <span className="ml-1 text-[13px] font-semibold tabular-nums text-[#767E7A]">{loading ? "" : users.length}</span>
         </h3>
         <div className="scrollbar-none flex min-w-0 items-center gap-1.5 overflow-x-auto">
-          {(["all", "review", "patient", ...ROLES.filter((r) => r !== "patient")] as const).map((r) => {
+          {(["all", "review", "patient", ...ROLES.filter((r) => r !== "patient"), "deleted"] as const).map((r) => {
             if (r === "review" && reviewCount === 0) return null;
+            if (r === "deleted" && deletedCount === 0) return null;
             const on = roleFilter === r;
             return (
               <button
@@ -313,12 +313,16 @@ export function UsersRolesView({ nav }: { nav?: React.ReactNode }) {
                       : "border-[#E3E6E4] bg-white text-[#4A524E] hover:bg-[#F7F8F7] dark:border-border dark:bg-card dark:text-muted-foreground"
                 }`}
               >
-                {r === "all" ? "All" : r === "review" ? `Review (${reviewCount})` : ROLE_LABEL[r]}
+                {r === "all" ? "All" : r === "review" ? `Review (${reviewCount})` : r === "deleted" ? `Deleted (${deletedCount})` : ROLE_LABEL[r]}
               </button>
             );
           })}
         </div>
-
+        <label className="relative ml-auto block w-[220px] shrink-0">
+          <span className="sr-only">Search accounts</span>
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <Input type="text" placeholder="Search by name or email" value={search} onChange={(e) => setSearch(e.target.value)} className="h-8 pl-8 text-[13px]" />
+        </label>
         </div>
 
         {reviewCount > 0 ? (
@@ -337,9 +341,9 @@ export function UsersRolesView({ nav }: { nav?: React.ReactNode }) {
         ) : filteredUsers.length === 0 ? (
           <p className="py-2 text-[13px] text-muted-foreground">No account matches.</p>
         ) : (
-          // Step 43: the table fits its container (no min-width, no sideways scroll). The account
-          // column takes what is left and truncates; Forms, Joined and Last seen go below 820px
-          // before the actions do.
+          // Step 43/61: the table fits its container (no min-width, no sideways scroll). The account
+          // column is the only one that shrinks (name and email truncate); Role, Status, Last seen
+          // and the ⋮ menu fit their content.
           // Step 47: the list scrolls inside its panel so the page fits one screen (the review banner takes ~70px).
           // A REVIEW tooltip or ⋮ menu on the last row opens inside that scroll area.
           <div
@@ -352,16 +356,15 @@ export function UsersRolesView({ nav }: { nav?: React.ReactNode }) {
                   <th className="col-name rounded-tl-[10px] px-[9px] py-2 pl-3">Account</th>
                   <th className="col-fit px-[9px] py-2">Role</th>
                   <th className="col-fit px-[9px] py-2">Status</th>
-                  <th className="col-fit px-[9px] py-2 @max-[819px]:hidden">Joined</th>
-                  <th className="col-fit px-[9px] py-2 @max-[819px]:hidden">Last seen</th>
-                  <th className="col-fit px-[9px] py-2 text-right @max-[819px]:hidden">Forms</th>
+                  <th className="col-fit px-[9px] py-2 @max-[519px]:hidden">Last seen</th>
                   <th className="col-fit rounded-tr-[10px] px-[9px] py-2 pr-3 text-right"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EEF0EF] dark:divide-border">
                 {filteredUsers.map((u) => (
                   // Step 43: no tint on a flagged row; the REVIEW tag is the one signal.
-                  <tr key={u.id} className="align-middle hover:bg-[#F7F8F7] dark:hover:bg-muted/30">
+                  // Step 61: a deleted account stays in place, dimmed, restorable from the ⋮ menu.
+                  <tr key={u.id} className={`align-middle hover:bg-[#F7F8F7] dark:hover:bg-muted/30 ${u.status === "deleted" ? "opacity-55" : ""}`}>
                     <td className="col-name px-[9px] py-[9px] pl-3">
                       <div className="truncate font-semibold text-foreground" title={u.name}>{u.name}</div>
                       <div className="truncate font-mono text-[12px] text-muted-foreground" title={u.email}>{u.email}</div>
@@ -377,9 +380,7 @@ export function UsersRolesView({ nav }: { nav?: React.ReactNode }) {
                     </td>
                     <td className="col-fit px-[9px] py-[9px]">
                       {u.status === "deleted" ? (
-                        <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#B12121]">
-                          <XCircle className="h-3.5 w-3.5" /> Deleted
-                        </span>
+                        <span className="inline-flex items-center rounded-full bg-[#B12121]/10 px-2 py-0.5 text-[11px] font-semibold text-[#B12121]">Deleted</span>
                       ) : u.status === "banned" ? (
                         <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#B12121]">
                           <XCircle className="h-3.5 w-3.5" /> Banned
@@ -390,34 +391,25 @@ export function UsersRolesView({ nav }: { nav?: React.ReactNode }) {
                         </span>
                       )}
                     </td>
-                    <td className="col-fit px-[9px] py-[9px] text-muted-foreground @max-[819px]:hidden">{formatDate(u.createdAt)}</td>
-                    <td className="col-fit px-[9px] py-[9px] text-muted-foreground @max-[819px]:hidden">{u.lastSignInAt ? formatDate(u.lastSignInAt) : "Never"}</td>
-                    {/* Rule 8: a zero is grey and lighter. */}
-                    <td className={`col-fit px-[9px] py-[9px] text-right tabular-nums @max-[819px]:hidden ${u.formsCount === 0 ? "text-[#767E7A]" : "font-semibold text-foreground"}`}>{u.formsCount}</td>
-                    <td className="col-fit px-[9px] py-[9px] pr-3">
-                      <div className="flex items-center justify-end gap-1">
-                        {u.status === "deleted" || u.status === "banned" ? (
-                          <Button type="button" size="sm" variant="outline" className="h-8 text-xs" disabled={restoringId === u.id} onClick={() => handleRestore(u)}>
-                            <RotateCcw className="h-3.5 w-3.5 mr-1" />
-                            {restoringId === u.id ? "Restoring..." : "Restore"}
-                          </Button>
-                        ) : null}
-                        <Button type="button" size="sm" variant="outline" className="h-8 text-xs" onClick={() => openRoleDialog(u)}>
-                          <ShieldCheck className="h-3.5 w-3.5 mr-1" /> Change role
-                        </Button>
-                        {/* Rule 10: delete lives behind the ⋮ menu, and is confirmed. */}
-                        {u.role !== "super_admin" && u.status !== "deleted" ? (
-                          <RowMenu
-                            label={`More actions for ${u.name}`}
-                            onDelete={() => {
-                              setDeleteTarget(u);
-                              setConfirmEmailInput("");
-                            }}
-                          />
-                        ) : (
-                          <span className="w-8" aria-hidden />
-                        )}
-                      </div>
+                    {/* Rule 20: in a narrow panel Last seen drops before the account name is squeezed out. */}
+                    <td className="col-fit px-[9px] py-[9px] text-muted-foreground @max-[519px]:hidden">{u.lastSignInAt ? formatDate(u.lastSignInAt) : "Never"}</td>
+                    <td className="col-fit px-[9px] py-[9px] pr-3 text-right">
+                      {/* Step 61: every row action in one ⋮ menu (a table never scrolls sideways). */}
+                      <RowMenu
+                        label={`Actions for ${u.name}`}
+                        onChangeRole={() => openRoleDialog(u)}
+                        onRestore={u.status === "deleted" || u.status === "banned" ? () => handleRestore(u) : undefined}
+                        restoring={restoringId === u.id}
+                        onDelete={
+                          u.role !== "super_admin" && u.status !== "deleted"
+                            ? () => {
+                                setDeleteTarget(u);
+                                setConfirmEmailInput("");
+                              }
+                            : undefined
+                        }
+                        activityHref={`/settings?tab=activity&actor=${encodeURIComponent(u.id)}`}
+                      />
                     </td>
                   </tr>
                 ))}
@@ -622,40 +614,81 @@ function ReviewTag({ reasons }: { reasons: string[] }) {
   );
 }
 
-/** The ⋮ menu on a row (docs/UI.md rule 10): Delete never sits on the row itself. */
-function RowMenu({ label, onDelete }: { label: string; onDelete: () => void }) {
-  const [open, setOpen] = useState(false);
+/**
+ * The ⋮ menu on a row (docs/UI.md rules 10 and 20): Change role, Restore,
+ * Delete and View activity. Delete never sits on the row itself, and is confirmed.
+ */
+function RowMenu({
+  label,
+  onChangeRole,
+  onRestore,
+  restoring,
+  onDelete,
+  activityHref,
+}: {
+  label: string;
+  onChangeRole: () => void;
+  onRestore?: () => void;
+  restoring: boolean;
+  onDelete?: () => void;
+  activityHref: string;
+}) {
+  // Step 61: placed against the window (position: fixed), so the accounts list's scroll area
+  // never clips it; it opens upward when there is no room below.
+  const [at, setAt] = useState<{ right: number; top?: number; bottom?: number } | null>(null);
+  const open = at !== null;
   const ref = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  function place() {
+    const r = button.current!.getBoundingClientRect();
+    const right = window.innerWidth - r.right;
+    return window.innerHeight - r.bottom < 190 ? { right, bottom: window.innerHeight - r.top + 4 } : { right, top: r.bottom + 4 };
+  }
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent | KeyboardEvent) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false);
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setAt(null);
     };
+    const away = () => setAt(null);
     document.addEventListener("mousedown", close);
     document.addEventListener("keydown", close);
+    window.addEventListener("scroll", away, true);
+    window.addEventListener("resize", away);
     return () => {
       document.removeEventListener("mousedown", close);
       document.removeEventListener("keydown", close);
+      window.removeEventListener("scroll", away, true);
+      window.removeEventListener("resize", away);
     };
   }, [open]);
+  const item = "flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] hover:bg-[#F7F8F7] dark:hover:bg-muted";
+  const pick = (fn: () => void) => () => {
+    setAt(null);
+    fn();
+  };
   return (
-    <div ref={ref} className="relative">
-      <Button type="button" size="sm" variant="outline" className="h-8 w-8 p-0" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+    <div ref={ref} className="relative inline-block">
+      <Button ref={button} type="button" size="sm" variant="outline" className="h-8 w-8 p-0" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setAt(open ? null : place())}>
         <MoreVertical className="h-4 w-4" />
       </Button>
-      {open ? (
-        <div role="menu" className="absolute right-0 top-9 z-20 min-w-[160px] rounded-[10px] border border-[#E3E6E4] bg-white py-1 shadow-lg dark:border-border dark:bg-card">
-          <button
-            type="button"
-            role="menuitem"
-            className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-[#B12121] hover:bg-[#F7F8F7] dark:hover:bg-muted"
-            onClick={() => {
-              setOpen(false);
-              onDelete();
-            }}
-          >
-            <Trash2 className="h-3.5 w-3.5" /> Delete account…
+      {at ? (
+        <div role="menu" style={at} className="fixed z-50 min-w-[180px] rounded-[10px] border border-[#E3E6E4] bg-white py-1 text-[#141917] shadow-lg dark:border-border dark:bg-card dark:text-foreground">
+          <button type="button" role="menuitem" className={item} onClick={pick(onChangeRole)}>
+            <ShieldCheck className="h-3.5 w-3.5" /> Change role
           </button>
+          {onRestore ? (
+            <button type="button" role="menuitem" className={item} disabled={restoring} onClick={pick(onRestore)}>
+              <RotateCcw className="h-3.5 w-3.5" /> {restoring ? "Restoring…" : "Restore"}
+            </button>
+          ) : null}
+          {onDelete ? (
+            <button type="button" role="menuitem" className={`${item} text-[#B12121]`} onClick={pick(onDelete)}>
+              <Trash2 className="h-3.5 w-3.5" /> Delete…
+            </button>
+          ) : null}
+          <Link role="menuitem" href={activityHref} className={item} onClick={() => setAt(null)}>
+            <History className="h-3.5 w-3.5" /> View activity
+          </Link>
         </div>
       ) : null}
     </div>

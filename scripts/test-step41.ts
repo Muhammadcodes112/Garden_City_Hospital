@@ -90,7 +90,7 @@ const PARENT: Record<string, string | string[]> = {
   "/documents/[recordId]": "/messages",
   "/lab": ["/records", "/lab-requests"],
   // Step 60: the lab's own request form opens from Lab requests.
-  "/lab-requests/new": "/lab-requests",
+  "/lab-requests/new": ["/lab-requests", "/doctors-workstation"], // Step 61: the doctor reaches it too
   "/lab/draft": "/doctors-workstation",
   "/prescription": "/records",
   "/prescription/[id]": "/records",

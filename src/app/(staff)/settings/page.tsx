@@ -34,12 +34,12 @@ const TABS = [
 
 type TabId = (typeof TABS)[number]["id"];
 
-async function ActivityTab({ nav }: { nav: React.ReactNode }) {
+async function ActivityTab({ nav, actor }: { nav: React.ReactNode; actor?: string }) {
   // Load initial signals, filter meta, and first 50 events in parallel
   const [signals, filterMeta, eventsRes] = await Promise.all([
     getActivitySignals(),
     getActivityFilterMeta(),
-    getActivityEvents({}, null, 50),
+    getActivityEvents(actor ? { actorId: actor } : {}, null, 50),
   ]);
 
   return (
@@ -50,6 +50,7 @@ async function ActivityTab({ nav }: { nav: React.ReactNode }) {
       initialEvents={eventsRes.items}
       initialHasMore={eventsRes.hasMore}
       initialNextCursor={eventsRes.nextCursor}
+      initialActor={actor}
       nav={nav}
     />
   );
@@ -60,7 +61,7 @@ async function ActivityTab({ nav }: { nav: React.ReactNode }) {
  * password, devices, notifications, text size); a super admin keeps its extra
  * tabs beside it. Same page, more sections.
  */
-export default async function SettingsPage(props: { searchParams: Promise<{ tab?: string }> }) {
+export default async function SettingsPage(props: { searchParams: Promise<{ tab?: string; actor?: string }> }) {
   const session = await requireCan("settings.own");
   if (session.role !== "super_admin") {
     const account = await getMyAccount(session.user.id, session.role, session.session.id);
@@ -71,7 +72,7 @@ export default async function SettingsPage(props: { searchParams: Promise<{ tab?
       </div>
     );
   }
-  const { tab: requested } = await props.searchParams;
+  const { tab: requested, actor } = await props.searchParams;
   const tab: TabId = TABS.some((t) => t.id === requested) ? (requested as TabId) : "users";
 
   // Step 47: the tabs sit in the app bar, beside the title. Step 48 added Errors, Step 49 Duplicates, Step 54 Offline.
@@ -88,7 +89,7 @@ export default async function SettingsPage(props: { searchParams: Promise<{ tab?
           <PageHeader title="Settings" nav={nav} />
           <MyAccountSections account={await getMyAccount(session.user.id, session.role, session.session.id)} />
         </>
-      ) : tab === "users" ? <UsersRolesView nav={nav} /> : tab === "activity" ? <ActivityTab nav={nav} /> : tab === "errors" ? <ErrorsView nav={nav} /> : tab === "duplicates" ? <DuplicatesView nav={nav} /> : tab === "offline" ? <OfflineView nav={nav} /> : (
+      ) : tab === "users" ? <UsersRolesView nav={nav} /> : tab === "activity" ? <ActivityTab nav={nav} actor={actor && actor.length <= 64 ? actor : undefined} /> : tab === "errors" ? <ErrorsView nav={nav} /> : tab === "duplicates" ? <DuplicatesView nav={nav} /> : tab === "offline" ? <OfflineView nav={nav} /> : (
         <div className="space-y-8">
           <PageHeader title="Settings" nav={nav} />
           <CashMetricsView />

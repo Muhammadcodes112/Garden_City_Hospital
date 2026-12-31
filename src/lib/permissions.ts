@@ -53,6 +53,8 @@ export const PERMISSIONS = {
   // only a super admin sets a price, adds or removes a test (user's decision).
   "lab.catalogue": ["super_admin", "laboratory"],
   "lab.catalogue.edit": ["super_admin"],
+  // Step 61: the one lab request form (tick tests, see the total, send). A doctor's request is theirs; the lab's its own.
+  "lab.order": ["super_admin", "doctor", "laboratory"],
   "records.trash": SUPER,
 
   "appointments.view": ["super_admin", "doctor", "reception"],

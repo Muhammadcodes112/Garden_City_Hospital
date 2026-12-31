@@ -4,14 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { formRecords, patients } from "@/db/schema";
 import { allows, requireCan } from "@/lib/authz";
-import { logEvent, type ActorRole } from "@/lib/activity";
-import {
-  defaultLabRequestData,
-  labRequestDataSchema,
-  type LabRequestData,
-} from "@/lib/validators/lab-request";
-import { createDraftPatient } from "@/lib/actions/patients";
-import { buildSearchText } from "@/lib/search";
+import { labRequestDataSchema, type LabRequestData } from "@/lib/validators/lab-request";
 import { getSavedSignatureUrl } from "@/lib/signature";
 
 export type LabFormBundle = {
@@ -35,46 +28,6 @@ export type LabFormBundle = {
   };
   data: LabRequestData;
 };
-
-export async function createLabDraftRecord(): Promise<{ recordId: string }> {
-  const session = await requireCan("clinical.write");
-  const { patientId } = await createDraftPatient();
-  const data = defaultLabRequestData();
-  const savedSignatureUrl = await getSavedSignatureUrl(session.user.id);
-  if (savedSignatureUrl) {
-    data.doctorSignature = { mode: "image", data: savedSignatureUrl };
-  }
-  const patientRow = await db.select().from(patients).where(eq(patients.id, patientId)).limit(1);
-  const searchText = patientRow[0] ? buildSearchText(patientRow[0], data, "lab") : "";
-
-  const [record] = await db
-    .insert(formRecords)
-    .values({
-      type: "lab",
-      patientId,
-      status: "draft",
-      data,
-      searchText,
-      createdBy: session.user.id,
-    })
-    .returning({ id: formRecords.id });
-
-  const actorLabel = session.user.name;
-  const actorRole = (session.user as { role?: ActorRole }).role ?? null;
-  await logEvent({
-    category: "records",
-    action: "record.created",
-    summary: `${actorLabel} created a new lab request`,
-    actorId: session.user.id,
-    actorRoleAtTime: actorRole,
-    actorLabel,
-    targetType: "form_record",
-    targetId: record!.id,
-    metadata: { formType: "lab" },
-  });
-
-  return { recordId: record!.id };
-}
 
 export async function getLabFormRecord(recordId: string): Promise<LabFormBundle | null> {
   const session = await requireCan("lab.requests");

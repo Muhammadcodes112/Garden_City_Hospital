@@ -69,8 +69,9 @@ export function ActivityLogView({
   initialEvents,
   initialHasMore,
   initialNextCursor,
+  initialActor = "",
   nav,
-}: Props & { nav?: React.ReactNode }) {
+}: Props & { nav?: React.ReactNode; /** Step 61: Users & roles' "View activity" opens one account's log. */ initialActor?: string }) {
   const [signals, setSignals] = useState<SignalsData>(initialSignals);
   const [events, setEvents] = useState<ActivityEventItem[]>(initialEvents);
   const [hasMore, setHasMore] = useState(initialHasMore);
@@ -80,7 +81,7 @@ export function ActivityLogView({
   // Filter state
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [searchTerm, setSearchTerm] = useState<string>("");
-  const [selectedActor, setSelectedActor] = useState<string>("");
+  const [selectedActor, setSelectedActor] = useState<string>(initialActor);
   const [fromDate, setFromDate] = useState<string>("");
   const [toDate, setToDate] = useState<string>("");
 

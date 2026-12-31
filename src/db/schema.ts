@@ -46,8 +46,8 @@ export const user = pgTable(
     promotedAt: timestamp("promoted_at"),
     roleChangedReason: text("role_changed_reason"),
     // Doctor/staff signature image, uploaded once from the account menu and
-    // reused automatically on every new form they create (see createLabDraftRecord,
-    // createPrescriptionDraftRecord, createMedicalReportDraftRecord).
+    // reused automatically on every new form they create (the lab request form,
+    // Step 61; createPrescriptionDraftRecord, createMedicalReportDraftRecord).
     signatureUrl: text("signature_url"),
     signatureUpdatedAt: timestamp("signature_updated_at"),
     createdAt: timestamp("created_at").notNull().defaultNow(),

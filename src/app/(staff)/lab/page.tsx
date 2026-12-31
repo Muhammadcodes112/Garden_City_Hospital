@@ -5,10 +5,12 @@ import { Badge } from "@/components/ui/badge";
 import { formatDate } from "@/lib/date";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
-import { formEditHref, formNewHref } from "@/lib/routes";
+import { formEditHref } from "@/lib/routes";
+import { withDoctorTitle } from "@/lib/doctor-title";
+import { markReadFor } from "@/lib/notifications/in-app";
 import { LocalWork } from "@/components/offline/local-work";
 import { FlaskConical } from "lucide-react";
-import { createLabDraftRecord, getLabFormRecord } from "@/lib/actions/lab-form";
+import { getLabFormRecord } from "@/lib/actions/lab-form";
 import { allows, requireCan } from "@/lib/authz";
 import { logEvent, type ActorRole } from "@/lib/activity";
 import { LabFormEditor } from "@/components/lab/lab-form-editor";
@@ -23,16 +25,17 @@ import { db } from "@/db";
 export const dynamic = "force-dynamic";
 
 export default async function LabFormPage(props: {
-  searchParams: Promise<{ recordId?: string; new?: string }>;
+  searchParams: Promise<{ recordId?: string; new?: string; patientId?: string }>;
 }) {
   // Step 59: the lab opens lab requests too (read-only), and enters results under them.
   const session = await requireCan("lab.requests");
   const canEdit = allows(session.role, "clinical.write");
   const searchParams = await props.searchParams;
 
-  if (searchParams.new === "1") {
-    const { recordId } = await createLabDraftRecord();
-    redirect(`/lab?recordId=${recordId}`);
+  // Step 61: a new request is made on the one lab request form (the lab's, from Step 60).
+  if (searchParams.new === "1" || searchParams.patientId) {
+    const p = searchParams.patientId && /^[0-9a-f-]{36}$/i.test(searchParams.patientId) ? `?patient=${searchParams.patientId}` : "";
+    redirect(`/lab-requests/new${p}`);
   }
 
   if (searchParams.recordId) {
@@ -53,6 +56,8 @@ export default async function LabFormPage(props: {
       targetId: record.recordId,
       metadata: { formType: "lab", hospitalNumber: record.patient.hospitalNumber },
     });
+    // Step 61: the doctor has now seen the results ("Results to review" on their dashboard).
+    await markReadFor(session.user.id, record.recordId, "lab_result");
     const [results, byLab, payment, frozen] = await Promise.all([
       labResultsFor(db, [record.recordId]),
       raisedByLab(db, record.recordId),
@@ -61,6 +66,8 @@ export default async function LabFormPage(props: {
     ]);
     // Step 60: a request the lab raised from its catalogue has no doctor's checklist to show.
     const catalogueTests = frozen.get(record.recordId) ?? [];
+    // Step 61: a catalogue draft is finished on the form it was started on.
+    if (catalogueTests.length && record.status === "draft" && canEdit) redirect(`/lab-requests/new?draft=${record.recordId}`);
     return (
       <div className="space-y-4">
         {catalogueTests.length ? (
@@ -69,6 +76,7 @@ export default async function LabFormPage(props: {
             indication={record.data.provisionalDiagnosis}
             collected={[record.data.collectionDate, record.data.collectionTime].filter(Boolean).join(" ")}
             tests={catalogueTests}
+            requestedBy={byLab ? "Laboratory" : withDoctorTitle(record.data.referringDoctor)}
           />
         ) : (
           <LabFormEditor key={record.recordId} initial={record} />
@@ -106,7 +114,7 @@ export default async function LabFormPage(props: {
         </div>
         {canEdit ? (
         <Button asChild>
-          <Link href={formNewHref("lab")} prefetch={false}>
+          <Link href="/lab-requests/new" prefetch={false}>
             <FlaskConical className="mr-2 h-4 w-4" />
             New lab request
           </Link>

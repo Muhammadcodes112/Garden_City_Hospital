@@ -89,6 +89,8 @@ export function PatientPicker({ patient, onPatientChange, disabled }: Props) {
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search by name or hospital number"
           disabled={disabled}
+          // Step 61: a new form (no patient yet) starts with the search ready to type in.
+          autoFocus={!disabled && !patient.surname && !patient.firstNames && !patient.hospitalNumber}
           className="mt-1"
         />
         {searching ? (

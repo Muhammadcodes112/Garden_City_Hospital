@@ -28,6 +28,9 @@ numbers, emails and timestamps. Never money in Plex Mono — ₦ renders badly i
     longest real value, and let the name truncate. A table never overflows its
     panel, and an action button is never covered or clipped. (In code: `col-fit`,
     `col-status`, `col-name` in globals.css.)
+20. No table scrolls horizontally, ever. Exactly one column may shrink; everything
+    else takes width:1% + nowrap; row actions beyond one button go in a ⋮ menu.
+    Verify at 1280px before calling a page done.
 
 ## Numbers and empty states
 6. Thousands separators, two decimals, negatives in brackets, right-aligned,

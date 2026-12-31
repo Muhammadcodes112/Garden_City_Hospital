@@ -10,7 +10,7 @@ import { MedicalReportEditor } from "@/components/medical-report/medical-report-
 import { getForRecord } from "@/lib/offline/store";
 import { knownVersion } from "@/lib/offline/sync";
 import { formEditHref } from "@/lib/routes";
-import { defaultLabRequestData, type LabRequestData } from "@/lib/validators/lab-request";
+import type { LabRequestData } from "@/lib/validators/lab-request";
 import { defaultPrescriptionData, type PrescriptionData } from "@/lib/validators/prescription";
 import { defaultMedicalReportData, type MedicalReportData } from "@/lib/validators/medical-report";
 import type { FormType } from "@/lib/validators/form-data";
@@ -21,6 +21,7 @@ const blankPatient = () => ({ id: crypto.randomUUID(), surname: "", firstNames: 
 type Opened =
   | { kind: "loading" }
   | { kind: "online-only"; recordId: string }
+  | { kind: "moved" }
   | {
       kind: "form";
       recordId: string;
@@ -68,8 +69,11 @@ export function LocalForm({ type, savedSignatureUrl }: { type: FormType; savedSi
         setOpened({ kind: "form", recordId: hash, version: r.base_version, patient: r.payload.patient, data: r.payload.data });
       } else if (knownVersion(hash) !== null) {
         setOpened({ kind: "online-only", recordId: hash });
+      } else if (type === "lab") {
+        // Step 61: a new lab request is made on the one catalogue form (online). Drafts already on this PC still open here.
+        setOpened({ kind: "moved" });
       } else {
-        const data = type === "lab" ? defaultLabRequestData() : type === "prescription" ? defaultPrescriptionData() : defaultMedicalReportData("");
+        const data = type === "prescription" ? defaultPrescriptionData() : defaultMedicalReportData("");
         setOpened({ kind: "form", recordId: hash, version: null, patient: blankPatient(), data });
       }
     });
@@ -80,8 +84,10 @@ export function LocalForm({ type, savedSignatureUrl }: { type: FormType; savedSi
 
   useEffect(() => {
     if (opened.kind === "online-only" && connection === "online") router.replace(formEditHref(type, opened.recordId));
+    if (opened.kind === "moved") router.replace("/lab-requests/new");
   }, [opened, connection, router, type]);
 
+  if (opened.kind === "moved") return <p className="text-[13px] text-[#767E7A]">Opening the lab request form…</p>;
   if (opened.kind === "loading") return <p className="text-[13px] text-[#767E7A]">Opening the form saved on this PC…</p>;
   if (opened.kind === "online-only") {
     return (

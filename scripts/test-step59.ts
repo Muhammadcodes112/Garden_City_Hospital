@@ -46,7 +46,7 @@ async function staticChecks() {
   // Step 60 adds Tests & prices.
   check("lab tabs: Dashboard, Lab requests, Tests & prices, Patients, Messages, Settings, nothing else", same(navHrefsFor("laboratory"), ["/dashboard", "/lab-requests", "/lab-tests", "/patients", "/messages", "/settings"]) && same(ROLE_TABS.laboratory, navHrefsFor("laboratory")), navHrefsFor("laboratory").join(", "));
   const labActions = (Object.keys(PERMISSIONS) as (keyof typeof PERMISSIONS)[]).filter((a) => allows("laboratory", a));
-  check("the lab's permissions are exactly its own", same(labActions, ["dashboard", "messages", "documents.open", "patients.search", "lab.requests", "lab.work", "lab.paymentStatus", "lab.catalogue", "settings.own"]), labActions.join(", "));
+  check("the lab's permissions are exactly its own", same(labActions, ["dashboard", "messages", "documents.open", "patients.search", "lab.requests", "lab.work", "lab.paymentStatus", "lab.catalogue", "lab.order", "settings.own"]), labActions.join(", ")); // Step 61 adds lab.order (the one request form)
   check("lab requests open for super admin, doctor, nurse and the lab, nobody else", same(PERMISSIONS["lab.requests"], ["super_admin", "doctor", "nurse", "laboratory"]) && same(DOCUMENT_VIEWERS.lab, ["super_admin", "doctor", "nurse", "laboratory"]));
   check("the lab opens no prescription or medical report", !canViewForm({ role: "laboratory" }, { kind: "prescription", status: "completed" }).ok && !canViewForm({ role: "laboratory" }, { kind: "medical_report", status: "completed" }).ok);
   check("the lab opens a completed lab request, not a doctor's draft", canViewForm({ role: "laboratory" }, { kind: "lab", status: "completed" }).ok && !canViewForm({ role: "laboratory" }, { kind: "lab", status: "draft" }).ok);
@@ -149,7 +149,8 @@ async function httpChecks() {
   };
 
   console.log(`Database: ${host}\nServer:   ${BASE}\n`);
-  const [{ n: assigned }] = (await db.execute(sql`SELECT count(*)::int AS n FROM "user" WHERE role::text = 'laboratory' AND email NOT LIKE '%@test-step59.invalid' AND email NOT LIKE '%@test-step60.invalid'`)) as unknown as { n: number }[];
+  // Test accounts (Steps 59–61) use the reserved .invalid domain.
+  const [{ n: assigned }] = (await db.execute(sql`SELECT count(*)::int AS n FROM "user" WHERE role::text = 'laboratory' AND email NOT LIKE '%.invalid'`)) as unknown as { n: number }[];
   check("no real account was given the laboratory role", assigned === 0, String(assigned));
 
   const users: Record<string, Who> = {};

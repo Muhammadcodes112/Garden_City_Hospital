@@ -8,6 +8,7 @@ import { OBSERVATIONS_DUE_HOURS } from "@/lib/ward";
 import type { RoleDashboard, TodayAppointment, WardDose } from "@/lib/role-dashboards";
 import { BUTTON, Cell, Chip, DashHeader, Empty, FigureBand, MUTED, Name, OVERDUE, ATTENTION, PANEL, PRIMARY, Panel, Row, Table, TwoColumns, n } from "./dash-ui";
 import { cn } from "@/lib/utils";
+import { DoctorQuickActions } from "./doctor-quick-actions";
 import { StartConsultation } from "./start-consultation";
 import { ClaimButton, PaymentChip } from "@/components/lab/lab-bits";
 import { ageSex } from "@/lib/lab/labels";
@@ -168,12 +169,14 @@ function Doctor({ d, date }: { d: Of<"doctor">; date: string }) {
   return (
     <Page>
       <DashHeader title="Doctor" date={date} />
+      {/* Step 61: what a doctor writes, first: Prescription (R), Lab request (L), Medical report (M). */}
+      <DoctorQuickActions />
       <FigureBand
         figures={[
           { label: "Appointments today", value: n(d.appointments.length), n: d.appointments.length, note: d.ownList ? undefined : "the whole clinic" },
           { label: "Admitted under you", value: n(d.admittedUnder.length), n: d.admittedUnder.length },
-          // No lab results are stored yet (Step 41): what waits on the doctor is their unfinished forms.
-          { label: "Drafts to finish", value: n(d.draftsToFinish), n: d.draftsToFinish, tone: "attention", note: d.draftsToFinish ? "forms not yet completed" : undefined },
+          // Step 61: lab results in on their requests that they haven't opened yet.
+          { label: "Results to review", value: n(d.resultsToReview), n: d.resultsToReview, tone: "attention", note: d.resultsToReview ? "lab results in" : undefined },
           { label: "Forms this week", value: n(d.formsThisWeek), n: d.formsThisWeek },
         ]}
       />

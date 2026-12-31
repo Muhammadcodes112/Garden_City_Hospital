@@ -1,4 +1,4 @@
-# The laboratory (Steps 59 and 60)
+# The laboratory (Steps 59–61)
 
 A staff role, `laboratory`. Nobody is given it automatically: a super admin sets it per account in Settings → Users & roles.
 
@@ -27,7 +27,15 @@ A claim is a signal, not a lock: anyone in the lab may enter the results. Two pe
 - **Save as draft** keeps the tests without charging; a draft is priced again when it is sent.
 - Every request the lab raises says "Laboratory" in the queues; the request page lists the tests (a panel with its contents), and every printout (PDF, image, share link) says "Raised by the laboratory" and "Referring Doctor: None".
 
-Doctor-raised requests are unchanged: they go to Waiting as before, billed as before.
+**One form, two callers (Step 61).** A doctor orders lab tests on the same form (`/lab-requests/new`, permission `lab.order`): the same grid, the same prices, the same total. The submit is "Send to cashier" for a cash patient and **"Order tests"** for an account patient (charged to the account, straight to Waiting), for the lab and a doctor alike. The differences:
+
+- a doctor's request is marked as raised by that doctor (`lab_work.raised_by_lab = false`, `raised_by` the doctor): their name is Referring Doctor on the printout, with their saved signature if they have one, and the queue says who asked;
+- Walk-in is the lab's: a doctor's patient is registered by reception;
+- the lab is told when a doctor sends one (`lab_request_waiting`); a doctor's drafts stay with the doctor (the lab's Drafts tab is its own), and only whoever started a draft (or a super admin) finishes it.
+
+The form is online only: it is priced and charged on the server, so with no internet its buttons are greyed with the reason. The doctor's old checklist form no longer makes new requests (`/lab?new=1`, `/lab/draft` and the Lab button on a patient lead to the one form). Requests made with it before Step 61 still open as they were, results are entered under them as before, and a lab draft already saved on a PC still opens and syncs.
+
+The doctor's dashboard opens with three cards: Prescription (R), Lab request (L), Medical report (M). "Results to review" counts their requests with results they haven't opened.
 
 **Tests & prices** (`/lab-tests`). The catalogue (`lab_tests`, seeded with the hospital's 71 tests in nine groups; panels keep their contents in `sub_tests`). The lab reads it; **only a super admin** renames a test, changes a price (Enter to save), confirms a flagged price, adds a test, or removes one (deactivated, never deleted: sent requests name it). Every price change, and every confirmation, is a row in `lab_test_price_history` (append-only: a trigger refuses UPDATE and DELETE), with who and when; History shows it. A price change never touches a request already sent.
 
@@ -54,7 +62,7 @@ Nothing in the code refuses an unpaid test: an emergency sample is run and the m
 
 `lab_results`, **append-only** (a database trigger refuses UPDATE, and DELETE unless the lab request itself is being deleted). One line per requested test (`{ testId, label, value }`) plus a comment and who entered it. A correction is a new row with `corrects_id` and a required reason; the earlier entry stays, shown beneath as replaced. One first entry per request and one correction per entry (unique indexes), so two people can't fork the chain.
 
-The requesting doctor is told (`lab_result` notification) when results are entered and again on a correction. The lab is told when a doctor completes a new request (`lab_request_waiting`).
+The requesting doctor is told (`lab_result` notification) when results are entered and again on a correction. The lab is told when a doctor sends a new request (`lab_request_waiting`; Step 61: from the one form, and still from a request finished on the old form).
 
 **Step 51** (structured results) adds unit, reference range and flag to each line in `results`, and the per-test value fields to the same Results panel (`src/components/lab/lab-results-panel.tsx`): no table or flow changes.
 

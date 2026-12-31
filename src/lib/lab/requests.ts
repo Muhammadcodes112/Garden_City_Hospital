@@ -9,11 +9,14 @@ import { formatKobo } from "@/lib/money";
 import { buildSearchText } from "@/lib/search";
 import { labRequestDataSchema } from "@/lib/validators/lab-request";
 import { isLabCategory, type LabCatalogueTest } from "@/lib/lab/catalogue";
+import { getSavedSignatureUrl } from "@/lib/signature";
+import { notify } from "@/lib/notifications/in-app";
 
 /**
- * Step 60: a lab request the laboratory raises itself, from its priced
- * catalogue (docs/LAB.md). No doctor ordered it, so it is marked raised by the
- * laboratory. On sending, in one transaction:
+ * Step 60: a lab request raised from the priced catalogue (docs/LAB.md).
+ * Step 61: the one lab request form, with two callers: the laboratory (marked
+ * raised by the laboratory) and a doctor (marked raised by that doctor, with
+ * their name and saved signature on the printout). On sending, in one transaction:
  *   Cash                     awaiting payment: in the cashier's queue
  *   Billing/NHIS/KACHMA/Corp each test posted to the account as a 'lab' charge,
  *                            straight to awaiting sample (the Waiting queue)
@@ -38,6 +41,8 @@ export type LabRequestInput = {
   collectionTime: string;
   testIds: string[];
   send: boolean;
+  /** Step 61: who raises it. A doctor's request is theirs; anyone else's is the laboratory's. */
+  by?: "doctor" | "laboratory";
 };
 
 export type SentRequest = { id: string; route: "cashier" | "account" | "draft"; tests: number; totalKobo: number; patientId: string };
@@ -80,9 +85,14 @@ async function walkInPatient(tx: Tx, actor: Actor, w: WalkInPatient): Promise<Re
 export async function saveLabRequest(actor: Actor, input: LabRequestInput): Promise<RequestResult<SentRequest>> {
   const ids = [...new Set((input.testIds ?? []).filter((x) => typeof x === "string"))];
   if (!ids.length) return fail(400, "Tick at least one test");
-  if (!input.walkIn && !input.patientId) return fail(400, "Find the patient, or tick Walk-in");
+  const byDoctor = input.by === "doctor";
+  // A walk-in is the lab's own customer: a doctor's patient is registered by reception.
+  if (byDoctor && input.walkIn) return fail(400, "Find the patient: walk-ins are registered by the lab or reception");
+  if (!input.walkIn && !input.patientId) return fail(400, byDoctor ? "Find the patient" : "Find the patient, or tick Walk-in");
   const indication = (input.indication ?? "").trim().slice(0, 500);
   const collectionTime = /^\d{2}:\d{2}$/.test(input.collectionTime ?? "") ? input.collectionTime : "";
+
+  const signature = byDoctor ? await getSavedSignatureUrl(actor.id) : null;
 
   return db.transaction(async (tx): Promise<RequestResult<SentRequest>> => {
     const tests = await tx
@@ -119,7 +129,15 @@ export async function saveLabRequest(actor: Actor, input: LabRequestInput): Prom
     if (!patient || patient.hospitalNumber.startsWith("DRAFT-")) return fail(404, "Choose a registered patient, or tick Walk-in");
 
     const today = lagosToday();
-    const data = labRequestDataSchema.parse({ testsSelected: [], provisionalDiagnosis: indication, referringDoctor: "", formDate: today, collectionDate: today, collectionTime });
+    const data = labRequestDataSchema.parse({
+      testsSelected: [],
+      provisionalDiagnosis: indication,
+      referringDoctor: byDoctor ? actor.name : "",
+      ...(signature ? { doctorSignature: { mode: "image", data: signature } } : {}),
+      formDate: today,
+      collectionDate: today,
+      collectionTime,
+    });
     const now = new Date();
     const status = input.send ? ("completed" as const) : ("draft" as const);
     const searchText = `${buildSearchText(patient, data, "lab")} ${tests.map((t) => t.name).join(" ")}`.toLowerCase();
@@ -145,7 +163,7 @@ export async function saveLabRequest(actor: Actor, input: LabRequestInput): Prom
     const totalKobo = tests.reduce((s, t) => s + t.priceKobo, 0);
     const cash = patient.arrangement === "cash";
     const billingStatus = !input.send ? "draft" : cash ? "awaiting_payment" : "awaiting_sample";
-    const work = { raisedByLab: true, raisedBy: actor.id, patientId, billingStatus, totalKobo: input.send ? totalKobo : null, sentAt: input.send ? now : null } as const;
+    const work = { raisedByLab: !byDoctor, raisedBy: actor.id, patientId, billingStatus, totalKobo: input.send ? totalKobo : null, sentAt: input.send ? now : null } as const;
     await tx.insert(labWork).values({ formRecordId: recordId, ...work }).onConflictDoUpdate({ target: labWork.formRecordId, set: work });
 
     const name = `${patient.firstNames} ${patient.surname}`.trim();
@@ -172,8 +190,19 @@ export async function saveLabRequest(actor: Actor, input: LabRequestInput): Prom
       actorRoleAtTime: actor.role,
       targetType: "form_record",
       targetId: recordId,
-      metadata: { formType: "lab", raisedByLab: true, tests: tests.map((t) => t.name), totalKobo, arrangement: patient.arrangement, billingStatus },
+      metadata: { formType: "lab", raisedByLab: !byDoctor, tests: tests.map((t) => t.name), totalKobo, arrangement: patient.arrangement, billingStatus },
     });
+    // Step 59/61: the lab hears of a doctor's request when it is sent (its own needs no telling).
+    if (input.send && byDoctor) {
+      await notify(tx, { roles: ["laboratory"] }, {
+        kind: "lab_request_waiting",
+        title: `New lab request: ${name}`,
+        body: `From ${actor.name} · ${tests.length} test${tests.length === 1 ? "" : "s"}${cash ? " · awaiting payment at the cashier" : ""}`,
+        link: cash ? "/lab-requests?tab=awaiting_payment" : "/lab-requests",
+        relatedType: "form_record",
+        relatedId: recordId,
+      });
+    }
     return { ok: true, value: { id: recordId, route: !input.send ? "draft" : cash ? "cashier" : "account", tests: tests.length, totalKobo, patientId } };
   }).catch((e) => {
     if (e instanceof PostRefused) return fail(409, `The account refused the charge, so nothing was sent: ${e.message}`);
@@ -186,6 +215,9 @@ class PostRefused extends Error {}
 /** A draft, to finish on the request form. */
 export type LabDraft = {
   id: string;
+  /** Step 61: who started it, and whether it is the lab's own (who may finish it). */
+  createdBy: string | null;
+  raisedByLab: boolean;
   patient: { id: string; name: string; hospitalNumber: string; age: string; sex: string; arrangement: string };
   indication: string;
   collectionTime: string;
@@ -205,6 +237,8 @@ export async function labDraft(recordId: string): Promise<LabDraft | null> {
       sex: patients.sex,
       arrangement: accounts.paymentArrangement,
       billingStatus: labWork.billingStatus,
+      createdBy: formRecords.createdBy,
+      raisedByLab: labWork.raisedByLab,
     })
     .from(formRecords)
     .innerJoin(labWork, eq(labWork.formRecordId, formRecords.id))
@@ -216,6 +250,8 @@ export async function labDraft(recordId: string): Promise<LabDraft | null> {
   const data = labRequestDataSchema.safeParse(r.data).data;
   return {
     id: r.id,
+    createdBy: r.createdBy,
+    raisedByLab: r.raisedByLab,
     patient: { id: r.patientId, name: `${r.firstNames} ${r.surname}`.trim(), hospitalNumber: r.hospitalNumber, age: r.age ?? "", sex: r.sex ?? "", arrangement: r.arrangement },
     indication: data?.provisionalDiagnosis ?? "",
     collectionTime: data?.collectionTime ?? "",
@@ -223,7 +259,14 @@ export async function labDraft(recordId: string): Promise<LabDraft | null> {
   };
 }
 
-/** The tests frozen on lab-raised requests (none for a doctor's request). */
+/** Step 61: a doctor finishes their own drafts, the lab its own; a super admin any. */
+export function mayFinishDraft(role: string, userId: string, d: Pick<LabDraft, "createdBy" | "raisedByLab">): boolean {
+  if (role === "super_admin") return true;
+  if (role === "doctor") return !d.raisedByLab && d.createdBy === userId;
+  return d.raisedByLab;
+}
+
+/** The tests frozen on a catalogue request (none on a doctor's request from before Step 61). */
 export async function frozenTestsFor(client: Client, recordIds: string[]): Promise<Map<string, (Pick<LabCatalogueTest, "id" | "name" | "subTests" | "priceKobo"> & { category: string })[]>> {
   const out = new Map<string, (Pick<LabCatalogueTest, "id" | "name" | "subTests" | "priceKobo"> & { category: string })[]>();
   if (!recordIds.length) return out;
