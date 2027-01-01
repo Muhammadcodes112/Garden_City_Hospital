@@ -1,19 +1,15 @@
-import Image from "next/image";
 import { AlertTriangle } from "lucide-react";
-import Link from "next/link";
 import { requireCan } from "@/lib/authz";
 import { UserMenu } from "@/components/layout/user-menu";
-import { HOSPITAL_NAME } from "@/lib/brand";
 import { isCashierDbConfigured } from "@/db/cashier";
 import { MessagesPollProvider } from "@/hooks/use-messages-poll";
-import { CashierMessagesLink } from "@/components/cashier/messages-link";
 import { PageHeaderProvider, PageHeaderSlot } from "@/components/layout/page-header";
 import { SentryRole } from "@/components/layout/sentry-role";
 import { OfflineProvider } from "@/components/offline/offline-provider";
 import { ConnectionPill } from "@/components/offline/connection-pill";
 import { NotificationsProvider } from "@/components/notifications/notifications-provider";
-import { NotificationBell } from "@/components/notifications/notification-bell";
 import { getPreferences } from "@/lib/preferences";
+import { CashierDrawer, CashierDrawerProvider } from "@/components/cashier/cashier-drawer";
 
 /**
  * In production the cashier area must run on the restricted cashier_app login
@@ -50,8 +46,8 @@ function SetupNotice({ isSuperAdmin }: { isSuperAdmin: boolean }) {
 
 /**
  * The cashier desk is a full-screen workspace, so it keeps its own header
- * rather than the AppShell; since Step 37 the cashier also has a dashboard
- * and the rest of their navigation there, one link away.
+ * rather than the AppShell; since Step 37 the cashier also has a dashboard,
+ * and since Step 58b the rest of their navigation is behind ☰.
  */
 export default async function CashierLayout({ children }: { children: React.ReactNode }) {
   const session = await requireCan("cashier.desk");
@@ -68,28 +64,19 @@ export default async function CashierLayout({ children }: { children: React.Reac
     <NotificationsProvider sound={prefs.sound} textSize={prefs.textSize}>
     <SentryRole role={role} />
     <PageHeaderProvider dark>
+    <CashierDrawerProvider>
     <div className="flex h-dvh flex-col overflow-hidden bg-background">
       <header className="shrink-0 bg-brand-black text-white">
-        <div className="flex h-14 items-center gap-3 px-3 sm:px-5">
-          <div className="flex min-w-0 shrink-0 items-center gap-3">
-            <Image src="/brand/logo-mark-dark.svg" alt={HOSPITAL_NAME} width={36} height={36} className="shrink-0 rounded-sm bg-white/10 p-0.5" />
-            <div className="hidden min-w-0 sm:block">
-              <p className="truncate text-sm font-bold leading-tight">Cashier Desk</p>
-              <p className="truncate text-[11px] text-white/70 leading-tight">{HOSPITAL_NAME}</p>
-            </div>
-          </div>
-          {/* The cashier desk portals its shift fields and actions in here. */}
+        {/* Step 58b: one 52px row, only what is used mid-sale: ☰ · Cashier desk · the shift (from the desk) · connection · account. */}
+        <div className="flex h-[52px] items-center gap-3 px-3 sm:px-5">
+          <CashierDrawer />
+          <p className="shrink-0 whitespace-nowrap text-[15px] font-semibold">Cashier desk</p>
+          {/* The cashier desk portals its shift figures in here. */}
           <div id="cashier-bar" className="flex min-w-0 flex-1 items-center" />
           {/* Step 47: other cashier-area pages (the super admin's shifts view) put their heading here. */}
           <PageHeaderSlot className="flex min-w-0 items-center gap-3 empty:hidden" />
           <div className="flex shrink-0 items-center gap-3">
             <ConnectionPill staffId={session.user.id} />
-            {/* Step 42: a cashier never admits anyone; messages is what she needs one click away. */}
-            <CashierMessagesLink />
-            <NotificationBell onDark />
-            <Link href="/dashboard" className="text-xs font-semibold text-white/80 hover:text-white underline-offset-2 hover:underline">
-              Dashboard
-            </Link>
             <UserMenu
               userName={session.user.name ?? session.user.email}
               userEmail={session.user.email}
@@ -101,6 +88,7 @@ export default async function CashierLayout({ children }: { children: React.Reac
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto p-2 sm:p-3">{notConfigured ? <SetupNotice isSuperAdmin={role === "super_admin"} /> : children}</main>
     </div>
+    </CashierDrawerProvider>
     </PageHeaderProvider>
     </NotificationsProvider>
     </MessagesPollProvider>

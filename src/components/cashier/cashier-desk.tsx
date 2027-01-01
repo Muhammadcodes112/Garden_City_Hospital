@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Banknote, BookUser, Clock, CreditCard, History, Landmark, Loader2, Lock, Minus, Plus, Printer, Receipt, Search, Smartphone, StickyNote, Trash2, Wallet, X } from "lucide-react";
+import { AlertTriangle, Banknote, BookUser, Clock, CreditCard, History, Landmark, Loader2, Minus, Plus, Printer, Search, Smartphone, StickyNote, Trash2, Wallet, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,6 +56,7 @@ import { queueReceipt, searchCachedPatients, touchPatient, updateRecord, type Re
 import { DocumentUnavailable } from "@/components/forms/document-unavailable";
 import { describeDocumentFailure, type DocumentFailure } from "@/components/forms/document-failure";
 import { offlineReceiptHtml, printHtml } from "./offline-receipt";
+import { useDeskDrawerActions } from "./cashier-drawer";
 
 /** Step 54 F: what a control needs the internet for, said where it is greyed out. */
 const NEEDS_INTERNET = "Needs the internet: account balances and bills live on the server.";
@@ -202,15 +203,6 @@ const SECTION_HEADING = "py-1 text-[10px] font-bold uppercase tracking-[0.11em] 
 
 function Swatch({ colour }: { colour: string }) {
   return <span className={cn("h-3 w-3 shrink-0 rounded-[3px] border", FOLDER_SWATCH[colour] ?? "bg-muted")} aria-hidden />;
-}
-
-function BarField({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
-  return (
-    <div className={cn("flex min-w-0 flex-col justify-center border-l border-white/15 px-3", className)}>
-      <span className="text-[10px] font-semibold uppercase tracking-wider text-white/60">{label}</span>
-      <span className="truncate text-sm font-bold leading-tight">{children}</span>
-    </div>
-  );
 }
 
 /**
@@ -1029,6 +1021,8 @@ export function CashierDesk({
     function onKey(e: KeyboardEvent) {
       // Open dialogs (receipt, close shift, shift receipts) own their keys; Radix closes them on Esc.
       if (issued || closing || receiptsDialogOpen || overrideOpen || billToSettle || view === "billing") return;
+      // Step 58b: so does any other open dialog, such as the ☰ menu: typing there never picks a payment mode.
+      if (document.querySelector('[role="dialog"][data-state="open"]')) return;
       const el = document.activeElement;
       const typing = isTyping(el);
       if (e.key === "F9") {
@@ -1119,6 +1113,27 @@ export function CashierDesk({
   // ---------------------------------------------------------------------------
   // No open shift: only Start shift (plus the report of the shift just closed).
   // ---------------------------------------------------------------------------
+  // Step 58b: Billing desk and Close shift live in the ☰ menu while a shift is open.
+  useDeskDrawerActions(
+    shift
+      ? {
+          billing: {
+            label: view === "billing" ? "Back to the sale" : "Billing desk",
+            billing: view === "billing",
+            onSelect: () => (view === "billing" ? setView("sale") : openBilling(billingAccountId)),
+            disabled: offline && view !== "billing",
+            title: view === "billing" ? undefined : offline ? NEEDS_INTERNET : "Take payments against accounts",
+          },
+          closeShift: {
+            label: "Close shift",
+            onSelect: () => void openCloseDialog(),
+            disabled: offline,
+            title: offline ? "Needs the internet: the shift's report is made on the server." : undefined,
+          },
+        }
+      : null,
+  );
+
   if (!shift) {
     return (
       <div className="mx-auto flex max-w-sm flex-col items-center gap-5 py-10 text-center">
@@ -1148,66 +1163,32 @@ export function CashierDesk({
     );
   }
 
-  const barButton =
-    "flex h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-md border border-white/20 px-3 text-xs font-semibold text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:cursor-not-allowed disabled:text-white/40 disabled:hover:bg-transparent";
-
+  // Step 58b: the shift on one line, label grey and value white, 12.5px. Never cut: below 1100px the block
+  // leaves the bar whole rather than truncating a figure (the taken figure is what the drawer is counted against).
   const topBar = (
-    <div className="flex min-w-0 flex-1 items-center gap-2">
-      <div className="flex min-w-0 items-center">
-        <BarField label="On shift" className="hidden min-[1080px]:flex">
-          <span className="flex items-center gap-1.5 capitalize" title={shift.cashierName}>
-            <span className="relative flex h-2 w-2 shrink-0" aria-hidden>
-              <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 motion-safe:animate-ping" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-            </span>
-            {shift.cashierName}
-          </span>
-        </BarField>
-        <BarField label="Open since" className="hidden lg:flex">
-          {time(shift.openedAt)}
-        </BarField>
-        <button
-          type="button"
-          onClick={() => setReceiptsDialogOpen(true)}
-          className="flex h-[44px] min-w-0 flex-col justify-center border-l border-white/15 px-3 text-left hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-          title="View, re-print or void this shift's receipts"
-        >
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-white/60">Receipts</span>
-          <span className="text-sm font-bold leading-tight underline decoration-white/30 underline-offset-2">
-            {shift.receiptCount}
-            {shift.voidedCount ? <span className="ml-1 text-[11px] font-semibold text-white/70">· {shift.voidedCount} void</span> : null}
-          </span>
-        </button>
-        <BarField label="Taken">
-          <span className={cn(MONEY, "text-base")}>{formatKobo(shift.totalKobo)}</span>
-        </BarField>
-      </div>
-      <div className="ml-auto flex shrink-0 items-center gap-2">
-        <button
-          type="button"
-          className={cn(barButton, view === "billing" && "bg-white/15")}
-          onClick={() => (view === "billing" ? setView("sale") : openBilling(billingAccountId))}
-          aria-pressed={view === "billing"}
-          disabled={offline && view !== "billing"}
-          title={view === "billing" ? "Back to the sale" : offline ? NEEDS_INTERNET : "Take payments against accounts"}
-        >
-          {view === "billing" ? <Receipt className="h-4 w-4" /> : <Wallet className="h-4 w-4" />}
-          <span className="hidden sm:inline">{view === "billing" ? "Sale" : "Billing desk"}</span>
-        </button>
-        <Link href="/cashier/reports" className={barButton} aria-label="Past shifts">
-          <History className="h-4 w-4" /> <span className="hidden lg:inline">Past shifts</span>
-        </Link>
-        <button
-          type="button"
-          className={barButton}
-          onClick={openCloseDialog}
-          aria-label="Close shift"
-          disabled={offline}
-          title={offline ? "Needs the internet: the shift's report is made on the server." : undefined}
-        >
-          <Lock className="h-4 w-4" /> <span className="hidden sm:inline">Close shift</span>
-        </button>
-      </div>
+    <div className="hidden shrink-0 items-center whitespace-nowrap text-[12.5px] leading-none min-[1100px]:flex">
+      <span className="h-5 border-l border-white/20" aria-hidden />
+      <span className="px-3">
+        <span className="font-semibold capitalize text-white">{shift.cashierName}</span>
+        <span className="text-white/55"> · since </span>
+        <span className={cn(MONEY, "font-semibold text-white")}>{time(shift.openedAt)}</span>
+      </span>
+      <span className="h-5 border-l border-white/20" aria-hidden />
+      <button
+        type="button"
+        onClick={() => setReceiptsDialogOpen(true)}
+        className="flex h-[36px] items-center rounded-md px-3 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+        title="View, re-print or void this shift's receipts"
+      >
+        <span className={cn(MONEY, "font-semibold text-white")}>{shift.receiptCount}</span>
+        <span className="text-white/55">&nbsp;{shift.receiptCount === 1 ? "receipt" : "receipts"}</span>
+        {shift.voidedCount ? <span className="text-white/55">&nbsp;· {shift.voidedCount} void</span> : null}
+      </button>
+      <span className="h-5 border-l border-white/20" aria-hidden />
+      <span className="px-3">
+        <span className="text-white/55">taken </span>
+        <span className={cn(MONEY, "font-semibold text-white")}>{formatKoboFixed(shift.totalKobo)}</span>
+      </span>
     </div>
   );
 

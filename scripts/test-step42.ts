@@ -116,7 +116,8 @@ const admissionsPage = readFileSync(join(ROOT, "src", "app", "(billing)", "admis
 check("/admissions starts with requireCan(admissions.view)", /await requireCan\("admissions\.view"\)/.test(admissionsPage));
 const cashierLayout = readFileSync(join(ROOT, "src", "app", "(cashier)", "layout.tsx"), "utf8");
 check("the Cashier desk header has no Admissions link", !/href="\/admissions"/.test(cashierLayout));
-check("the Cashier desk header links Messages", /CashierMessagesLink/.test(cashierLayout));
+// Step 58b: Messages moved from the bar into the ☰ drawer the header opens.
+check("the Cashier desk header links Messages", /<CashierDrawer \/>/.test(cashierLayout) && /"\/messages"/.test(readFileSync("src/components/cashier/cashier-drawer.tsx", "utf8")));
 
 console.log(fail ? `\n${fail} FAILED, ${passed} passed.` : `\nAll ${passed} passed.`);
 process.exit(fail ? 1 : 0);

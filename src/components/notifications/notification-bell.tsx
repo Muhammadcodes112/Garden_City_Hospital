@@ -13,8 +13,8 @@ const when = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lagos", day: "
  * Opening it lists them newest first (read ones stay 30 days); clicking one
  * marks it read and goes there. "Mark all as read" at the top.
  */
-/** onDark: in the cashier desk's black header. */
-export function NotificationBell({ onDark = false }: { onDark?: boolean }) {
+/** onDark: on a black background (the cashier menu). panelAlign "left": the list opens rightwards (Step 58b, a left-hand drawer). */
+export function NotificationBell({ onDark = false, panelAlign = "right" }: { onDark?: boolean; panelAlign?: "left" | "right" }) {
   const { unread, setUnread, open, markAllRead } = useNotifications();
   const [shown, setShown] = useState(false);
   const [items, setItems] = useState<NotificationView[] | null>(null);
@@ -74,7 +74,7 @@ export function NotificationBell({ onDark = false }: { onDark?: boolean }) {
         ) : null}
       </button>
       {shown ? (
-        <div className="absolute right-0 top-11 z-50 flex max-h-[min(70vh,520px)] w-[360px] max-w-[calc(100vw-24px)] flex-col rounded-[10px] border border-[#E3E6E4] bg-card shadow-xl dark:border-border">
+        <div className={cn("absolute top-11 z-50 flex max-h-[min(70vh,520px)] w-[360px] max-w-[calc(100vw-24px)] flex-col rounded-[10px] border border-[#E3E6E4] bg-card shadow-xl dark:border-border", panelAlign === "left" ? "left-0" : "right-0")}>
           <div className="flex flex-none items-center justify-between gap-3 border-b border-[#EEF0EF] px-3.5 py-2.5 dark:border-border">
             <p className="text-[14px] font-semibold text-[#141917] dark:text-foreground">Notifications</p>
             <button
