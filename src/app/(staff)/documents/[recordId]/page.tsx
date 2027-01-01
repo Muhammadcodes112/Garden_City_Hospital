@@ -4,11 +4,14 @@ import { db } from "@/db";
 import { formRecords, patients } from "@/db/schema";
 import { requireCan } from "@/lib/authz";
 import { canViewForm } from "@/lib/permissions";
-import { DocumentUnavailable } from "@/components/forms/document-unavailable";
+import Link from "next/link";
+import { Pencil } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { logEvent, type ActorRole } from "@/lib/activity";
 import { DocumentViewer } from "@/components/forms/document-viewer";
-import { DocumentViewHeader } from "@/components/forms/document-view-header";
-import { FORM_TYPE_LABELS } from "@/lib/routes";
+import { FORM_TYPE_LABELS, formEditHref } from "@/lib/routes";
+import { allergyState } from "@/lib/allergies";
+import { formatDate } from "@/lib/date";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +37,16 @@ export default async function DocumentViewPage({ params }: { params: Promise<{ r
 
   if (!row || row.deletedAt) notFound();
 
+  // Step 63: the viewer's title bar.
+  const titleBar = {
+    title: FORM_TYPE_LABELS[row.type],
+    patientName: `${row.surname}, ${row.firstNames}`,
+    hospitalNumber: row.hospitalNumber,
+    date: formatDate(row.updatedAt),
+    status: row.status === "draft" ? ({ label: "Draft", tone: "amber" } as const) : ({ label: "Completed", tone: "green" } as const),
+    filename: `${FORM_TYPE_LABELS[row.type].replace(/\s+/g, "")}_${row.hospitalNumber.replace(/\//g, "-")}`,
+  };
+
   // Step 55: what the document is decides who may see it, the same answer as its preview, PDF and Messages.
   const access = canViewForm(session, { kind: row.type, status: row.status });
   if (!access.ok) {
@@ -49,19 +62,12 @@ export default async function DocumentViewPage({ params }: { params: Promise<{ r
       metadata: { formType: row.type, status: row.status },
     });
     return (
-      <div className="fixed inset-0 z-40 flex flex-col bg-slate-950">
-        <DocumentViewHeader
-          patientName={`${row.surname}, ${row.firstNames}`}
-          hospitalNumber={row.hospitalNumber}
-          formTypeLabel={FORM_TYPE_LABELS[row.type]}
-          status={row.status}
-          recordId={row.id}
-          formType={row.type}
-          isSuperAdmin={false}
+      <div className="fixed inset-0 z-40 flex flex-col">
+        <DocumentViewer
+          source={{ kind: "form", recordId: row.id }}
+          {...titleBar}
+          unavailable={{ kind: "refused", message: access.reason }}
         />
-        <div className="flex flex-1 items-start justify-center px-4 pt-16">
-          <DocumentUnavailable kind="refused" message={access.reason} />
-        </div>
       </div>
     );
   }
@@ -82,23 +88,32 @@ export default async function DocumentViewPage({ params }: { params: Promise<{ r
   });
 
   const isSuperAdmin = (session.user as { role?: string }).role === "super_admin";
-  const filename = `${FORM_TYPE_LABELS[row.type].replace(/\s+/g, "")}_${row.hospitalNumber}.pdf`;
+  // Step 55: on a prescription, the patient's allergies, for whoever gives or dispenses it.
+  const allergies = row.type === "prescription" ? (row.allergies ?? "") : null;
+  const state = allergies === null ? null : allergyState(allergies);
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col bg-slate-950">
-      <DocumentViewHeader
-        patientName={`${row.surname}, ${row.firstNames}`}
-        hospitalNumber={row.hospitalNumber}
-        formTypeLabel={FORM_TYPE_LABELS[row.type]}
-        status={row.status}
-        recordId={row.id}
-        formType={row.type}
-        isSuperAdmin={isSuperAdmin}
-        allergies={row.type === "prescription" ? (row.allergies ?? "") : null}
+    <div className="fixed inset-0 z-40 flex flex-col">
+      <DocumentViewer
+        source={{ kind: "form", recordId: row.id }}
+        {...titleBar}
+        extra={
+          state ? (
+            <span className={state === "allergic" ? "font-semibold text-[#8A5A00]" : "text-[#4A524E]"}>
+              {{ allergic: `Allergies: ${allergies!.trim()}`, none_known: "No known allergies", not_recorded: "Allergies not recorded · ask" }[state]}
+            </span>
+          ) : undefined
+        }
+        actions={
+          isSuperAdmin ? (
+            <Button asChild variant="outline" size="sm" className="h-[34px] gap-1.5">
+              <Link href={formEditHref(row.type, row.id)}>
+                <Pencil className="h-3.5 w-3.5" /> Edit
+              </Link>
+            </Button>
+          ) : undefined
+        }
       />
-      <div className="relative flex-1 overflow-hidden">
-        <DocumentViewer recordId={row.id} formType={row.type} filename={filename} isPublic={false} />
-      </div>
     </div>
   );
 }

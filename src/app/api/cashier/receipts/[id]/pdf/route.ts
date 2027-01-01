@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getCashierDb } from "@/db/cashier";
 import { requireCan } from "@/lib/authz";
-import { loadReceiptDocument, receiptResponse } from "@/lib/receipt-document";
+import { loadReceiptDocument } from "@/lib/receipt-document";
+import { receiptResponse } from "@/lib/receipt-response";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -24,5 +25,5 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   if (!doc || (role === "cashier" && doc.issuedBy !== session.user.id)) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
-  return receiptResponse(doc, url.searchParams.get("html") === "1");
+  return receiptResponse(doc, url.searchParams.get("html") === "1", url);
 }

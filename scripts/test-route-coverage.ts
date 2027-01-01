@@ -158,10 +158,15 @@ console.log("PASS: every one declares who may call it.");
 // Anything that draws a clinical document (its HTML template, or the viewer
 // page) must ask canViewForm() for that document. The one exception is the
 // public share link, whose token is the credential (publicRoute / getPublicShareData).
+// Step 63: the viewer also shows receipts and statements. Those are billing
+// papers, not clinical documents, checked by billing permission as their API
+// routes are, so a viewer page whose source is one of them is not counted.
 const DRAWS_DOCUMENT = /\b(prescriptionPdfHtml|labRequestPdfHtml|medicalReportPdfHtml|medicalBillHtml)\(|<DocumentViewer\b/;
+const BILLING_VIEWER = /source=\{\{\s*kind:\s*"(receipt|statement)"/;
 const drawing = files
   .map((f) => ({ rel: relative(ROOT, f).split(sep).join("/"), text: readFileSync(f, "utf8") }))
-  .filter(({ rel, text }) => !rel.startsWith("src/lib/pdf-templates/") && !rel.startsWith("src/components/") && DRAWS_DOCUMENT.test(text));
+  .filter(({ rel, text }) => !rel.startsWith("src/lib/pdf-templates/") && !rel.startsWith("src/components/") && DRAWS_DOCUMENT.test(text))
+  .filter(({ text }) => !(BILLING_VIEWER.test(text) && !/\b(prescriptionPdfHtml|labRequestPdfHtml|medicalReportPdfHtml|medicalBillHtml)\(/.test(text)));
 const unchecked = drawing.filter(({ text }) => !/\bcanViewForm\(/.test(text) && !/\bpublicRoute\(|export async function getPublicShareData\b/.test(text));
 console.log(`Documents: ${drawing.length} places draw a clinical document.`);
 if (unchecked.length) {

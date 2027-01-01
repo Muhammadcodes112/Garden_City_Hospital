@@ -108,7 +108,7 @@ export function AccountPaymentsTable({
               <td className="whitespace-nowrap py-1.5 pr-2 text-right text-xs font-semibold">{p.runningKobo === null ? "—" : <After kobo={p.runningKobo} />}</td>
               <td className="whitespace-nowrap py-1 text-right">
                 <Button asChild variant="ghost" size="sm" className="h-8 px-2" title="Open the receipt">
-                  <a href={receiptUrl(accountId, p.receiptId)} target="_blank" rel="noopener">
+                  <a href={`/documents/receipt/${p.receiptId}?account=${accountId}`} target="_blank" rel="noopener">
                     <ExternalLink className="h-3.5 w-3.5" />
                     <span className="sr-only">Open receipt {p.receiptNo}</span>
                   </a>

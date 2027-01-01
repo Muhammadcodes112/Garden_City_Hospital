@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { getPublicShareData } from "@/lib/actions/share";
 import { DocumentViewer, ExpiredLinkCard } from "@/components/forms/document-viewer";
+import { FORM_TYPE_LABELS } from "@/lib/routes";
+import { formatDate } from "@/lib/date";
 import { publicRoute } from "@/lib/route-declaration";
 
 export const dynamic = "force-dynamic";
@@ -58,14 +60,14 @@ export default async function PublicSharePage(props: {
   }
 
   return (
-    <DocumentViewer
-      token={token}
-      recordId={data.recordId}
-      formType={data.formType}
-      filename={data.filename}
-      expiresAt={data.expiresAt}
-      formDate={data.formDate}
-      isPublic={true}
-    />
+    <div className="flex h-dvh flex-col">
+      <DocumentViewer
+        source={{ kind: "share", token }}
+        title={FORM_TYPE_LABELS[data.formType as keyof typeof FORM_TYPE_LABELS] ?? "Hospital document"}
+        date={data.formDate ? formatDate(data.formDate) : undefined}
+        filename={(data.filename ?? "Document").replace(/\.pdf$/i, "")}
+        notice={<>Garden City Specialist Hospital · secure link{data.expiresAt ? `, open until ${formatDate(data.expiresAt)}` : ""}</>}
+      />
+    </div>
   );
 }

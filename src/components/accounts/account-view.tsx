@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Banknote, Loader2, Plus, Printer } from "lucide-react";
+import { Banknote, FileText, Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -93,10 +93,10 @@ export function AccountView({ data, filter }: { data: AccountPageData; filter: {
     });
   }
 
-  /** The Statement of Account (Step 30) for the dates filtered here; every member's rows, whatever member is selected. */
-  function printStatement() {
-    const q = new URLSearchParams({ print: "1", ...(filter.from ? { from: filter.from } : {}), ...(filter.to ? { to: filter.to } : {}) });
-    window.open(`/api/accounts/${account.id}/statement?${q}`, "_blank", "noopener");
+  /** The Statement of Account (Step 30) for the dates filtered here; every member's rows, whatever member is selected. Step 63: in the document viewer. */
+  function openStatement() {
+    const q = new URLSearchParams({ ...(filter.from ? { from: filter.from } : {}), ...(filter.to ? { to: filter.to } : {}) });
+    window.open(`/documents/statement/${account.id}?${q}`, "_blank", "noopener");
   }
 
   const canVoid = (r: LedgerRow) =>
@@ -164,8 +164,8 @@ export function AccountView({ data, filter }: { data: AccountPageData; filter: {
               Opening balance
             </Button>
           ) : null}
-          <Button type="button" variant="outline" className="gap-1.5" onClick={printStatement}>
-            <Printer className="h-4 w-4" /> Print statement{filter.from || filter.to ? " (these dates)" : ""}
+          <Button type="button" variant="outline" className="gap-1.5" onClick={openStatement}>
+            <FileText className="h-4 w-4" /> Statement{filter.from || filter.to ? " (these dates)" : ""}
           </Button>
         </div>
       </section>

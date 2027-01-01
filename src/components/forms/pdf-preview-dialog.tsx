@@ -1,10 +1,8 @@
 "use client";
 
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { X } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { DocumentViewer } from "@/components/forms/document-viewer";
+import { FORM_TYPE_LABELS } from "@/lib/routes";
 
 type Props = {
   open: boolean;
@@ -13,41 +11,35 @@ type Props = {
   filename: string;
   /** Skips filename-sniffing when the real form type is already known (e.g. from a message attachment). */
   formType?: "lab" | "prescription" | "medical_report";
+  /** Step 63: for the viewer's title bar, where the caller knows them. */
+  patientName?: string;
+  hospitalNumber?: string;
 };
 
-export function PdfPreviewDialog({ open, onOpenChange, recordId, filename, formType: formTypeProp }: Props) {
+/** A form opened over the page (Records, Messages): the same viewer as /documents, in a dialog. */
+export function PdfPreviewDialog({ open, onOpenChange, recordId, filename, formType: formTypeProp, patientName, hospitalNumber }: Props) {
   const formType =
     formTypeProp ??
     (filename.includes("LabRequest") ? "lab" : filename.includes("Prescription") ? "prescription" : "medical_report");
+  const title = FORM_TYPE_LABELS[formType];
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm" />
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60" />
         <DialogPrimitive.Content
-          className={cn(
-            "fixed left-1/2 top-1/2 z-50 flex h-[92vh] w-[min(1000px,96vw)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-slate-800 bg-slate-950 shadow-2xl outline-none overflow-hidden",
-          )}
+          aria-describedby={undefined}
+          className="fixed left-1/2 top-1/2 z-50 flex h-[92vh] w-[min(1200px,96vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[10px] border border-[#E3E6E4] shadow-2xl outline-none"
         >
-          <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-4 py-2.5">
-            <DialogPrimitive.Title className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Document Preview
-            </DialogPrimitive.Title>
-            <DialogPrimitive.Close asChild>
-              <Button size="icon" variant="ghost" className="h-7 w-7 text-slate-400 hover:text-white" aria-label="Close">
-                <X className="h-4 w-4" />
-              </Button>
-            </DialogPrimitive.Close>
-          </div>
-
-          <div className="relative flex-1 overflow-hidden">
-            <DocumentViewer
-              recordId={recordId}
-              formType={formType}
-              filename={filename}
-              isPublic={false}
-            />
-          </div>
+          <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
+          <DocumentViewer
+            source={{ kind: "form", recordId }}
+            title={title}
+            patientName={patientName}
+            hospitalNumber={hospitalNumber}
+            filename={filename.replace(/\.pdf$/i, "")}
+            onClose={() => onOpenChange(false)}
+          />
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

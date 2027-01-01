@@ -486,6 +486,9 @@ export function RecordsView({ isSuperAdmin, currentUserId, adminUsers }: Props) 
           onOpenChange={(o) => !o && setPreviewTarget(null)}
           recordId={previewTarget.id}
           filename={`${FORM_TYPE_LABELS[previewTarget.type] || previewTarget.type}_${previewTarget.patient.surname}_${previewTarget.patient.hospitalNumber.replace(/\//g, "-")}.pdf`}
+          formType={previewTarget.type}
+          patientName={`${previewTarget.patient.surname}, ${previewTarget.patient.firstNames}`}
+          hospitalNumber={previewTarget.patient.hospitalNumber}
         />
       )}
 

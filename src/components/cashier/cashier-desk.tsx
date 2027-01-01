@@ -1306,7 +1306,7 @@ export function CashierDesk({
                     </span>
                     {a.bill ? (
                       <Button type="button" variant="outline" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={() => openBill(a.bill!.id)}>
-                        Print
+                        View
                       </Button>
                     ) : null}
                     {!a.bill || a.bill.stale || a.bill.status !== "settled" ? (

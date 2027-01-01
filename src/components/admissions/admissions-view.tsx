@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, BedDouble, Loader2, Printer, Search } from "lucide-react";
+import { AlertTriangle, BedDouble, FileText, Loader2, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,7 +44,8 @@ export const BILL_STATUS: Record<NonNullable<AdmissionRow["bill"]>["status"], st
 };
 
 export function openBill(billId: string) {
-  window.open(`/api/discharge-bills/${billId}?print=1`, "_blank", "noopener");
+  // Step 63: the bill opens in the document viewer, where Print prints it as before.
+  window.open(`/documents/bill/${billId}`, "_blank", "noopener");
 }
 
 export function AdmissionsView({ data }: { data: AdmissionsPageData }) {
@@ -125,7 +126,7 @@ export function AdmissionsView({ data }: { data: AdmissionsPageData }) {
                 <div className="flex flex-wrap gap-1.5">
                   {canBill && a.bill ? (
                     <Button type="button" variant="outline" size="sm" className="gap-1" onClick={() => openBill(a.bill!.id)}>
-                      <Printer className="h-3.5 w-3.5" /> Print bill
+                      <FileText className="h-3.5 w-3.5" /> View bill
                     </Button>
                   ) : null}
                   {canBill && (!a.bill || a.bill.stale || a.bill.status !== "settled") ? (
@@ -175,7 +176,7 @@ export function AdmissionsView({ data }: { data: AdmissionsPageData }) {
                 </span>
                 {canBill && a.bill ? (
                   <Button type="button" variant="ghost" size="sm" className="gap-1" onClick={() => openBill(a.bill!.id)}>
-                    <Printer className="h-3.5 w-3.5" /> Bill
+                    <FileText className="h-3.5 w-3.5" /> Bill
                   </Button>
                 ) : null}
               </li>
@@ -359,7 +360,7 @@ export function PrepareDialog({ admission, onClose, onPrepared }: { admission: A
               Cancel
             </Button>
             <Button type="submit" disabled={pending} className="gap-1.5">
-              {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />} Prepare and print
+              {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />} Prepare and view
             </Button>
           </DialogFooter>
         </form>

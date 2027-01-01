@@ -1,4 +1,7 @@
 import type { Browser } from "puppeteer-core";
+// Shrinks any `.page[data-autofit]` (the lab request, exactly one page) to fit; runs in-page via page.evaluate.
+// Step 63: shared with the document viewer, which makes the same pass.
+import { autofitPages } from "@/lib/document-pages";
 
 const CHROMIUM_PACK_URL =
   "https://github.com/sparticuz/chromium/releases/download/v131.0.1/chromium-v131.0.1-pack.tar";
@@ -56,36 +59,6 @@ async function launchBrowser(): Promise<Browser> {
       headless: chromium.headless,
     });
   }
-}
-
-/**
- * Shrinks any `.page[data-autofit]` whose content overflows its fixed A4
- * box down to fit, instead of letting Chrome clip or paginate it. Only
- * templates that opt in (the lab request form, which must be exactly one
- * page) carry the `data-autofit` marker; runs in-page via page.evaluate.
- */
-function autofitPages(): void {
-  const MIN_SCALE = 0.85;
-
-  document.querySelectorAll<HTMLElement>(".page[data-autofit]").forEach((page) => {
-    const inner = page.querySelector<HTMLElement>(".autofit-inner");
-    if (!inner) return;
-
-    inner.style.transform = "none";
-    inner.style.width = "100%";
-
-    const style = getComputedStyle(page);
-    const paddingV = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-    const budgetPx = page.clientHeight - paddingV;
-    const actualPx = inner.scrollHeight;
-
-    if (actualPx > budgetPx) {
-      const scale = Math.max(MIN_SCALE, budgetPx / actualPx);
-      inner.style.transformOrigin = "top left";
-      inner.style.transform = `scale(${scale})`;
-      inner.style.width = `${100 / scale}%`;
-    }
-  });
 }
 
 /** Renders a self-contained HTML document (inline CSS, no external assets) to a PDF buffer. */

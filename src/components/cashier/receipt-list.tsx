@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Ban, Loader2, Printer } from "lucide-react";
+import { Ban, FileText, Loader2, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -110,7 +110,13 @@ export function ReceiptList({
                 </div>
               </div>
               {voided && r.voidReason ? <p className="mt-1 text-xs text-rose-700 dark:text-rose-400">Reason: {r.voidReason}</p> : null}
-              <div className="mt-2 grid grid-cols-2 gap-2">
+              <div className={`mt-2 grid gap-2 ${!voided && r.canVoid ? "grid-cols-3" : "grid-cols-2"}`}>
+                {/* Step 63: the receipt in the document viewer, in its own tab so the desk stays as it is. */}
+                <Button asChild type="button" variant="outline" className="h-11 gap-1.5">
+                  <a href={`/documents/receipt/${r.id}`} target="_blank" rel="noopener">
+                    <FileText className="h-4 w-4" /> View
+                  </a>
+                </Button>
                 <Button type="button" variant="outline" className="h-11 gap-1.5" onClick={() => printReceipt(r.id).then(onChanged)}>
                   <Printer className="h-4 w-4" /> {r.printCount > 0 ? "Re-print" : "Print"}
                 </Button>

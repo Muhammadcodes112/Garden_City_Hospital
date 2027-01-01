@@ -1,10 +1,8 @@
 import "server-only";
-import { NextResponse } from "next/server";
 import { and, asc, desc, eq, lte, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { accountEntries, accounts, cashierShifts, patients, receiptLines, receiptPrints, receipts, user } from "@/db/schema";
 import { chargesSettledBy, getBillingSettings, getLedger, type Client } from "@/lib/accounts";
-import { renderPdf } from "@/lib/pdf";
 import { receiptPdfFilename, receiptPdfHtml, type ReceiptPdfData } from "@/lib/pdf-templates/receipt";
 import { SCHEME_LABELS } from "@/lib/patient-scheme";
 
@@ -18,7 +16,7 @@ export async function loadReceiptDocument(
   db: Client,
   receiptId: string,
   printId: string | null,
-): Promise<{ html: string; filename: string; issuedBy: string; accountId: string | null } | null> {
+): Promise<{ html: string; filename: string; issuedBy: string; accountId: string | null; meta: { receiptNo: number; payerName: string; issuedAt: Date; status: string } } | null> {
   const issuer = alias(user, "issuer");
   const voider = alias(user, "voider");
   const [r] = await db
@@ -139,25 +137,6 @@ export async function loadReceiptDocument(
     printedAt: lastPrint?.printedAt ?? null,
     onAccount,
   });
-  return { html, filename: receiptPdfFilename(r.receiptNo), issuedBy: r.issuedBy, accountId: entry?.accountId ?? null };
-}
-
-/** The receipt as HTML (?html=1, or when the PDF can't be rendered) or as an inline PDF. */
-export async function receiptResponse(doc: { html: string; filename: string }, wantsHtml: boolean): Promise<NextResponse> {
-  if (wantsHtml) {
-    return new NextResponse(doc.html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
-  }
-  try {
-    const pdf = await renderPdf(doc.html);
-    return new NextResponse(new Uint8Array(pdf), {
-      headers: {
-        "Content-Type": "application/pdf",
-        "Content-Disposition": `inline; filename="${doc.filename}"`,
-        "Cache-Control": "no-store",
-      },
-    });
-  } catch (err) {
-    console.error("Failed to render receipt PDF:", err);
-    return new NextResponse(doc.html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
-  }
+  // Step 63: the viewer's title bar.
+  return { html, filename: receiptPdfFilename(r.receiptNo), issuedBy: r.issuedBy, accountId: entry?.accountId ?? null, meta: { receiptNo: r.receiptNo, payerName: r.payerName, issuedAt: r.issuedAt, status: r.status } };
 }
